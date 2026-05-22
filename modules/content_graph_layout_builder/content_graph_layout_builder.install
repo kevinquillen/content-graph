@@ -1,0 +1,23 @@
+<?php
+
+/**
+ * @file
+ * Install hooks for Content Graph Layout Builder.
+ */
+
+declare(strict_types=1);
+
+/**
+ * Reminds the operator to backfill content entities that use Layout Builder.
+ *
+ * Re-indexing is deferred to a manual rebuild because the host entity
+ * types this provider claims (typically nodes) can already be in the
+ * graph projection via the DefaultEntityProvider — backfilling at
+ * install time would double-index. The status message names the
+ * rebuild command so operators run it when ready.
+ */
+function content_graph_layout_builder_install(): void {
+  \Drupal::messenger()->addStatus(t(
+    'Content Graph Layout Builder is installed. To re-index existing entities so layout block references are recorded run: <code>drush content-graph:rebuild</code>',
+  ));
+}
