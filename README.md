@@ -79,8 +79,38 @@ parentheses.
 | `content-graph:backfill`      | `cgbf`   | Force-index every entity of one type, bypassing auto-discovery. |
 | `content-graph:dependencies`  | `cgd`    | Print the dependency closure for one entity. |
 | `content-graph:export-preview`| `cgep`   | Deterministic JSON preview payload for one entity. |
+| `content-graph:package-preview`| `cgpp`  | Dry-run a promotion package build. Prints manifest + report as JSON, writes nothing. |
+| `content-graph:export-package`| `cgxp`   | Build and write a promotion package zip. Requires `--output=/path/to/package.zip`. Pass `--include-private` to ship private:// file bytes. |
 | `content-graph:providers`     | `cgp`    | List registered provider plugins. |
 | `content-graph:debug`         | `cgdbg`  | Show provider registry + supports() probe per entity type + current row counts. The fastest way to triage missing dependencies. |
+
+### Promotion packages
+
+`export-package` produces a zip suitable for moving content between
+environments. The archive contains:
+
+```
+manifest.json                                  # source site, counts, requires
+graph.json                                     # closure: entities, edges, missing, cycles
+entities/{type}/{uuid}.json                    # per-entity payloads
+assets/sha256/{hash}                           # content-addressed file bytes
+checksums.json                                 # sha256 over every other file
+```
+
+Root selectors are passed as `entity_type:uuid` pairs, comma-separated:
+
+```bash
+drush cgxp "node:abc,node:def" --output=/tmp/promotion.zip
+```
+
+User entities ship as **stripped stubs**: only `uuid`, `name`, `mail`,
+`preferred_langcode`, `preferred_admin_langcode`, and `timezone` cross
+the wire. Password hashes, roles, init mail, and login/access timestamps
+are deliberately omitted. Importers should land stub users blocked until
+an administrator activates them.
+
+Phase 2b (importer) is not implemented yet; packages built today are
+inspectable artifacts but not yet applicable on a target.
 
 ## UI
 
