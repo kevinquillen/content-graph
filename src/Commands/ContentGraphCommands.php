@@ -8,9 +8,11 @@ use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Session\AccountInterface;
 use Drush\Attributes as CLI;
 use Drush\Commands\DrushCommands;
 
@@ -39,6 +41,8 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly GraphTraversalInterface $traversal,
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly ContentGraphProviderManagerInterface $providerManager,
+    private readonly ContentPackageBuilderInterface $packageBuilder,
+    private readonly AccountInterface $currentUser,
   ) {
     parent::__construct();
   }
@@ -305,6 +309,115 @@ final class ContentGraphCommands extends DrushCommands {
       'warnings' => [],
     ];
     $this->io()->writeln(json_encode($preview, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+  }
+
+  /**
+   * Previews the package that would be built from one or more root entities.
+   *
+   * Runs the full assembly pipeline (closure walk, provider serialization,
+   * asset collection, structural requires, manifest) without writing a zip.
+   * Useful for dry runs and for inspecting the requires block before
+   * shipping a package to a different environment.
+   *
+   * @param string $roots
+   *   Comma-separated root selectors as `entity_type:uuid` pairs. Example:
+   *   `node:abc-uuid,node:def-uuid`.
+   * @param array $options
+   *   Drush options.
+   */
+  #[CLI\Command(name: 'content-graph:package-preview', aliases: ['cgpp'])]
+  #[CLI\Argument(name: 'roots', description: 'Comma-separated root selectors as entity_type:uuid pairs.')]
+  #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the preview asset count.')]
+  public function packagePreview(string $roots, array $options = ['include-private' => FALSE]): void {
+    $root_specs = $this->parseRootSelectors($roots);
+    $preview = $this->packageBuilder->preview(
+      roots: $root_specs,
+      operatorUuid: $this->operatorUuid(),
+      options: ['include_private' => (bool) $options['include-private']],
+    );
+    $this->io()->writeln(json_encode($preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+  }
+
+  /**
+   * Builds a promotion package zip from one or more root entities.
+   *
+   * The output zip is written atomically: on success the file appears at
+   * --output; on failure the destination is untouched and a partial file
+   * is removed.
+   *
+   * @param string $roots
+   *   Comma-separated root selectors as `entity_type:uuid` pairs.
+   * @param array $options
+   *   Drush options.
+   */
+  #[CLI\Command(name: 'content-graph:export-package', aliases: ['cgxp'])]
+  #[CLI\Argument(name: 'roots', description: 'Comma-separated root selectors as entity_type:uuid pairs.')]
+  #[CLI\Option(name: 'output', description: 'Absolute path to write the package zip to. Required.')]
+  #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the package.')]
+  public function exportPackage(string $roots, array $options = ['output' => '', 'include-private' => FALSE]): void {
+    $output = (string) $options['output'];
+    if ($output === '') {
+      throw new \InvalidArgumentException('The --output option is required.');
+    }
+    $directory = dirname($output);
+    if (!is_dir($directory) || !is_writable($directory)) {
+      throw new \InvalidArgumentException(sprintf('Output directory %s is missing or not writable.', $directory));
+    }
+    $root_specs = $this->parseRootSelectors($roots);
+    $report = $this->packageBuilder->build(
+      roots: $root_specs,
+      outputPath: $output,
+      operatorUuid: $this->operatorUuid(),
+      options: ['include_private' => (bool) $options['include-private']],
+    );
+    $this->io()->success(sprintf(
+      'Wrote package %s (entities: %d, edges: %d, assets: %d) to %s',
+      $report['package_uuid'],
+      $report['counts']['entities'],
+      $report['counts']['edges'],
+      $report['counts']['assets'],
+      $report['output_path'],
+    ));
+    if (!empty($report['warnings'])) {
+      $this->io()->warning(sprintf('%d warning(s):', count($report['warnings'])));
+      foreach ($report['warnings'] as $warning) {
+        $this->io()->writeln(' - ' . $warning);
+      }
+    }
+    if (!empty($report['skipped'])) {
+      $this->io()->note(sprintf('Skipped %d entity(s):', count($report['skipped'])));
+      foreach ($report['skipped'] as $skip) {
+        $this->io()->writeln(sprintf(' - %s:%s (%s)', $skip['entity_type'], $skip['uuid'], $skip['reason']));
+      }
+    }
+  }
+
+  /**
+   * Parses comma-separated `entity_type:uuid` selectors into root arrays.
+   *
+   * @return list<array{entity_type: string, uuid: string}>
+   */
+  private function parseRootSelectors(string $raw): array {
+    $roots = [];
+    foreach (array_filter(array_map('trim', explode(',', $raw))) as $pair) {
+      $parts = explode(':', $pair, 2);
+      if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+        throw new \InvalidArgumentException(sprintf('Invalid root selector "%s"; expected entity_type:uuid.', $pair));
+      }
+      $roots[] = ['entity_type' => $parts[0], 'uuid' => $parts[1]];
+    }
+    if ($roots === []) {
+      throw new \InvalidArgumentException('At least one root selector is required.');
+    }
+    return $roots;
+  }
+
+  /**
+   * Returns the current user's UUID for manifest attribution, when available.
+   */
+  private function operatorUuid(): ?string {
+    $account = $this->entityTypeManager->getStorage('user')->load($this->currentUser->id());
+    return $account instanceof EntityInterface ? (string) $account->uuid() : NULL;
   }
 
   /**

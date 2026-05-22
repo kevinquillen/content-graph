@@ -46,4 +46,34 @@ interface ContentPackageBuilderInterface {
     array $options = [],
   ): array;
 
+  /**
+   * Assembles the manifest and report without writing a zip.
+   *
+   * Useful for dry runs and operator inspection: same closure walk, provider
+   * serialization, asset collection, and structural-requires evaluation as
+   * build(), but the writer is never invoked.
+   *
+   * @param array<int, array{entity_type: string, uuid: string}> $roots
+   * @param string|null $operatorUuid
+   * @param array{
+   *   include_private?: bool,
+   *   source_base_url?: string|null,
+   * } $options
+   *
+   * @return array{
+   *   manifest: array,
+   *   report: array{
+   *     package_uuid: string,
+   *     counts: array{entities: int, edges: int, assets: int},
+   *     warnings: list<string>,
+   *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
+   *   },
+   * }
+   */
+  public function preview(
+    array $roots,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array;
+
 }

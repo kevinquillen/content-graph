@@ -57,6 +57,51 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
     ?string $operatorUuid = NULL,
     array $options = [],
   ): array {
+    $assembled = $this->assemble($roots, $operatorUuid, $options);
+
+    $this->writer->write(
+      outputPath: $outputPath,
+      manifest: $assembled['manifest'],
+      graph: $assembled['graph'],
+      entities: $assembled['payloads'],
+      assets: $assembled['assets'],
+    );
+
+    return $assembled['report'] + ['output_path' => $outputPath];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function preview(
+    array $roots,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array {
+    $assembled = $this->assemble($roots, $operatorUuid, $options);
+    return [
+      'manifest' => $assembled['manifest'],
+      'report' => $assembled['report'],
+    ];
+  }
+
+  /**
+   * Runs the full assembly pipeline without writing the zip.
+   *
+   * @return array{
+   *   manifest: array,
+   *   graph: array,
+   *   payloads: array<string, array>,
+   *   assets: list<Asset>,
+   *   report: array{
+   *     package_uuid: string,
+   *     counts: array{entities: int, edges: int, assets: int},
+   *     warnings: list<string>,
+   *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
+   *   },
+   * }
+   */
+  private function assemble(array $roots, ?string $operatorUuid, array $options): array {
     $packageUuid = $this->uuidGenerator->generate();
     $includePrivate = (bool) ($options['include_private'] ?? FALSE);
     $sourceBaseUrl = $options['source_base_url'] ?? NULL;
@@ -108,24 +153,21 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
       'cycles' => $closure['cycles'],
     ];
 
-    $this->writer->write(
-      outputPath: $outputPath,
-      manifest: $manifest,
-      graph: $graph,
-      entities: $payloads,
-      assets: $assetResult['assets'],
-    );
-
     return [
-      'package_uuid' => $packageUuid,
-      'output_path' => $outputPath,
-      'counts' => [
-        'entities' => count($payloads),
-        'edges' => count($closure['edges']),
-        'assets' => count($assetResult['assets']),
+      'manifest' => $manifest,
+      'graph' => $graph,
+      'payloads' => $payloads,
+      'assets' => $assetResult['assets'],
+      'report' => [
+        'package_uuid' => $packageUuid,
+        'counts' => [
+          'entities' => count($payloads),
+          'edges' => count($closure['edges']),
+          'assets' => count($assetResult['assets']),
+        ],
+        'warnings' => $warnings,
+        'skipped' => $skipped,
       ],
-      'warnings' => $warnings,
-      'skipped' => $skipped,
     ];
   }
 

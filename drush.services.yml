@@ -7,5 +7,7 @@ services:
       - '@content_graph.traversal'
       - '@entity_type.manager'
       - '@plugin.manager.content_graph_provider'
+      - '@content_graph.package.builder'
+      - '@current_user'
     tags:
       - { name: drush.command }
