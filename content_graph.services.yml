@@ -31,6 +31,13 @@ services:
       - '@plugin.manager.field.field_type'
   Drupal\content_graph\Package\StructuralDependencyCollectorInterface: '@content_graph.package.structural_dependency_collector'
 
+  content_graph.package.asset_collector:
+    class: Drupal\content_graph\Package\AssetCollector
+    arguments:
+      - '@file_system'
+      - '@stream_wrapper_manager'
+  Drupal\content_graph\Package\AssetCollectorInterface: '@content_graph.package.asset_collector'
+
   content_graph.indexer:
     class: Drupal\content_graph\GraphIndexer
     arguments:
