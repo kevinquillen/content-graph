@@ -40,6 +40,19 @@ interface PackageWriterInterface {
   public function writeGraph(array $graph): void;
 
   /**
+   * Writes assets.json mapping File entity UUIDs to asset bytes.
+   *
+   * Optional: packages with no file assets do not need to call this.
+   * When called, must be invoked exactly once before close().
+   *
+   * @param array{
+   *   schema: string,
+   *   assets: list<array{file_uuid: string, sha256: string, size: int, mime: string, filename: string, uri: string}>,
+   * } $assetsManifest
+   */
+  public function writeAssetsManifest(array $assetsManifest): void;
+
+  /**
    * Writes one entity payload to the archive.
    *
    * @param string $packagePath

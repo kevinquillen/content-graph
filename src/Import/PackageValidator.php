@@ -52,6 +52,7 @@ final readonly class PackageValidator implements PackageValidatorInterface {
     'manifest.json',
     'graph.json',
     'checksums.json',
+    'assets.json',
     'entities/',
     'assets/sha256/',
   ];

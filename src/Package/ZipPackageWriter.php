@@ -66,11 +66,12 @@ final class ZipPackageWriter implements PackageWriterInterface {
   private array $hashes = [];
 
   /**
-   * Tracks whether writeGraph()/writeManifest() have been called.
+   * Tracks whether writeGraph()/writeManifest()/writeAssetsManifest() have
+   * been called.
    *
    * @var array<string, bool>
    */
-  private array $written = ['graph' => FALSE, 'manifest' => FALSE];
+  private array $written = ['graph' => FALSE, 'manifest' => FALSE, 'assets' => FALSE];
 
   /**
    * Live count of entries added to the archive (entities + assets + control).
@@ -92,7 +93,7 @@ final class ZipPackageWriter implements PackageWriterInterface {
     $this->outputPath = $outputPath;
     $this->tempPath = $outputPath . '.partial-' . bin2hex(random_bytes(6));
     $this->hashes = [];
-    $this->written = ['graph' => FALSE, 'manifest' => FALSE];
+    $this->written = ['graph' => FALSE, 'manifest' => FALSE, 'assets' => FALSE];
     $this->entryCount = 0;
 
     $zip = new \ZipArchive();
@@ -115,6 +116,18 @@ final class ZipPackageWriter implements PackageWriterInterface {
     }
     $this->writeJson('graph.json', $graph);
     $this->written['graph'] = TRUE;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function writeAssetsManifest(array $assetsManifest): void {
+    $this->assertOpen();
+    if ($this->written['assets']) {
+      throw new \LogicException('assets.json has already been written for this package.');
+    }
+    $this->writeJson('assets.json', $assetsManifest);
+    $this->written['assets'] = TRUE;
   }
 
   /**
@@ -254,7 +267,7 @@ final class ZipPackageWriter implements PackageWriterInterface {
     $this->outputPath = NULL;
     $this->tempPath = NULL;
     $this->hashes = [];
-    $this->written = ['graph' => FALSE, 'manifest' => FALSE];
+    $this->written = ['graph' => FALSE, 'manifest' => FALSE, 'assets' => FALSE];
     $this->entryCount = 0;
   }
 

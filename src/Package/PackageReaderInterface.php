@@ -55,6 +55,16 @@ interface PackageReaderInterface {
   public function getChecksums(): array;
 
   /**
+   * Returns the parsed assets.json contents, or NULL when absent.
+   *
+   * Packages with no file assets may omit assets.json entirely. Callers
+   * should treat NULL as "no assets" rather than as an error.
+   *
+   * @return array{schema: string, assets: list<array<string, mixed>>}|null
+   */
+  public function getAssetsManifest(): ?array;
+
+  /**
    * Iterates entity payloads in the package.
    *
    * Yields one entry per `entities/{entity_type}/{uuid}.json`. Memory is

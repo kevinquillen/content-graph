@@ -467,6 +467,15 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
       foreach ($assetResult['assets'] as $asset) {
         $this->writer->writeAsset($asset);
       }
+      if ($assetResult['assets'] !== []) {
+        $this->writer->writeAssetsManifest([
+          'schema' => 'drupal-content-graph-assets-manifest/v1',
+          'assets' => array_map(
+            static fn (Asset $a): array => $a->toManifestRow(),
+            $assetResult['assets'],
+          ),
+        ]);
+      }
 
       foreach ($missing as $row) {
         $warnings[] = sprintf(

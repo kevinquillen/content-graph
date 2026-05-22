@@ -32,4 +32,31 @@ final readonly class Asset {
     return 'assets/sha256/' . $this->sha256;
   }
 
+  /**
+   * Renders the manifest row that ties this asset's bytes to a File entity.
+   *
+   * Written to assets.json at the package root. The importer reads it to
+   * correlate File entity UUIDs (which carry no sha256 themselves) to the
+   * asset bytes stored at assets/sha256/{hash}.
+   *
+   * @return array{
+   *   file_uuid: string,
+   *   sha256: string,
+   *   size: int,
+   *   mime: string,
+   *   filename: string,
+   *   uri: string,
+   * }
+   */
+  public function toManifestRow(): array {
+    return [
+      'file_uuid' => $this->fileUuid,
+      'sha256' => $this->sha256,
+      'size' => $this->size,
+      'mime' => $this->mime,
+      'filename' => $this->filename,
+      'uri' => $this->uri,
+    ];
+  }
+
 }

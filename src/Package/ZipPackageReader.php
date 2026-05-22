@@ -19,7 +19,7 @@ namespace Drupal\content_graph\Package;
  */
 final class ZipPackageReader implements PackageReaderInterface {
 
-  private const CONTROL_FILES = ['manifest.json', 'graph.json', 'checksums.json'];
+  private const CONTROL_FILES = ['manifest.json', 'graph.json', 'checksums.json', 'assets.json'];
 
   /**
    * Active archive handle, or NULL when not in an open() session.
@@ -29,6 +29,8 @@ final class ZipPackageReader implements PackageReaderInterface {
   private ?array $manifest = NULL;
   private ?array $graph = NULL;
   private ?array $checksums = NULL;
+  private ?array $assetsManifest = NULL;
+  private bool $assetsManifestLoaded = FALSE;
 
   /**
    * Pre-computed list of entity payload entry names.
@@ -66,6 +68,9 @@ final class ZipPackageReader implements PackageReaderInterface {
       $this->manifest = $this->readJson('manifest.json');
       $this->graph = $this->readJson('graph.json');
       $this->checksums = $this->readJson('checksums.json');
+      // assets.json is optional — packages with no file assets omit it.
+      $this->assetsManifest = $this->readOptionalJson('assets.json');
+      $this->assetsManifestLoaded = TRUE;
       $this->indexEntries();
     } catch (\Throwable $e) {
       $this->close();
@@ -84,6 +89,8 @@ final class ZipPackageReader implements PackageReaderInterface {
     $this->manifest = NULL;
     $this->graph = NULL;
     $this->checksums = NULL;
+    $this->assetsManifest = NULL;
+    $this->assetsManifestLoaded = FALSE;
     $this->entityPaths = NULL;
     $this->assetPaths = NULL;
   }
@@ -110,6 +117,14 @@ final class ZipPackageReader implements PackageReaderInterface {
   public function getChecksums(): array {
     $this->assertOpen();
     return $this->checksums ?? throw new \RuntimeException('checksums.json missing from package.');
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function getAssetsManifest(): ?array {
+    $this->assertOpen();
+    return $this->assetsManifest;
   }
 
   /**
@@ -193,6 +208,17 @@ final class ZipPackageReader implements PackageReaderInterface {
     $contents = $this->zip->getFromName($name);
     if ($contents === FALSE) {
       throw new \RuntimeException(sprintf('Required package file %s is missing.', $name));
+    }
+    return json_decode($contents, TRUE, 512, JSON_THROW_ON_ERROR);
+  }
+
+  /**
+   * Reads and JSON-decodes an optional control file. Returns NULL when absent.
+   */
+  private function readOptionalJson(string $name): ?array {
+    $contents = $this->zip->getFromName($name);
+    if ($contents === FALSE) {
+      return NULL;
     }
     return json_decode($contents, TRUE, 512, JSON_THROW_ON_ERROR);
   }
