@@ -38,6 +38,10 @@ services:
       - '@stream_wrapper_manager'
   Drupal\content_graph\Package\AssetCollectorInterface: '@content_graph.package.asset_collector'
 
+  content_graph.package.manifest_builder:
+    class: Drupal\content_graph\Package\PackageManifestBuilder
+  Drupal\content_graph\Package\PackageManifestBuilderInterface: '@content_graph.package.manifest_builder'
+
   content_graph.indexer:
     class: Drupal\content_graph\GraphIndexer
     arguments:
