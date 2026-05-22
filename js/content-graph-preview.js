@@ -4,11 +4,101 @@
       const previews = drupalSettings.contentGraphPreview || {};
       Object.keys(previews).forEach((id) => {
         once('content-graph-preview', `#${id}`, context).forEach((element) => {
-          renderGraph(element, previews[id]);
+          const config = previews[id];
+          if (config && config.closureUrl) {
+            // Lazy-load: page rendered a small shell; fetch the closure
+            // JSON via XHR so the page itself stays tiny and the
+            // browser can cache the heavy payload with ETag.
+            lazyLoadClosure(element, config);
+          }
+          else {
+            // Backward-compat: legacy callers that embed the data
+            // directly in drupalSettings still render synchronously.
+            renderGraph(element, config);
+          }
         });
       });
     },
   };
+
+  function lazyLoadClosure(element, config) {
+    const mode = config.mode || 'graph';
+    showLoading(element, mode);
+    fetch(config.closureUrl, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return response.json();
+      })
+      .then((data) => {
+        if (mode === 'json') {
+          element.textContent = JSON.stringify(data, null, 2);
+        }
+        else {
+          renderGraph(element, data);
+          renderSummary(element, data);
+        }
+      })
+      .catch((error) => {
+        showError(element, mode, error);
+      });
+  }
+
+  function showLoading(element, mode) {
+    if (mode === 'json') {
+      element.textContent = Drupal.t('Loading closure JSON…');
+      return;
+    }
+    element.innerHTML = '';
+    const loading = document.createElement('div');
+    loading.className = 'content-graph-preview__loading';
+    loading.textContent = Drupal.t('Loading graph…');
+    element.appendChild(loading);
+  }
+
+  function showError(element, mode, error) {
+    const message = Drupal.t('Failed to load: @msg', { '@msg': error.message });
+    if (mode === 'json') {
+      element.textContent = JSON.stringify({ error: error.message }, null, 2);
+      return;
+    }
+    element.innerHTML = '';
+    const div = document.createElement('div');
+    div.className = 'content-graph-preview__error';
+    div.textContent = message;
+    element.appendChild(div);
+  }
+
+  /**
+   * Renders the entity/edge counts beside the graph canvas. Uses the
+   * sibling [data-cg-summary] container in the page shell when present.
+   */
+  function renderSummary(graphElement, data) {
+    const wrapper = graphElement.closest('.content-graph-preview');
+    if (!wrapper) {
+      return;
+    }
+    const summary = wrapper.querySelector('[data-cg-summary]');
+    if (!summary) {
+      return;
+    }
+    summary.innerHTML = '';
+    const list = document.createElement('ul');
+    list.className = 'content-graph-preview__summary-list';
+    [
+      `${(data.nodes || []).length} ${Drupal.t('entities')}`,
+      `${(data.edges || []).length} ${Drupal.t('edges')}`,
+    ].forEach((text) => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      list.appendChild(li);
+    });
+    summary.appendChild(list);
+  }
 
   function renderGraph(element, graph) {
     if (window.cytoscape) {

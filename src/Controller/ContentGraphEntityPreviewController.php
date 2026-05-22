@@ -15,6 +15,7 @@ use Drupal\Core\Entity\EntityInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -227,6 +228,13 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         $fields[$field_name] = SensitiveFieldRedactor::PLACEHOLDER;
         continue;
       }
+      // layout_section items contain a Section value object whose
+      // properties are private, so json_encode would emit "{}".
+      // Convert through the Section API into a clean structure.
+      if ($definition->getType() === 'layout_section') {
+        $fields[$field_name] = $this->readableLayoutSection($entity->get($field_name));
+        continue;
+      }
       $items = $entity->get($field_name);
       $values = [];
       foreach ($items as $item) {
@@ -247,6 +255,49 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
   }
 
   /**
+   * Renders a layout_section field as a readable structure.
+   *
+   * Walks each Section value object through its public API so the JSON
+   * panel sees real layout data instead of an empty "{}" emitted by
+   * json_encode against Section's private properties. Guards on
+   * class_exists so the main module remains decoupled from
+   * layout_builder being installed.
+   *
+   * @param \Drupal\Core\Field\FieldItemListInterface $items
+   *
+   * @return list<array<string, mixed>>
+   */
+  private function readableLayoutSection(\Drupal\Core\Field\FieldItemListInterface $items): array {
+    if (!class_exists(\Drupal\layout_builder\Section::class)) {
+      return [];
+    }
+    $sections = [];
+    foreach ($items as $item) {
+      $value = $item->getValue();
+      $section = $value['section'] ?? NULL;
+      if (!$section instanceof \Drupal\layout_builder\Section) {
+        continue;
+      }
+      $components = [];
+      foreach ($section->getComponents() as $uuid => $component) {
+        $components[] = [
+          'uuid' => $uuid,
+          'plugin_id' => $component->getPluginId(),
+          'region' => $component->getRegion(),
+          'weight' => $component->getWeight(),
+          'configuration' => $component->get('configuration') ?? [],
+        ];
+      }
+      $sections[] = [
+        'layout_id' => $section->getLayoutId(),
+        'layout_settings' => $section->getLayoutSettings(),
+        'components' => $components,
+      ];
+    }
+    return $sections;
+  }
+
+  /**
    * Renders the graph preview for one supported entity.
    *
    * @param \Drupal\Core\Entity\EntityInterface $entity
@@ -256,45 +307,39 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
    *   The graph preview render array.
    */
   private function buildEntityPreview(EntityInterface $entity): array {
-    $this->graphLiveIndexer->indexDependencyClosure($entity);
-
-    $roots = [[
-      'entity_type' => $entity->getEntityTypeId(),
-      'uuid' => (string) $entity->uuid(),
-    ],
-    ];
-    $closure = $this->graphTraversal->dependencyClosure($roots);
-    $preview = [
-      'schema' => 'drupal-content-graph-preview/v1',
-      'roots' => $roots,
-      'entities' => $closure['entities'],
-      'edges' => $closure['edges'],
-      'assets' => [],
-      'missing' => $closure['missing'],
-      'warnings' => [],
-    ];
+    // The page renders a small shell: a container + a closure URL.
+    // The closure JSON (potentially hundreds of KB on a content-rich
+    // site) is fetched lazily by the JS so the page itself stays small
+    // and the live-indexer walk happens against the JSON endpoint
+    // where the browser ETag short-circuits subsequent loads.
+    $closureUrl = \Drupal\Core\Url::fromRoute(
+      'content_graph.entity_closure_graph_json',
+      [
+        'entity_type' => $entity->getEntityTypeId(),
+        'uuid' => (string) $entity->uuid(),
+      ],
+    )->toString();
 
     return [
       '#type' => 'container',
       '#attributes' => ['class' => ['content-graph-preview']],
-      // The live indexer must run on every page load so missing references
-      // get backfilled. Caching the render output would skip that walk.
       '#cache' => ['max-age' => 0],
       '#attached' => [
         'library' => ['content_graph/preview'],
         'drupalSettings' => [
           'contentGraphPreview' => [
-            'content-graph-entity-preview' => $this->visualizationData($preview),
+            'content-graph-entity-preview' => [
+              'closureUrl' => $closureUrl,
+              'mode' => 'graph',
+            ],
           ],
         ],
       ],
       'summary' => [
-        '#theme' => 'item_list',
-        '#title' => $this->t('Summary'),
-        '#items' => [
-          $this->t('@count entities', ['@count' => count($preview['entities'])]),
-          $this->t('@count edges', ['@count' => count($preview['edges'])]),
-          $this->t('@count missing dependencies', ['@count' => count($preview['missing'])]),
+        '#type' => 'container',
+        '#attributes' => [
+          'class' => ['content-graph-preview__summary'],
+          'data-cg-summary' => 'true',
         ],
       ],
       'graph' => [
@@ -328,6 +373,80 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     if (!$entity instanceof EntityInterface) {
       throw new NotFoundHttpException();
     }
+    // Lazy-load the same way the graph tab does: empty <pre> + URL.
+    $closureUrl = \Drupal\Core\Url::fromRoute(
+      'content_graph.entity_closure_raw_json',
+      [
+        'entity_type' => $entity->getEntityTypeId(),
+        'uuid' => (string) $entity->uuid(),
+      ],
+    )->toString();
+    return [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['content-graph-preview']],
+      '#cache' => ['max-age' => 0],
+      '#attached' => [
+        'library' => ['content_graph/preview'],
+        'drupalSettings' => [
+          'contentGraphPreview' => [
+            'content-graph-entity-json' => [
+              'closureUrl' => $closureUrl,
+              'mode' => 'json',
+            ],
+          ],
+        ],
+      ],
+      'value' => [
+        '#type' => 'html_tag',
+        '#tag' => 'pre',
+        '#attributes' => [
+          'id' => 'content-graph-entity-json',
+          'class' => ['content-graph-preview__json-page'],
+        ],
+        '#value' => $this->t('Loading…'),
+      ],
+    ];
+  }
+
+  /**
+   * Returns the closure visualization data for the graph tab.
+   *
+   * Serves the data the per-entity content-graph page used to embed in
+   * the rendered HTML. Splitting it out lets the page itself render
+   * tiny and lets the browser cache the heavy closure JSON via ETag:
+   * subsequent visits return 304 with no body when nothing changed.
+   */
+  public function entityClosureGraphJson(Request $request, string $entity_type, string $uuid): Response {
+    [$preview, $etag] = $this->computeClosureForEndpoint($entity_type, $uuid);
+    return $this->jsonWithEtag($request, $etag, $this->visualizationData($preview));
+  }
+
+  /**
+   * Returns the raw closure preview for the Content JSON tab.
+   *
+   * Same closure computation as the graph endpoint; different output
+   * shape (the raw dependencyClosure result rather than the JS
+   * visualization payload).
+   */
+  public function entityClosureRawJson(Request $request, string $entity_type, string $uuid): Response {
+    [$preview, $etag] = $this->computeClosureForEndpoint($entity_type, $uuid);
+    return $this->jsonWithEtag($request, $etag, $preview);
+  }
+
+  /**
+   * Shared closure computation for both endpoints.
+   *
+   * @return array{0: array, 1: string}
+   *   [preview payload, ETag string].
+   */
+  private function computeClosureForEndpoint(string $entity_type, string $uuid): array {
+    if (!$this->entityTypeManager()->hasDefinition($entity_type)) {
+      throw new NotFoundHttpException();
+    }
+    $entity = $this->loadEntityForPanel($entity_type, $uuid);
+    if (!$entity instanceof EntityInterface) {
+      throw new NotFoundHttpException();
+    }
     $this->graphLiveIndexer->indexDependencyClosure($entity);
     $roots = [[
       'entity_type' => $entity->getEntityTypeId(),
@@ -343,17 +462,29 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       'missing' => $closure['missing'],
       'warnings' => [],
     ];
-    return [
-      '#type' => 'container',
-      '#attributes' => ['class' => ['content-graph-preview']],
-      '#cache' => ['max-age' => 0],
-      'value' => [
-        '#type' => 'html_tag',
-        '#tag' => 'pre',
-        '#attributes' => ['class' => ['content-graph-preview__json-page']],
-        '#value' => json_encode($preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
-      ],
-    ];
+
+    // ETag is the SHA-256 of every visible content_hash, sorted. Any
+    // entity in the closure mutating its hash changes the ETag, which
+    // invalidates the browser cache automatically.
+    $hashes = [];
+    foreach ($preview['entities'] as $row) {
+      $hashes[] = (string) ($row['content_hash'] ?? '');
+    }
+    sort($hashes);
+    $etag = '"' . hash('sha256', implode("\n", $hashes)) . '"';
+    return [$preview, $etag];
+  }
+
+  /**
+   * Builds a JsonResponse honoring the request's If-None-Match header.
+   */
+  private function jsonWithEtag(Request $request, string $etag, array $payload): Response {
+    if ($request->headers->get('If-None-Match') === $etag) {
+      return new Response('', 304, ['ETag' => $etag]);
+    }
+    $response = new JsonResponse($payload);
+    $response->headers->set('ETag', $etag);
+    return $response;
   }
 
   /**

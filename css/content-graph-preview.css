@@ -74,6 +74,29 @@
   max-height: 80vh;
 }
 
+.content-graph-preview__loading,
+.content-graph-preview__error {
+  padding: 2rem;
+  text-align: center;
+  font-size: 0.95rem;
+  color: #55565b;
+}
+
+.content-graph-preview__error {
+  color: #d72222;
+}
+
+.content-graph-preview__summary-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  color: #55565b;
+}
+
 .content-graph-preview__edges line {
   stroke: #8e929c;
   stroke-width: 1.5;

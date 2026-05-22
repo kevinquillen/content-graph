@@ -22,6 +22,34 @@ content_graph.import:
   requirements:
     _permission: 'apply content graph imports'
 
+content_graph.entity_closure_graph_json:
+  path: '/admin/content/content-graph/closure/{entity_type}/{uuid}/graph.json'
+  defaults:
+    _controller: '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entityClosureGraphJson'
+    _format: 'json'
+  requirements:
+    _permission: 'view content graph'
+    entity_type: '[a-z][a-z0-9_]*'
+    uuid: '[0-9a-fA-F-]{8,36}'
+    _format: 'json'
+  methods: [GET]
+  options:
+    no_cache: TRUE
+
+content_graph.entity_closure_raw_json:
+  path: '/admin/content/content-graph/closure/{entity_type}/{uuid}/raw.json'
+  defaults:
+    _controller: '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entityClosureRawJson'
+    _format: 'json'
+  requirements:
+    _permission: 'view content graph'
+    entity_type: '[a-z][a-z0-9_]*'
+    uuid: '[0-9a-fA-F-]{8,36}'
+    _format: 'json'
+  methods: [GET]
+  options:
+    no_cache: TRUE
+
 content_graph.entity_json:
   path: '/admin/content/content-graph/entity/{entity_type}/{uuid}/json'
   defaults:
