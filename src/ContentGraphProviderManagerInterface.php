@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Drupal\content_graph;
 
 use Drupal\Component\Plugin\Discovery\CachedDiscoveryInterface;
+use Drupal\content_graph\Plugin\ContentGraphProvider\ContentGraphProviderInterface;
+use Drupal\Core\Entity\EntityInterface;
 
 /**
  * Defines the content graph provider manager contract.
@@ -29,5 +31,16 @@ interface ContentGraphProviderManagerInterface extends CachedDiscoveryInterface 
    *   getSortedProviders().
    */
   public function getSortedDefinitions(): array;
+
+  /**
+   * Returns the highest-priority provider that supports the given entity.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity to resolve a provider for.
+   *
+   * @return \Drupal\content_graph\Plugin\ContentGraphProvider\ContentGraphProviderInterface|null
+   *   The matching provider, or NULL when no provider claims the entity.
+   */
+  public function getProviderForEntity(EntityInterface $entity): ?ContentGraphProviderInterface;
 
 }

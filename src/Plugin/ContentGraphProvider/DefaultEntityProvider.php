@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Plugin\ContentGraphProvider;
 
 use Drupal\content_graph\Attribute\ContentGraphProvider;
+use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -35,12 +36,15 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    *   The plugin definition.
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager, used to resolve link field entity URIs.
+   * @param \Drupal\content_graph\Package\ContentEntitySerializerInterface $packageSerializer
+   *   The package serializer used for promotion exports.
    */
   public function __construct(
     array $configuration,
     string $plugin_id,
     mixed $plugin_definition,
     protected readonly EntityTypeManagerInterface $entityTypeManager,
+    protected readonly ContentEntitySerializerInterface $packageSerializer,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -54,6 +58,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
       $plugin_id,
       $plugin_definition,
       $container->get('entity_type.manager'),
+      $container->get(ContentEntitySerializerInterface::class),
     );
   }
 
@@ -79,6 +84,21 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    */
   public function normalize(EntityInterface $entity): array {
     return [];
+  }
+
+  /**
+   * {@inheritdoc}
+   *
+   * Delegates to the generic ContentEntitySerializer. Providers for entity
+   * types that need to strip or augment fields (users, paragraphs, layout
+   * builder) should override this and call $this->packageSerializer
+   * themselves before applying their per-type policy.
+   */
+  public function serializeForPackage(EntityInterface $entity): array {
+    if (!$entity instanceof ContentEntityInterface) {
+      return [];
+    }
+    return $this->packageSerializer->serialize($entity);
   }
 
   /**

@@ -7,6 +7,7 @@ namespace Drupal\content_graph;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
 use Drupal\content_graph\Plugin\ContentGraphProvider\ContentGraphProviderInterface;
 use Drupal\Core\Cache\CacheBackendInterface;
+use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\Plugin\DefaultPluginManager;
 
@@ -71,6 +72,18 @@ final class ContentGraphProviderManager extends DefaultPluginManager implements 
       ]
     );
     return $definitions;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function getProviderForEntity(EntityInterface $entity): ?ContentGraphProviderInterface {
+    foreach ($this->getSortedProviders() as $provider) {
+      if ($provider->supports($entity)) {
+        return $provider;
+      }
+    }
+    return NULL;
   }
 
 }

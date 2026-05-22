@@ -45,4 +45,23 @@ interface ContentGraphProviderInterface {
    */
   public function discoverEdges(EntityInterface $entity): array;
 
+  /**
+   * Serializes an entity into the payload that ships inside a package.
+   *
+   * The default implementation delegates to the generic
+   * ContentEntitySerializer. Per-entity-type providers should override this
+   * when they need to strip sensitive fields, preserve structural metadata
+   * (e.g. paragraph parent pointers), or otherwise diverge from the generic
+   * payload shape. Returning an empty array signals that the entity should
+   * be skipped in the package.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being packaged.
+   *
+   * @return array
+   *   The package payload; structure matches
+   *   ContentEntitySerializerInterface::serialize().
+   */
+  public function serializeForPackage(EntityInterface $entity): array;
+
 }

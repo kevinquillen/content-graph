@@ -43,4 +43,15 @@ final class ConfigEntityProvider extends PluginBase implements ContentGraphProvi
     return [];
   }
 
+  /**
+   * {@inheritdoc}
+   *
+   * Config entities are intentionally never packaged: content_graph promotes
+   * content, CMI promotes config. Returning an empty array signals the
+   * package builder to skip this entity entirely.
+   */
+  public function serializeForPackage(EntityInterface $entity): array {
+    return [];
+  }
+
 }
