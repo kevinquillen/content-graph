@@ -150,6 +150,36 @@ The importer:
 User entities ship as stripped stubs; the applier lands them blocked
 so an administrator must activate them.
 
+### Pushing a package to a remote site
+
+```bash
+# Build locally
+drush cgxp --all --output=/tmp/promotion.zip
+
+# Push to a remote target site (or apply locally without --remote)
+CONTENT_GRAPH_REMOTE_PASSWORD=... \
+  drush cgia /tmp/promotion.zip \
+    --remote=https://staging.example.com \
+    --user=importer-bot
+```
+
+The remote site must have the `content_graph_remote` submodule enabled
+(`drush en content_graph_remote`). That submodule:
+
+- Exposes `POST /content-graph/import` (multipart upload, form field
+  `package`).
+- Authenticates via `basic_auth` (HTTPS recommended) or session cookie.
+- Requires the `apply content graph imports` permission. Granted only to
+  trusted service accounts: a holder can write any content the package
+  contains.
+- Caps upload size at the PHP / web-server limits. For multi-GB
+  packages, raise `upload_max_filesize` and `post_max_size` on the
+  receiver, or ship chunked output via `cgxp --chunk-size=`.
+
+Pass `--no-rollback` to ask the remote to leave partial-apply state in
+place (useful for debugging). Defaults to roll back on the remote, just
+like local apply.
+
 ### Asset bytes
 
 File entity bytes ship inside the package at `assets/sha256/{hash}` and
