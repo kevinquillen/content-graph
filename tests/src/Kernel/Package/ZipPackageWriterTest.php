@@ -9,7 +9,7 @@ use Drupal\content_graph\Package\PackageWriterInterface;
 use Drupal\KernelTests\KernelTestBase;
 
 /**
- * Tests the ZIP-based package writer.
+ * Tests the streaming ZIP-based package writer.
  *
  * @group content_graph
  */
@@ -21,14 +21,11 @@ final class ZipPackageWriterTest extends KernelTestBase {
   protected static $modules = ['content_graph', 'system'];
 
   /**
-   * The writer must emit a valid zip whose checksums.json covers every file.
+   * Happy-path streaming write produces a valid archive with full checksums.
    */
-  public function testWritesArchiveWithCoveringChecksums(): void {
+  public function testStreamingWriteProducesArchive(): void {
     $writer = $this->container->get(PackageWriterInterface::class);
-    $output = tempnam(sys_get_temp_dir(), 'cg-package-') . '.zip';
-    if (file_exists($output)) {
-      unlink($output);
-    }
+    $output = $this->tempZipPath();
 
     $assetTmp = tempnam(sys_get_temp_dir(), 'cg-asset-');
     $assetBytes = 'binary asset bytes';
@@ -45,46 +42,137 @@ final class ZipPackageWriterTest extends KernelTestBase {
     );
 
     try {
-      $writer->write(
-        outputPath: $output,
-        manifest: ['schema' => 'manifest-schema'],
-        graph: ['roots' => [['entity_type' => 'node', 'uuid' => 'abc']]],
-        entities: ['entities/node/abc.json' => ['uuid' => 'abc']],
-        assets: [$asset],
-      );
+      $writer->open($output);
+      $writer->writeGraph(['roots' => [['entity_type' => 'node', 'uuid' => 'abc']]]);
+      $writer->writeEntity('entities/node/abc.json', ['uuid' => 'abc']);
+      $writer->writeAsset($asset);
+      $writer->writeManifest(['schema' => 'manifest-schema']);
+      $writer->close();
 
       $this->assertFileExists($output);
-
-      $zip = new \ZipArchive();
-      $this->assertTrue($zip->open($output) === TRUE);
-
-      $names = [];
-      for ($i = 0; $i < $zip->numFiles; $i++) {
-        $names[] = $zip->getNameIndex($i);
-      }
+      $names = $this->archiveNames($output);
       $this->assertContains('manifest.json', $names);
       $this->assertContains('graph.json', $names);
       $this->assertContains('entities/node/abc.json', $names);
       $this->assertContains('assets/sha256/' . $assetHash, $names);
       $this->assertContains('checksums.json', $names);
 
-      $checksums = json_decode($zip->getFromName('checksums.json'), TRUE);
+      $checksums = $this->readArchiveJson($output, 'checksums.json');
       $this->assertSame('sha256', $checksums['algorithm']);
+      $this->assertSame($assetHash, $checksums['files']['assets/sha256/' . $assetHash]);
       $this->assertArrayHasKey('manifest.json', $checksums['files']);
       $this->assertArrayHasKey('graph.json', $checksums['files']);
       $this->assertArrayHasKey('entities/node/abc.json', $checksums['files']);
-      $this->assertSame($assetHash, $checksums['files']['assets/sha256/' . $assetHash]);
-      $zip->close();
 
-      // No half-written tmp file should survive.
-      $partials = glob($output . '.partial-*') ?: [];
-      $this->assertSame([], $partials);
+      $this->assertSame([], $this->partialFiles($output));
     } finally {
-      if (file_exists($output)) {
-        unlink($output);
-      }
-      if (file_exists($assetTmp)) {
-        unlink($assetTmp);
+      $this->cleanup([$output, $assetTmp]);
+    }
+  }
+
+  /**
+   * Asset bytes with the same SHA-256 dedupe inside a single package.
+   */
+  public function testIdenticalAssetsAreDedupedInsidePackage(): void {
+    $writer = $this->container->get(PackageWriterInterface::class);
+    $output = $this->tempZipPath();
+
+    $tmp = tempnam(sys_get_temp_dir(), 'cg-dupe-');
+    file_put_contents($tmp, 'dupe bytes');
+    $hash = hash('sha256', 'dupe bytes');
+    $assetA = new Asset('a', $hash, 10, 'text/plain', 'a.txt', 'public://a.txt', $tmp);
+    $assetB = new Asset('b', $hash, 10, 'text/plain', 'b.txt', 'public://b.txt', $tmp);
+
+    try {
+      $writer->open($output);
+      $writer->writeGraph(['roots' => []]);
+      $writer->writeAsset($assetA);
+      $writer->writeAsset($assetB);
+      $writer->writeManifest(['schema' => 'm']);
+      $writer->close();
+
+      $names = $this->archiveNames($output);
+      $matches = array_filter($names, static fn (string $n): bool => str_starts_with($n, 'assets/sha256/'));
+      $this->assertCount(1, $matches, 'Identical bytes must appear once in the archive.');
+    } finally {
+      $this->cleanup([$output, $tmp]);
+    }
+  }
+
+  /**
+   * abort() removes the partial file and leaves the destination clean.
+   */
+  public function testAbortRemovesPartialFile(): void {
+    $writer = $this->container->get(PackageWriterInterface::class);
+    $output = $this->tempZipPath();
+
+    $writer->open($output);
+    $writer->writeGraph(['roots' => []]);
+    $writer->writeEntity('entities/node/abc.json', ['uuid' => 'abc']);
+    $writer->abort();
+
+    $this->assertFileDoesNotExist($output, 'Destination must not exist after abort.');
+    $this->assertSame([], $this->partialFiles($output), 'Partial file must be removed by abort.');
+  }
+
+  /**
+   * Closing without graph.json or manifest.json must fail loudly.
+   */
+  public function testCloseRequiresGraphAndManifest(): void {
+    $writer = $this->container->get(PackageWriterInterface::class);
+    $output = $this->tempZipPath();
+
+    try {
+      $writer->open($output);
+      $this->expectException(\LogicException::class);
+      $writer->close();
+    } finally {
+      $writer->abort();
+      $this->cleanup([$output]);
+    }
+  }
+
+  private function tempZipPath(): string {
+    $path = tempnam(sys_get_temp_dir(), 'cg-pkg-') . '.zip';
+    if (file_exists($path)) {
+      unlink($path);
+    }
+    return $path;
+  }
+
+  /**
+   * @return list<string>
+   */
+  private function archiveNames(string $path): array {
+    $zip = new \ZipArchive();
+    $this->assertTrue($zip->open($path) === TRUE);
+    $names = [];
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+      $names[] = $zip->getNameIndex($i);
+    }
+    $zip->close();
+    return $names;
+  }
+
+  private function readArchiveJson(string $path, string $name): array {
+    $zip = new \ZipArchive();
+    $this->assertTrue($zip->open($path) === TRUE);
+    $contents = $zip->getFromName($name);
+    $zip->close();
+    return json_decode($contents, TRUE, 512, JSON_THROW_ON_ERROR);
+  }
+
+  /**
+   * @return list<string>
+   */
+  private function partialFiles(string $output): array {
+    return glob($output . '.partial-*') ?: [];
+  }
+
+  private function cleanup(array $paths): void {
+    foreach ($paths as $path) {
+      if (is_string($path) && file_exists($path)) {
+        @unlink($path);
       }
     }
   }

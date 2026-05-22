@@ -5,36 +5,77 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Package;
 
 /**
- * Writes a fully-assembled promotion package to disk.
+ * Stateful streaming writer for promotion packages.
  *
- * Writers are responsible for atomicity: a half-written package must never
- * appear at the destination path. checksums.json must include every other
- * file in the archive so an importer can fail closed on tampering.
+ * Lifecycle:
+ *   open()
+ *   -> writeGraph() (once)
+ *   -> writeEntity() / writeAsset() (any order, any number)
+ *   -> writeManifest() (once, last; depends on aggregated counts)
+ *   -> close()                              # atomic rename onto destination
+ * On error the caller must invoke abort() to clean up the partial file.
+ *
+ * Streaming is mandatory at package scales above a few thousand entities:
+ * buffering every payload before a single write() call forces hundreds of
+ * megabytes of JSON to live in memory simultaneously. This interface lets
+ * the orchestrator stream one entity at a time through the writer and
+ * discard each payload immediately after it lands in the archive.
  */
 interface PackageWriterInterface {
 
   /**
-   * Writes a promotion package atomically to $outputPath.
+   * Opens a new package for writing.
    *
-   * @param string $outputPath
-   *   Absolute filesystem path for the final package archive.
-   * @param array $manifest
-   *   Manifest payload, written as manifest.json at the archive root.
-   * @param array $graph
-   *   Graph payload, written as graph.json at the archive root.
-   * @param array<string, array> $entities
-   *   Map of package-relative path (e.g. entities/node/{uuid}.json) to
-   *   entity payload array.
-   * @param array<int, \Drupal\content_graph\Package\Asset> $assets
-   *   Asset records whose bytes are streamed into the archive at
-   *   assets/sha256/{hash}.
+   * Implementations write to a temporary file alongside the final path so a
+   * crashed or aborted run never leaves a half-valid archive at $outputPath.
+   *
+   * @throws \RuntimeException
+   *   When the underlying archive cannot be opened.
    */
-  public function write(
-    string $outputPath,
-    array $manifest,
-    array $graph,
-    array $entities,
-    array $assets,
-  ): void;
+  public function open(string $outputPath): void;
+
+  /**
+   * Writes graph.json. Must be called exactly once.
+   */
+  public function writeGraph(array $graph): void;
+
+  /**
+   * Writes one entity payload to the archive.
+   *
+   * @param string $packagePath
+   *   Package-relative path, e.g. entities/node/{uuid}.json.
+   * @param array $payload
+   *   The payload produced by the serializer.
+   */
+  public function writeEntity(string $packagePath, array $payload): void;
+
+  /**
+   * Streams one asset's bytes into the archive from disk.
+   *
+   * The asset's pre-computed sha256 is reused for checksums.json rather
+   * than rehashing the bytes a second time.
+   */
+  public function writeAsset(Asset $asset): void;
+
+  /**
+   * Writes manifest.json. Must be called exactly once, after all entity
+   * and asset writes so the manifest's counts/warnings can reflect them.
+   */
+  public function writeManifest(array $manifest): void;
+
+  /**
+   * Finalizes the package: writes checksums.json, closes the archive,
+   * atomically renames the temp file onto the destination.
+   *
+   * @throws \RuntimeException
+   *   When the archive cannot be finalized.
+   */
+  public function close(): void;
+
+  /**
+   * Aborts a partially-written package. Safe to call after any failure.
+   * Deletes the temporary file if present; never throws.
+   */
+  public function abort(): void;
 
 }

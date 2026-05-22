@@ -59,13 +59,25 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
   ): array {
     $assembled = $this->assemble($roots, $operatorUuid, $options);
 
-    $this->writer->write(
-      outputPath: $outputPath,
-      manifest: $assembled['manifest'],
-      graph: $assembled['graph'],
-      entities: $assembled['payloads'],
-      assets: $assembled['assets'],
-    );
+    // Adapter while the streaming pipeline is wired in. Phase 2a streaming
+    // refactor lifts the entity loop out of assemble() so payloads no longer
+    // need to be buffered in $assembled['payloads']. Until then, replay the
+    // buffered payloads through the streaming writer one at a time.
+    $this->writer->open($outputPath);
+    try {
+      $this->writer->writeGraph($assembled['graph']);
+      foreach ($assembled['payloads'] as $packagePath => $payload) {
+        $this->writer->writeEntity($packagePath, $payload);
+      }
+      foreach ($assembled['assets'] as $asset) {
+        $this->writer->writeAsset($asset);
+      }
+      $this->writer->writeManifest($assembled['manifest']);
+      $this->writer->close();
+    } catch (\Throwable $e) {
+      $this->writer->abort();
+      throw $e;
+    }
 
     return $assembled['report'] + ['output_path' => $outputPath];
   }
