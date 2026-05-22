@@ -46,6 +46,12 @@ services:
     class: Drupal\content_graph\Package\PackageChecksum
   Drupal\content_graph\Package\PackageChecksumInterface: '@content_graph.package.checksum'
 
+  content_graph.package.writer:
+    class: Drupal\content_graph\Package\ZipPackageWriter
+    arguments:
+      - '@content_graph.package.checksum'
+  Drupal\content_graph\Package\PackageWriterInterface: '@content_graph.package.writer'
+
   content_graph.indexer:
     class: Drupal\content_graph\GraphIndexer
     arguments:
