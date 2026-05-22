@@ -8,12 +8,12 @@ use Drupal\content_graph\Package\AssetCollectorInterface;
 use Drupal\file\Entity\File;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\user\Entity\User;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests the asset collector that produces content-addressed Asset records.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class AssetCollectorTest extends KernelTestBase {
 
   /**

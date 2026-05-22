@@ -6,12 +6,12 @@ namespace Drupal\Tests\content_graph\Kernel\Package;
 
 use Drupal\content_graph\Package\PackageChecksumInterface;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests the package checksum primitives.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class PackageChecksumTest extends KernelTestBase {
 
   /**

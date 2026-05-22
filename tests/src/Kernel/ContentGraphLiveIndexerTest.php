@@ -15,12 +15,12 @@ use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\media\Traits\MediaTypeCreationTrait;
 use Drupal\user\Entity\User;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests the live indexer that runs on every preview request.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class ContentGraphLiveIndexerTest extends KernelTestBase {
 
   use MediaTypeCreationTrait;

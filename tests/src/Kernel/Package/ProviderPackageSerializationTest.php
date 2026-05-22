@@ -9,12 +9,12 @@ use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests that provider plugins route serialization through the package layer.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class ProviderPackageSerializationTest extends KernelTestBase {
 
   /**

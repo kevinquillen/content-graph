@@ -15,12 +15,12 @@ use Drupal\node\Entity\NodeType;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\user\Entity\User;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests ContentEntitySerializer output for package-bound payloads.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class ContentEntitySerializerTest extends KernelTestBase {
 
   /**

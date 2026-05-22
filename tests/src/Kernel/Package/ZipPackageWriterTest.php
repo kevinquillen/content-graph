@@ -7,12 +7,12 @@ namespace Drupal\Tests\content_graph\Kernel\Package;
 use Drupal\content_graph\Package\Asset;
 use Drupal\content_graph\Package\PackageWriterInterface;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests the streaming ZIP-based package writer.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class ZipPackageWriterTest extends KernelTestBase {
 
   /**

@@ -8,12 +8,12 @@ use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests the queue worker that processes entity hook upserts.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class ContentGraphQueueWorkerTest extends KernelTestBase {
 
   /**

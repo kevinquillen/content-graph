@@ -7,12 +7,12 @@ namespace Drupal\Tests\content_graph\Kernel\Package;
 use Drupal\content_graph\Package\PackageManifestBuilder;
 use Drupal\content_graph\Package\PackageManifestBuilderInterface;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests manifest.json assembly for promotion packages.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class PackageManifestBuilderTest extends KernelTestBase {
 
   /**

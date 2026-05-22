@@ -13,12 +13,12 @@ use Drupal\node\Entity\NodeType;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\user\Entity\User;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests the structural dependency collector that powers the requires block.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class StructuralDependencyCollectorTest extends KernelTestBase {
 
   /**

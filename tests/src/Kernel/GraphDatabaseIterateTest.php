@@ -6,12 +6,12 @@ namespace Drupal\Tests\content_graph\Kernel;
 
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests GraphDatabase::iterate() pagination.
- *
- * @group content_graph
  */
+#[Group('content_graph')]
 final class GraphDatabaseIterateTest extends KernelTestBase {
 
   /**
