@@ -36,6 +36,17 @@ use Drupal\Core\Field\FieldTypePluginManagerInterface;
 final class StructuralDependencyCollector implements StructuralDependencyCollectorInterface {
 
   /**
+   * Pseudo-providers reported by Drupal that are not real installable modules.
+   *
+   * Drupal's entity-type and field-type plugin definitions sometimes carry
+   * a `provider` of `core`, which is not a module the operator can enable
+   * or uninstall. Recording it in the requires block would cause every
+   * import preflight to fail with a "missing_module: core" finding
+   * because moduleHandler->moduleExists('core') is always FALSE.
+   */
+  private const PSEUDO_PROVIDERS = ['core'];
+
+  /**
    * Accumulator: module-name => TRUE.
    *
    * @var array<string, true>
@@ -93,7 +104,10 @@ final class StructuralDependencyCollector implements StructuralDependencyCollect
 
     $definition = $this->entityTypeManager->getDefinition($entity_type_id, FALSE);
     if ($definition !== NULL) {
-      $this->modules[$definition->getProvider()] = TRUE;
+      $provider = $definition->getProvider();
+      if (!in_array($provider, self::PSEUDO_PROVIDERS, TRUE)) {
+        $this->modules[$provider] = TRUE;
+      }
     }
 
     $this->bundles[$entity_type_id . ':' . $bundle] = [
@@ -116,7 +130,10 @@ final class StructuralDependencyCollector implements StructuralDependencyCollect
         ];
         $field_type_definition = $this->fieldTypeManager->getDefinition($type, FALSE);
         if ($field_type_definition !== NULL && isset($field_type_definition['provider'])) {
-          $this->modules[$field_type_definition['provider']] = TRUE;
+          $provider = (string) $field_type_definition['provider'];
+          if (!in_array($provider, self::PSEUDO_PROVIDERS, TRUE)) {
+            $this->modules[$provider] = TRUE;
+          }
         }
       }
     }
