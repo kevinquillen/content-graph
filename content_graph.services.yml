@@ -71,6 +71,12 @@ services:
       - '@entity_field.manager'
   Drupal\content_graph\Import\StructuralPreflightInterface: '@content_graph.import.structural_preflight'
 
+  content_graph.import.entity_matcher:
+    class: Drupal\content_graph\Import\UuidEntityMatcher
+    arguments:
+      - '@entity_type.manager'
+  Drupal\content_graph\Import\EntityMatcherInterface: '@content_graph.import.entity_matcher'
+
   content_graph.package.builder:
     class: Drupal\content_graph\Package\ContentPackageBuilder
     arguments:
