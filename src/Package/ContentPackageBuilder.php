@@ -17,34 +17,32 @@ use Drupal\file\FileInterface;
 /**
  * Default orchestrator for promotion package creation.
  *
- * The build flow is:
+ * build() streams entities through the writer one at a time: each closure
+ * row is loaded, serialized via its provider, written to the zip, and
+ * discarded before the next iteration. Peak memory holds one payload at a
+ * time plus the closure metadata, not every payload simultaneously.
  *
- *   roots
- *     -> GraphTraversal::dependencyClosure
- *     -> load each entity by UUID
- *     -> route each entity through its provider's serializeForPackage()
- *     -> AssetCollector for file entities
- *     -> StructuralDependencyCollector for the requires block
- *     -> PackageManifestBuilder
- *     -> PackageWriter
+ * preview() retains a buffered pipeline because operators inspect the
+ * result interactively; preview output is intentionally small and never
+ * runs against bulk modes.
  *
- * Entities the closure flagged as deleted, or whose provider returned an
+ * Entities flagged deleted by the closure, or whose provider returned an
  * empty payload (config entities, opt-out providers), are skipped and
- * reported in the build report so the operator can audit omissions.
+ * reported in the build report so omissions are auditable.
  */
-final readonly class ContentPackageBuilder implements ContentPackageBuilderInterface {
+final class ContentPackageBuilder implements ContentPackageBuilderInterface {
 
   public function __construct(
-    private GraphTraversalInterface $traversal,
-    private ContentGraphProviderManagerInterface $providerManager,
-    private StructuralDependencyCollectorInterface $structuralCollector,
-    private AssetCollectorInterface $assetCollector,
-    private PackageManifestBuilderInterface $manifestBuilder,
-    private PackageWriterInterface $writer,
-    private EntityTypeManagerInterface $entityTypeManager,
-    private ConfigFactoryInterface $configFactory,
-    private TimeInterface $time,
-    private UuidInterface $uuidGenerator,
+    private readonly GraphTraversalInterface $traversal,
+    private readonly ContentGraphProviderManagerInterface $providerManager,
+    private readonly StructuralDependencyCollectorInterface $structuralCollector,
+    private readonly AssetCollectorInterface $assetCollector,
+    private readonly PackageManifestBuilderInterface $manifestBuilder,
+    private readonly PackageWriterInterface $writer,
+    private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly ConfigFactoryInterface $configFactory,
+    private readonly TimeInterface $time,
+    private readonly UuidInterface $uuidGenerator,
   ) {
   }
 
@@ -57,29 +55,25 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
     ?string $operatorUuid = NULL,
     array $options = [],
   ): array {
-    $assembled = $this->assemble($roots, $operatorUuid, $options);
-
-    // Adapter while the streaming pipeline is wired in. Phase 2a streaming
-    // refactor lifts the entity loop out of assemble() so payloads no longer
-    // need to be buffered in $assembled['payloads']. Until then, replay the
-    // buffered payloads through the streaming writer one at a time.
-    $this->writer->open($outputPath);
-    try {
-      $this->writer->writeGraph($assembled['graph']);
-      foreach ($assembled['payloads'] as $packagePath => $payload) {
-        $this->writer->writeEntity($packagePath, $payload);
-      }
-      foreach ($assembled['assets'] as $asset) {
-        $this->writer->writeAsset($asset);
-      }
-      $this->writer->writeManifest($assembled['manifest']);
-      $this->writer->close();
-    } catch (\Throwable $e) {
-      $this->writer->abort();
-      throw $e;
-    }
-
-    return $assembled['report'] + ['output_path' => $outputPath];
+    $closure = $this->traversal->dependencyClosure($roots);
+    return $this->streamPackage(
+      closureRows: $closure['entities'],
+      graph: [
+        'schema' => 'drupal-content-graph-package-graph/v1',
+        'roots' => array_values($roots),
+        'entities' => $closure['entities'],
+        'edges' => $closure['edges'],
+        'missing' => $closure['missing'],
+        'cycles' => $closure['cycles'],
+      ],
+      edgeCount: count($closure['edges']),
+      missing: $closure['missing'],
+      cycles: $closure['cycles'],
+      roots: $roots,
+      outputPath: $outputPath,
+      operatorUuid: $operatorUuid,
+      options: $options,
+    );
   }
 
   /**
@@ -90,7 +84,7 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
     ?string $operatorUuid = NULL,
     array $options = [],
   ): array {
-    $assembled = $this->assemble($roots, $operatorUuid, $options);
+    $assembled = $this->assembleForPreview($roots, $operatorUuid, $options);
     return [
       'manifest' => $assembled['manifest'],
       'report' => $assembled['report'],
@@ -98,13 +92,171 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
   }
 
   /**
-   * Runs the full assembly pipeline without writing the zip.
+   * Streams the package end-to-end through the writer.
+   *
+   * @param array $closureRows
+   *   Closure entity rows to stream through the serializer.
+   * @param array $graph
+   *   graph.json payload (written first; metadata only, lightweight).
+   * @param int $edgeCount
+   *   Edge count for the manifest's counts block.
+   * @param array $missing
+   *   Closure missing-reference rows for warning generation.
+   * @param array $cycles
+   *   Closure cycle paths for warning generation.
+   *
+   * @return array
+   *   The build report.
+   */
+  private function streamPackage(
+    array $closureRows,
+    array $graph,
+    int $edgeCount,
+    array $missing,
+    array $cycles,
+    array $roots,
+    string $outputPath,
+    ?string $operatorUuid,
+    array $options,
+  ): array {
+    $packageUuid = $this->uuidGenerator->generate();
+    $includePrivate = (bool) ($options['include_private'] ?? FALSE);
+    $sourceBaseUrl = $options['source_base_url'] ?? NULL;
+    $warnings = [];
+    $skipped = [];
+    $entityCount = 0;
+    $fileEntities = [];
+
+    $this->structuralCollector->reset();
+    $this->writer->open($outputPath);
+
+    try {
+      $this->writer->writeGraph($graph);
+
+      foreach ($closureRows as $row) {
+        $result = $this->streamOneEntity($row);
+        if ($result['skipped'] !== NULL) {
+          $skipped[] = $result['skipped'];
+          continue;
+        }
+        $entityCount++;
+        foreach ($result['warnings'] as $warning) {
+          $warnings[] = $warning;
+        }
+        if ($result['file'] !== NULL) {
+          $fileEntities[] = $result['file'];
+        }
+      }
+
+      $assetResult = $this->assetCollector->collect($fileEntities, $includePrivate);
+      foreach ($assetResult['warnings'] as $warning) {
+        $warnings[] = $warning;
+      }
+      foreach ($assetResult['assets'] as $asset) {
+        $this->writer->writeAsset($asset);
+      }
+
+      foreach ($missing as $row) {
+        $warnings[] = sprintf(
+          'Closure references missing entity %s:%s',
+          $row['target_entity_type'],
+          (string) ($row['target_uuid'] ?? $row['target_id'] ?? 'unknown'),
+        );
+      }
+      foreach ($cycles as $cycle) {
+        $warnings[] = 'Dependency cycle detected: ' . implode(' -> ', $cycle['path']);
+      }
+
+      $manifest = $this->manifestBuilder->build(
+        packageUuid: $packageUuid,
+        roots: $roots,
+        requires: $this->structuralCollector->finalize(),
+        entityCount: $entityCount,
+        edgeCount: $edgeCount,
+        assetCount: count($assetResult['assets']),
+        createdTimestamp: $this->time->getRequestTime(),
+        createdByUuid: $operatorUuid,
+        sourceSiteUuid: (string) $this->configFactory->get('system.site')->get('uuid'),
+        sourceBaseUrl: $sourceBaseUrl,
+        warnings: $warnings,
+      );
+      $this->writer->writeManifest($manifest);
+      $this->writer->close();
+    } catch (\Throwable $e) {
+      $this->writer->abort();
+      throw $e;
+    }
+
+    return [
+      'package_uuid' => $packageUuid,
+      'output_path' => $outputPath,
+      'counts' => [
+        'entities' => $entityCount,
+        'edges' => $edgeCount,
+        'assets' => count($assetResult['assets']),
+      ],
+      'warnings' => $warnings,
+      'skipped' => $skipped,
+    ];
+  }
+
+  /**
+   * Loads, serializes, and streams one entity to the writer.
+   *
+   * @return array{
+   *   skipped: array{entity_type: string, uuid: string, reason: string}|null,
+   *   warnings: list<string>,
+   *   file: \Drupal\file\FileInterface|null,
+   * }
+   */
+  private function streamOneEntity(array $row): array {
+    $entityType = (string) $row['entity_type'];
+    $uuid = (string) $row['uuid'];
+    $emptyResult = ['skipped' => NULL, 'warnings' => [], 'file' => NULL];
+
+    if ((int) ($row['deleted'] ?? 0) === 1) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'deleted']] + $emptyResult;
+    }
+    $entity = $this->loadEntityByUuid($entityType, $uuid);
+    if ($entity === NULL) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'unloadable']] + $emptyResult;
+    }
+    $provider = $this->providerManager->getProviderForEntity($entity);
+    if ($provider === NULL) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'no_provider']] + $emptyResult;
+    }
+    $payload = $provider->serializeForPackage($entity);
+    if ($payload === []) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'provider_opted_out']] + $emptyResult;
+    }
+
+    $this->writer->writeEntity($this->packagePath($entityType, $uuid), $payload);
+    if ($entity instanceof ContentEntityInterface) {
+      $this->structuralCollector->addEntity($entity);
+    }
+
+    $warnings = [];
+    if (!empty($payload['warnings'])) {
+      foreach ($payload['warnings'] as $warning) {
+        $warnings[] = sprintf('[%s:%s] %s', $entityType, $uuid, $warning);
+      }
+    }
+
+    return [
+      'skipped' => NULL,
+      'warnings' => $warnings,
+      'file' => $entity instanceof FileInterface ? $entity : NULL,
+    ];
+  }
+
+  /**
+   * Buffered assembly path used by preview() only.
+   *
+   * Preview is small-N (operator inspection), so memory pressure is a
+   * non-issue and a buffered structure is simpler to surface as JSON.
    *
    * @return array{
    *   manifest: array,
-   *   graph: array,
-   *   payloads: array<string, array>,
-   *   assets: list<Asset>,
    *   report: array{
    *     package_uuid: string,
    *     counts: array{entities: int, edges: int, assets: int},
@@ -113,7 +265,7 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
    *   },
    * }
    */
-  private function assemble(array $roots, ?string $operatorUuid, array $options): array {
+  private function assembleForPreview(array $roots, ?string $operatorUuid, array $options): array {
     $packageUuid = $this->uuidGenerator->generate();
     $includePrivate = (bool) ($options['include_private'] ?? FALSE);
     $sourceBaseUrl = $options['source_base_url'] ?? NULL;
@@ -121,21 +273,56 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
     $skipped = [];
 
     $closure = $this->traversal->dependencyClosure($roots);
+    $this->structuralCollector->reset();
 
-    [$payloads, $entitiesForRequires, $fileEntities, $entitySkips, $entityWarnings] = $this->serializeClosureEntities($closure['entities']);
-    $skipped = array_merge($skipped, $entitySkips);
-    $warnings = array_merge($warnings, $entityWarnings);
+    $entityCount = 0;
+    $fileEntities = [];
+    foreach ($closure['entities'] as $row) {
+      $entityType = (string) $row['entity_type'];
+      $uuid = (string) $row['uuid'];
+
+      if ((int) ($row['deleted'] ?? 0) === 1) {
+        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'deleted'];
+        continue;
+      }
+      $entity = $this->loadEntityByUuid($entityType, $uuid);
+      if ($entity === NULL) {
+        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'unloadable'];
+        continue;
+      }
+      $provider = $this->providerManager->getProviderForEntity($entity);
+      if ($provider === NULL) {
+        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'no_provider'];
+        continue;
+      }
+      $payload = $provider->serializeForPackage($entity);
+      if ($payload === []) {
+        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'provider_opted_out'];
+        continue;
+      }
+      $entityCount++;
+      if ($entity instanceof ContentEntityInterface) {
+        $this->structuralCollector->addEntity($entity);
+      }
+      if ($entity instanceof FileInterface) {
+        $fileEntities[] = $entity;
+      }
+      if (!empty($payload['warnings'])) {
+        foreach ($payload['warnings'] as $warning) {
+          $warnings[] = sprintf('[%s:%s] %s', $entityType, $uuid, $warning);
+        }
+      }
+    }
 
     $assetResult = $this->assetCollector->collect($fileEntities, $includePrivate);
-    $warnings = array_merge($warnings, $assetResult['warnings']);
-
-    $requires = $this->structuralCollector->collect($entitiesForRequires);
-
-    foreach ($closure['missing'] as $missing) {
+    foreach ($assetResult['warnings'] as $warning) {
+      $warnings[] = $warning;
+    }
+    foreach ($closure['missing'] as $row) {
       $warnings[] = sprintf(
         'Closure references missing entity %s:%s',
-        $missing['target_entity_type'],
-        (string) ($missing['target_uuid'] ?? $missing['target_id'] ?? 'unknown'),
+        $row['target_entity_type'],
+        (string) ($row['target_uuid'] ?? $row['target_id'] ?? 'unknown'),
       );
     }
     foreach ($closure['cycles'] as $cycle) {
@@ -145,8 +332,8 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
     $manifest = $this->manifestBuilder->build(
       packageUuid: $packageUuid,
       roots: $roots,
-      requires: $requires,
-      entityCount: count($payloads),
+      requires: $this->structuralCollector->finalize(),
+      entityCount: $entityCount,
       edgeCount: count($closure['edges']),
       assetCount: count($assetResult['assets']),
       createdTimestamp: $this->time->getRequestTime(),
@@ -156,24 +343,12 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
       warnings: $warnings,
     );
 
-    $graph = [
-      'schema' => 'drupal-content-graph-package-graph/v1',
-      'roots' => array_values($roots),
-      'entities' => $closure['entities'],
-      'edges' => $closure['edges'],
-      'missing' => $closure['missing'],
-      'cycles' => $closure['cycles'],
-    ];
-
     return [
       'manifest' => $manifest,
-      'graph' => $graph,
-      'payloads' => $payloads,
-      'assets' => $assetResult['assets'],
       'report' => [
         'package_uuid' => $packageUuid,
         'counts' => [
-          'entities' => count($payloads),
+          'entities' => $entityCount,
           'edges' => count($closure['edges']),
           'assets' => count($assetResult['assets']),
         ],
@@ -181,72 +356,6 @@ final readonly class ContentPackageBuilder implements ContentPackageBuilderInter
         'skipped' => $skipped,
       ],
     ];
-  }
-
-  /**
-   * Loads each closure entity, runs its provider, and collects payloads.
-   *
-   * @return array{
-   *   0: array<string, array>,
-   *   1: list<ContentEntityInterface>,
-   *   2: list<FileInterface>,
-   *   3: list<array{entity_type: string, uuid: string, reason: string}>,
-   *   4: list<string>,
-   * }
-   *   [payloads keyed by package path, entities for requires collector,
-   *   file entities for asset collector, skip records, warnings]
-   */
-  private function serializeClosureEntities(array $closureEntities): array {
-    $payloads = [];
-    $entitiesForRequires = [];
-    $files = [];
-    $skipped = [];
-    $warnings = [];
-
-    foreach ($closureEntities as $row) {
-      $entityType = (string) $row['entity_type'];
-      $uuid = (string) $row['uuid'];
-
-      if ((int) ($row['deleted'] ?? 0) === 1) {
-        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'deleted'];
-        continue;
-      }
-
-      $entity = $this->loadEntityByUuid($entityType, $uuid);
-      if ($entity === NULL) {
-        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'unloadable'];
-        continue;
-      }
-
-      $provider = $this->providerManager->getProviderForEntity($entity);
-      if ($provider === NULL) {
-        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'no_provider'];
-        continue;
-      }
-
-      $payload = $provider->serializeForPackage($entity);
-      if ($payload === []) {
-        $skipped[] = ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'provider_opted_out'];
-        continue;
-      }
-
-      $payloads[$this->packagePath($entityType, $uuid)] = $payload;
-      if ($entity instanceof ContentEntityInterface) {
-        $entitiesForRequires[] = $entity;
-      }
-      if ($entity instanceof FileInterface) {
-        $files[] = $entity;
-      }
-
-      if (!empty($payload['warnings'])) {
-        foreach ($payload['warnings'] as $warning) {
-          $warnings[] = sprintf('[%s:%s] %s', $entityType, $uuid, $warning);
-        }
-      }
-    }
-
-    ksort($payloads);
-    return [$payloads, $entitiesForRequires, $files, $skipped, $warnings];
   }
 
   /**

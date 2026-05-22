@@ -19,12 +19,46 @@ use Drupal\Core\Field\FieldTypePluginManagerInterface;
  * Modules unrelated to the closure (devel, admin_toolbar, the active admin
  * theme) are not listed: the goal is a tight surface that matches across
  * source and target, not a snapshot of the source's enabled-modules list.
+ *
+ * Streaming usage:
+ *
+ *   $collector->reset();
+ *   foreach ($entities as $entity) {
+ *     $collector->addEntity($entity);
+ *   }
+ *   $requires = $collector->finalize();
+ *
+ * Memory is bounded by the source site's schema (bundles × fields), not by
+ * the number of entities passed in. Even 100k entities of one bundle
+ * accumulate only one bundle row and ~N fields, where N is the bundle's
+ * field count.
  */
-final readonly class StructuralDependencyCollector implements StructuralDependencyCollectorInterface {
+final class StructuralDependencyCollector implements StructuralDependencyCollectorInterface {
+
+  /**
+   * Accumulator: module-name => TRUE.
+   *
+   * @var array<string, true>
+   */
+  private array $modules = [];
+
+  /**
+   * Accumulator keyed by entity_type:bundle => row.
+   *
+   * @var array<string, array{entity_type: string, bundle: string}>
+   */
+  private array $bundles = [];
+
+  /**
+   * Accumulator keyed by entity_type:bundle:field => row.
+   *
+   * @var array<string, array{entity_type: string, bundle: string, field: string, type: string}>
+   */
+  private array $fields = [];
 
   public function __construct(
-    private EntityTypeManagerInterface $entityTypeManager,
-    private FieldTypePluginManagerInterface $fieldTypeManager,
+    private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly FieldTypePluginManagerInterface $fieldTypeManager,
   ) {
   }
 
@@ -32,34 +66,49 @@ final readonly class StructuralDependencyCollector implements StructuralDependen
    * {@inheritdoc}
    */
   public function collect(iterable $entities): array {
-    $modules = [];
-    $bundles = [];
-    $fields = [];
-
+    $this->reset();
     foreach ($entities as $entity) {
-      if (!$entity instanceof ContentEntityInterface) {
+      if ($entity instanceof ContentEntityInterface) {
+        $this->addEntity($entity);
+      }
+    }
+    return $this->finalize();
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function reset(): void {
+    $this->modules = [];
+    $this->bundles = [];
+    $this->fields = [];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function addEntity(ContentEntityInterface $entity): void {
+    $entity_type_id = $entity->getEntityTypeId();
+    $bundle = $entity->bundle();
+
+    $definition = $this->entityTypeManager->getDefinition($entity_type_id, FALSE);
+    if ($definition !== NULL) {
+      $this->modules[$definition->getProvider()] = TRUE;
+    }
+
+    $this->bundles[$entity_type_id . ':' . $bundle] = [
+      'entity_type' => $entity_type_id,
+      'bundle' => $bundle,
+    ];
+
+    foreach ($entity->getFieldDefinitions() as $field_name => $field_definition) {
+      if ($field_definition->isComputed()) {
         continue;
       }
-      $entity_type_id = $entity->getEntityTypeId();
-      $bundle = $entity->bundle();
-
-      $definition = $this->entityTypeManager->getDefinition($entity_type_id, FALSE);
-      if ($definition !== NULL) {
-        $modules[$definition->getProvider()] = TRUE;
-      }
-
-      $bundles[$entity_type_id . ':' . $bundle] = [
-        'entity_type' => $entity_type_id,
-        'bundle' => $bundle,
-      ];
-
-      foreach ($entity->getFieldDefinitions() as $field_name => $field_definition) {
-        if ($field_definition->isComputed()) {
-          continue;
-        }
-        $type = $field_definition->getType();
-        $key = $entity_type_id . ':' . $bundle . ':' . $field_name;
-        $fields[$key] = [
+      $type = $field_definition->getType();
+      $key = $entity_type_id . ':' . $bundle . ':' . $field_name;
+      if (!isset($this->fields[$key])) {
+        $this->fields[$key] = [
           'entity_type' => $entity_type_id,
           'bundle' => $bundle,
           'field' => $field_name,
@@ -67,19 +116,24 @@ final readonly class StructuralDependencyCollector implements StructuralDependen
         ];
         $field_type_definition = $this->fieldTypeManager->getDefinition($type, FALSE);
         if ($field_type_definition !== NULL && isset($field_type_definition['provider'])) {
-          $modules[$field_type_definition['provider']] = TRUE;
+          $this->modules[$field_type_definition['provider']] = TRUE;
         }
       }
     }
+  }
 
-    $modules_list = array_keys($modules);
+  /**
+   * {@inheritdoc}
+   */
+  public function finalize(): array {
+    $modules_list = array_keys($this->modules);
     sort($modules_list);
 
-    $bundles_list = array_values($bundles);
+    $bundles_list = array_values($this->bundles);
     usort($bundles_list, static fn (array $a, array $b): int =>
       [$a['entity_type'], $a['bundle']] <=> [$b['entity_type'], $b['bundle']]);
 
-    $fields_list = array_values($fields);
+    $fields_list = array_values($this->fields);
     usort($fields_list, static fn (array $a, array $b): int =>
       [$a['entity_type'], $a['bundle'], $a['field']] <=> [$b['entity_type'], $b['bundle'], $b['field']]);
 
