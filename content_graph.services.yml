@@ -17,6 +17,13 @@ services:
     class: Drupal\content_graph\SensitiveFieldRedactor
   Drupal\content_graph\SensitiveFieldRedactor: '@content_graph.sensitive_field_redactor'
 
+  content_graph.package.entity_serializer:
+    class: Drupal\content_graph\Package\ContentEntitySerializer
+    arguments:
+      - '@entity_type.manager'
+      - '@content_graph.sensitive_field_redactor'
+  Drupal\content_graph\Package\ContentEntitySerializerInterface: '@content_graph.package.entity_serializer'
+
   content_graph.indexer:
     class: Drupal\content_graph\GraphIndexer
     arguments:

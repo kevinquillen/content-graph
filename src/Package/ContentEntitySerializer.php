@@ -1,0 +1,318 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph\Package;
+
+use Drupal\content_graph\SensitiveFieldRedactor;
+use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Field\FieldItemInterface;
+use Drupal\Core\Field\FieldItemListInterface;
+
+/**
+ * Default serializer for content entities bound for a promotion package.
+ *
+ * Walks every non-computed field, converting reference values from local
+ * integer IDs to portable target UUIDs. Sensitive field values are replaced
+ * with the redactor's placeholder before being returned. Per-entity-type
+ * deviation from this default is the job of provider plugins.
+ *
+ * V1 ships only the default translation. Other translations are listed in
+ * the payload's `translations` array so importers can surface a warning.
+ */
+final readonly class ContentEntitySerializer implements ContentEntitySerializerInterface {
+
+  public const SCHEMA = 'drupal-content-graph-entity-package/v1';
+
+  /**
+   * Reference-shaped field types whose items must be rewritten to UUIDs.
+   */
+  private const REFERENCE_FIELD_TYPES = [
+    'entity_reference',
+    'entity_reference_revisions',
+    'file',
+    'image',
+  ];
+
+  /**
+   * Item-level keys dropped because they are local to the source site.
+   *
+   * `target_id` is replaced by `target_uuid`. `target_revision_id` is dropped
+   * because revision IDs do not transfer; the importer will resolve the target
+   * entity's latest default revision instead. `format` and `processed` are
+   * text-format artifacts the importer recomputes from the value.
+   */
+  private const STRIPPED_ITEM_KEYS = [
+    'target_id',
+    'target_revision_id',
+    'format',
+    'processed',
+  ];
+
+  public function __construct(
+    private EntityTypeManagerInterface $entityTypeManager,
+    private SensitiveFieldRedactor $redactor,
+  ) {
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function serialize(ContentEntityInterface $entity): array {
+    $warnings = [];
+    $translations = $this->collectTranslations($entity);
+    if ($translations !== []) {
+      $warnings[] = sprintf(
+        'Entity has %d translation(s) which are not included in v1 packages: %s',
+        count($translations),
+        implode(', ', $translations),
+      );
+    }
+
+    $fields = [];
+    foreach ($entity->getFieldDefinitions() as $field_name => $definition) {
+      if (!$entity->hasField($field_name) || $definition->isComputed()) {
+        continue;
+      }
+      if ($this->redactor->isRedacted($field_name)) {
+        $fields[$field_name] = [
+          'type' => $definition->getType(),
+          'values' => SensitiveFieldRedactor::PLACEHOLDER,
+        ];
+        continue;
+      }
+      $values = $this->serializeField($entity->get($field_name), $definition->getType(), $warnings);
+      if ($values === []) {
+        continue;
+      }
+      $fields[$field_name] = [
+        'type' => $definition->getType(),
+        'values' => $values,
+      ];
+    }
+    ksort($fields);
+
+    return [
+      'schema' => self::SCHEMA,
+      'entity_type' => $entity->getEntityTypeId(),
+      'bundle' => $entity->bundle(),
+      'uuid' => (string) $entity->uuid(),
+      'langcode' => $entity->language()->getId(),
+      'revision_id' => $this->revisionId($entity),
+      'revision_log' => $this->revisionLog($entity),
+      'revision_uid_uuid' => $this->revisionUserUuid($entity),
+      'moderation_state' => $this->moderationState($entity),
+      'created' => $this->timestamp($entity, 'created'),
+      'changed' => $this->timestamp($entity, 'changed'),
+      'fields' => $fields,
+      'translations' => $translations,
+      'warnings' => $warnings,
+    ];
+  }
+
+  /**
+   * Serializes one field's items into a list of value arrays.
+   *
+   * @param \Drupal\Core\Field\FieldItemListInterface $items
+   * @param string $field_type
+   * @param list<string> $warnings
+   *
+   * @return list<mixed>
+   */
+  private function serializeField(FieldItemListInterface $items, string $field_type, array &$warnings): array {
+    $output = [];
+    foreach ($items as $item) {
+      if (in_array($field_type, self::REFERENCE_FIELD_TYPES, TRUE)) {
+        $value = $this->serializeReferenceItem($item, $field_type, $warnings);
+      }
+      elseif ($field_type === 'link') {
+        $value = $this->serializeLinkItem($item);
+      }
+      else {
+        $value = $this->serializeScalarItem($item);
+      }
+      if ($value === NULL) {
+        continue;
+      }
+      $output[] = $value;
+    }
+    return $output;
+  }
+
+  /**
+   * Serializes a reference item, replacing target_id with target_uuid.
+   *
+   * Items whose target cannot be loaded still emit a stub with a NULL UUID
+   * and a warning so import-side preflight can surface the dangling edge.
+   *
+   * @param list<string> $warnings
+   */
+  private function serializeReferenceItem(FieldItemInterface $item, string $field_type, array &$warnings): ?array {
+    $value = $item->getValue();
+    if (empty($value['target_id'])) {
+      return NULL;
+    }
+    $target = $this->resolveTarget($item, $field_type);
+    foreach (self::STRIPPED_ITEM_KEYS as $key) {
+      unset($value[$key]);
+    }
+    $target_entity_type = $target?->getEntityTypeId() ?? $this->targetEntityTypeFromDefinition($item, $field_type);
+    $target_uuid = $target?->uuid();
+    if ($target_uuid === NULL) {
+      $warnings[] = sprintf(
+        'Reference field %s delta missing target entity (%s:%s)',
+        $item->getFieldDefinition()->getName(),
+        $target_entity_type ?? 'unknown',
+        (string) ($item->target_id ?? 'unknown'),
+      );
+    }
+    return [
+      'target_entity_type' => $target_entity_type,
+      'target_uuid' => $target_uuid,
+    ] + $value;
+  }
+
+  /**
+   * Serializes a link item, rewriting `entity:` URIs to UUID form.
+   *
+   * Output URIs use the form `entity:{type}/uuid:{uuid}` so the importer can
+   * resolve the target without relying on a numeric local ID. Non-entity
+   * URIs (http://, mailto:, internal:) pass through unchanged.
+   */
+  private function serializeLinkItem(FieldItemInterface $item): ?array {
+    $value = $item->getValue();
+    $uri = is_string($value['uri'] ?? NULL) ? $value['uri'] : '';
+    if ($uri === '') {
+      return NULL;
+    }
+    if (str_starts_with($uri, 'entity:')) {
+      $rest = substr($uri, strlen('entity:'));
+      $slash = strpos($rest, '/');
+      if ($slash !== FALSE) {
+        $type = substr($rest, 0, $slash);
+        $id = strtok(substr($rest, $slash + 1), '?#');
+        if ($type !== '' && $id !== '' && $id !== FALSE && $this->entityTypeManager->hasDefinition($type)) {
+          $target = $this->entityTypeManager->getStorage($type)->load($id);
+          if ($target instanceof EntityInterface) {
+            $value['uri'] = sprintf('entity:%s/uuid:%s', $type, $target->uuid());
+          }
+        }
+      }
+    }
+    return $value;
+  }
+
+  /**
+   * Serializes a scalar item, dropping computed text-format artifacts.
+   */
+  private function serializeScalarItem(FieldItemInterface $item): ?array {
+    $value = $item->getValue();
+    foreach (self::STRIPPED_ITEM_KEYS as $key) {
+      unset($value[$key]);
+    }
+    if ($value === []) {
+      return NULL;
+    }
+    return $value;
+  }
+
+  /**
+   * Resolves the target entity for a reference item.
+   */
+  private function resolveTarget(FieldItemInterface $item, string $field_type): ?EntityInterface {
+    if (isset($item->entity) && $item->entity instanceof EntityInterface) {
+      return $item->entity;
+    }
+    $target_type = $this->targetEntityTypeFromDefinition($item, $field_type);
+    if ($target_type === NULL || !$this->entityTypeManager->hasDefinition($target_type)) {
+      return NULL;
+    }
+    $loaded = $this->entityTypeManager->getStorage($target_type)->load($item->target_id);
+    return $loaded instanceof EntityInterface ? $loaded : NULL;
+  }
+
+  /**
+   * Returns the target entity type declared on the field definition.
+   */
+  private function targetEntityTypeFromDefinition(FieldItemInterface $item, string $field_type): ?string {
+    $definition = $item->getFieldDefinition();
+    $target = $definition->getSetting('target_type');
+    if (is_string($target) && $target !== '') {
+      return $target;
+    }
+    return in_array($field_type, ['file', 'image'], TRUE) ? 'file' : NULL;
+  }
+
+  /**
+   * Gathers non-default translation langcodes.
+   *
+   * @return list<string>
+   */
+  private function collectTranslations(ContentEntityInterface $entity): array {
+    $default = $entity->language()->getId();
+    $langcodes = [];
+    foreach ($entity->getTranslationLanguages() as $language) {
+      $id = $language->getId();
+      if ($id !== $default) {
+        $langcodes[] = $id;
+      }
+    }
+    sort($langcodes);
+    return $langcodes;
+  }
+
+  /**
+   * Returns the entity revision ID as a string, or NULL when not versioned.
+   */
+  private function revisionId(ContentEntityInterface $entity): ?string {
+    return method_exists($entity, 'getRevisionId') && $entity->getRevisionId() !== NULL
+      ? (string) $entity->getRevisionId()
+      : NULL;
+  }
+
+  private function revisionLog(ContentEntityInterface $entity): ?string {
+    if (!$entity->hasField('revision_log_message') && !$entity->hasField('revision_log')) {
+      return NULL;
+    }
+    $field = $entity->hasField('revision_log_message') ? 'revision_log_message' : 'revision_log';
+    $value = $entity->get($field)->value;
+    return is_string($value) && $value !== '' ? $value : NULL;
+  }
+
+  /**
+   * Resolves the revision author's UUID rather than the local user ID.
+   */
+  private function revisionUserUuid(ContentEntityInterface $entity): ?string {
+    if (!$entity->hasField('revision_uid')) {
+      return NULL;
+    }
+    $uid = $entity->get('revision_uid')->target_id;
+    if ($uid === NULL || $uid === '') {
+      return NULL;
+    }
+    $user = $this->entityTypeManager->getStorage('user')->load($uid);
+    return $user instanceof EntityInterface ? (string) $user->uuid() : NULL;
+  }
+
+  /**
+   * Returns the moderation_state value when the field exists on the entity.
+   */
+  private function moderationState(ContentEntityInterface $entity): ?string {
+    if (!$entity->hasField('moderation_state')) {
+      return NULL;
+    }
+    $value = $entity->get('moderation_state')->value;
+    return is_string($value) && $value !== '' ? $value : NULL;
+  }
+
+  private function timestamp(ContentEntityInterface $entity, string $field): ?int {
+    if (!$entity->hasField($field)) {
+      return NULL;
+    }
+    $value = $entity->get($field)->value;
+    return is_numeric($value) ? (int) $value : NULL;
+  }
+
+}
