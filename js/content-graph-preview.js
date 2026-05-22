@@ -22,6 +22,7 @@
     element.innerHTML = '';
     const elements = [];
     const typesPresent = new Set();
+    const rootId = graph.root && graph.root.id ? graph.root.id : null;
     graph.nodes.forEach((node) => {
       typesPresent.add(node.type);
       elements.push({
@@ -29,9 +30,15 @@
           id: node.id,
           label: node.label,
           type: node.type,
+          drupalId: node.drupalId || null,
           missing: node.missing,
+          isRoot: node.id === rootId,
+          followable: !node.missing && !!node.drupalId && node.id !== rootId,
         },
-        classes: node.missing ? 'missing' : '',
+        classes: [
+          node.missing ? 'missing' : '',
+          node.id === rootId ? 'is-root' : '',
+        ].filter(Boolean).join(' '),
       });
     });
     graph.edges.forEach((edge, index) => {
@@ -121,6 +128,16 @@
           },
         },
         {
+          // Root node gets a thicker stroke so it's distinguishable from
+          // followable children. Combined with the legend, this orients
+          // operators after a click-to-follow navigation.
+          selector: 'node.is-root',
+          style: {
+            'border-width': 5,
+            'font-weight': 700,
+          },
+        },
+        {
           selector: 'edge',
           style: {
             'curve-style': 'bezier',
@@ -143,10 +160,38 @@
 
     cy.on('tap', 'node', (event) => {
       const data = event.target.data();
-      showEntityJson(element, data.id, data.label, data.missing);
+      // Cmd/Ctrl + click follows immediately for power users.
+      const native = event.originalEvent;
+      if (data.followable && native && (native.metaKey || native.ctrlKey)) {
+        followNode(data);
+        return;
+      }
+      showEntityJson(element, data.id, data.label, data.missing, data);
+    });
+
+    cy.on('dbltap', 'node', (event) => {
+      const data = event.target.data();
+      if (data.followable) {
+        followNode(data);
+      }
     });
 
     renderLegend(element, typesPresent);
+  }
+
+  /**
+   * Navigates to a node's own content-graph page so the operator can
+   * explore its closure as a new root. Reachable via dbltap, cmd/ctrl-
+   * click, or the "View graph from here" link in the side panel.
+   */
+  function followNode(data) {
+    if (!data || !data.followable || !data.drupalId || !data.type) {
+      return;
+    }
+    const basePath = (drupalSettings.path && drupalSettings.path.baseUrl) || '/';
+    window.location.assign(
+      `${basePath}${encodeURIComponent(data.type)}/${encodeURIComponent(data.drupalId)}/content-graph`,
+    );
   }
 
   /**
@@ -298,19 +343,37 @@
     nodeLayer.setAttribute('class', 'content-graph-preview__nodes');
     svg.appendChild(nodeLayer);
     const typesPresent = new Set();
+    const rootId = graph.root && graph.root.id ? graph.root.id : null;
     graph.nodes.forEach((node) => {
       typesPresent.add(node.type);
       const position = positions[node.id];
       const group = createSvg('g');
-      group.setAttribute('class', node.missing ? 'is-missing' : '');
+      group.setAttribute('class', [node.missing ? 'is-missing' : '', node.id === rootId ? 'is-root' : ''].filter(Boolean).join(' '));
       group.setAttribute('tabindex', '0');
       group.setAttribute('role', 'button');
       group.style.cursor = 'pointer';
-      group.addEventListener('click', () => showEntityJson(element, node.id, node.label, node.missing));
+      const nodeData = {
+        id: node.id,
+        type: node.type,
+        drupalId: node.drupalId || null,
+        followable: !node.missing && !!node.drupalId && node.id !== rootId,
+      };
+      group.addEventListener('click', (event) => {
+        if (nodeData.followable && (event.metaKey || event.ctrlKey)) {
+          followNode(nodeData);
+          return;
+        }
+        showEntityJson(element, node.id, node.label, node.missing, nodeData);
+      });
+      group.addEventListener('dblclick', () => {
+        if (nodeData.followable) {
+          followNode(nodeData);
+        }
+      });
       group.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          showEntityJson(element, node.id, node.label, node.missing);
+          showEntityJson(element, node.id, node.label, node.missing, nodeData);
         }
       });
       nodeLayer.appendChild(group);
@@ -344,11 +407,13 @@
     renderLegend(element, typesPresent);
   }
 
-  function showEntityJson(graphElement, id, label, missing) {
+  function showEntityJson(graphElement, id, label, missing, nodeData) {
     const panel = ensurePanel();
     const [entityType, uuid] = id.split(':');
     panel.querySelector('.content-graph-preview__json-panel__title').textContent = label || id;
     panel.querySelector('.content-graph-preview__json-panel__subtitle').textContent = `${entityType} · ${uuid || '(unknown uuid)'}`;
+
+    updateFollowLink(panel, nodeData);
     const body = panel.querySelector('.content-graph-preview__json-panel__body');
 
     if (!entityType || !uuid || missing) {
@@ -376,6 +441,28 @@
       .catch((error) => {
         body.textContent = JSON.stringify({ error: error.message }, null, 2);
       });
+  }
+
+  /**
+   * Shows or hides the panel's "View graph from here" link depending on
+   * whether the selected node can be drilled into. The same affordance
+   * works for users who can't easily double-click (touch, accessibility
+   * tools, screen readers).
+   */
+  function updateFollowLink(panel, nodeData) {
+    const link = panel.querySelector('.content-graph-preview__json-panel__follow');
+    if (!link) {
+      return;
+    }
+    if (nodeData && nodeData.followable && nodeData.drupalId) {
+      const basePath = (drupalSettings.path && drupalSettings.path.baseUrl) || '/';
+      link.href = `${basePath}${encodeURIComponent(nodeData.type)}/${encodeURIComponent(nodeData.drupalId)}/content-graph`;
+      link.hidden = false;
+    }
+    else {
+      link.removeAttribute('href');
+      link.hidden = true;
+    }
   }
 
   function ensurePanel() {
@@ -414,8 +501,16 @@
     };
     close.addEventListener('click', removePanel);
     document.addEventListener('keydown', onKeydown);
+
+    const follow = document.createElement('a');
+    follow.className = 'content-graph-preview__json-panel__follow';
+    follow.textContent = Drupal.t('View graph from here →');
+    follow.hidden = true;
+    follow.setAttribute('aria-label', Drupal.t('Open this entity\'s content graph'));
+
     header.appendChild(title);
     header.appendChild(subtitle);
+    header.appendChild(follow);
     header.appendChild(close);
 
     const body = document.createElement('pre');

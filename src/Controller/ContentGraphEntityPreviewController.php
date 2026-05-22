@@ -373,6 +373,9 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         'id' => $key,
         'label' => $entity['label'] ?: $key,
         'type' => $entity['entity_type'],
+        // drupal_id powers the click-to-follow navigation; without it
+        // there is no canonical URL to navigate to.
+        'drupalId' => isset($entity['drupal_id']) ? (string) $entity['drupal_id'] : NULL,
         'missing' => FALSE,
       ];
     }
@@ -383,6 +386,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         'id' => $key,
         'label' => $key,
         'type' => $missing['target_entity_type'],
+        'drupalId' => NULL,
         'missing' => TRUE,
       ];
     }
@@ -396,9 +400,13 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         'label' => $edge['field_name'],
       ];
     }
+    $root = $preview['roots'][0] ?? NULL;
     return [
       'nodes' => array_values($nodes),
       'edges' => $edges,
+      'root' => $root === NULL ? NULL : [
+        'id' => $root['entity_type'] . ':' . $root['uuid'],
+      ],
     ];
   }
 
