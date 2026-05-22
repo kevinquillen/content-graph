@@ -203,7 +203,24 @@ extracts them through three safety nets:
   earlier successes in place. Re-running after fixing the cause picks
   up where it stopped via `skip_identical`.
 
-## UI
+## Admin UI
+
+Two browser equivalents to the Drush surface, behind their own
+permissions:
+
+- **`/admin/content/content-graph/promote`** — three selection modes
+  (pick roots / by entity type / whole graph), preview plan, build &
+  download package. Requires `export content graph packages`.
+- **`/admin/content/content-graph/import`** — upload a package zip,
+  preview the plan, apply when apply-safe. Requires `apply content
+  graph imports` (the same permission the HTTP receiver and Drush
+  cgia use).
+
+For heavy exports or imports (thousands of entities), prefer Drush —
+the UI runs in one HTTP request and is bounded by the PHP execution
+time limit.
+
+## Per-entity preview
 
 Per-entity preview pages add a "Content graph" tab on supported entities:
 
