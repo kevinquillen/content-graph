@@ -1,0 +1,10 @@
+content_graph_remote.import:
+  path: '/content-graph/import'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\RemoteImportController::receive'
+  methods: [POST]
+  requirements:
+    _permission: 'apply content graph imports'
+  options:
+    no_cache: TRUE
+    _auth: [basic_auth, cookie]

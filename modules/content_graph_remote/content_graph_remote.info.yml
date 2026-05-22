@@ -1,0 +1,8 @@
+name: Content Graph Remote
+type: module
+description: HTTP receiver endpoint for accepting promotion packages from a remote site.
+package: Content
+core_version_requirement: ^10.2 || ^11 || ^12
+dependencies:
+  - content_graph:content_graph
+  - drupal:basic_auth

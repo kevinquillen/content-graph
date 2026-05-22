@@ -1,0 +1,4 @@
+apply content graph imports:
+  title: 'Apply Content Graph imports via the HTTP endpoint'
+  description: 'Grants the bearer the right to upload a promotion package and apply it on this site. Heavily restricted: an account with this permission can write any content the package contains.'
+  restrict access: true

@@ -1,0 +1,9 @@
+services:
+  content_graph_remote.controller.import:
+    class: Drupal\content_graph_remote\Controller\RemoteImportController
+    arguments:
+      - '@content_graph.import.applier'
+      - '@current_user'
+      - '@entity_type.manager'
+      - '@file_system'
+      - '@logger.factory'
