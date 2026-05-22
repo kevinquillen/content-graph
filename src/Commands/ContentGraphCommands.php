@@ -8,6 +8,7 @@ use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\content_graph\Import\ImportPlannerInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -44,6 +45,7 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly ContentGraphProviderManagerInterface $providerManager,
     private readonly ContentPackageBuilderInterface $packageBuilder,
     private readonly AccountInterface $currentUser,
+    private readonly ImportPlannerInterface $importPlanner,
   ) {
     parent::__construct();
   }
@@ -493,6 +495,80 @@ final class ContentGraphCommands extends DrushCommands {
       $this->io()->note(sprintf('Skipped %d entity(s):', count($report['skipped'])));
       foreach ($report['skipped'] as $skip) {
         $this->io()->writeln(sprintf(' - %s:%s (%s)', $skip['entity_type'], $skip['uuid'], $skip['reason']));
+      }
+    }
+  }
+
+  /**
+   * Dry-runs a package import against the current site.
+   *
+   * Runs the full planner (validate, preflight, per-entity hash compare)
+   * without writing to the target. Prints a per-status summary table by
+   * default; pass --format=json for machine-readable output, -v for
+   * per-item lines.
+   *
+   * @param string $package
+   *   Absolute filesystem path to a promotion package zip.
+   * @param array $options
+   *   Drush options.
+   */
+  #[CLI\Command(name: 'content-graph:import-plan', aliases: ['cgip'])]
+  #[CLI\Argument(name: 'package', description: 'Absolute path to a promotion package zip.')]
+  #[CLI\Option(name: 'format', description: 'Output format: table (default) or json.')]
+  public function importPlan(string $package, array $options = ['format' => 'table']): int {
+    if (!is_file($package)) {
+      throw new \InvalidArgumentException(sprintf('Package not found at %s.', $package));
+    }
+    $plan = $this->importPlanner->plan($package);
+
+    if (($options['format'] ?? 'table') === 'json') {
+      $this->io()->writeln(json_encode($plan->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+      return $plan->canApply() ? 0 : 1;
+    }
+
+    $this->renderPlanTable($plan);
+    return $plan->canApply() ? 0 : 1;
+  }
+
+  /**
+   * Renders a plan as a human-readable summary.
+   */
+  private function renderPlanTable(\Drupal\content_graph\Import\ImportPlan $plan): void {
+    $this->io()->writeln(sprintf('Package: %s', $plan->packageUuid ?: '(unknown)'));
+    $this->io()->writeln(sprintf('Apply-safe: %s', $plan->canApply() ? 'yes' : 'no'));
+
+    $this->io()->writeln('');
+    $this->io()->writeln('Counts by status:');
+    foreach ($plan->countsByStatus() as $status => $count) {
+      $this->io()->writeln(sprintf('  %-25s %d', $status . ':', $count));
+    }
+
+    $this->io()->writeln('');
+    $this->io()->writeln(sprintf('Validation: %s', $plan->validation['valid'] ? 'passed' : 'failed'));
+    foreach ($plan->validation['errors'] as $error) {
+      $this->io()->writeln('  ERROR: ' . $error);
+    }
+    foreach ($plan->validation['warnings'] as $warning) {
+      $this->io()->writeln('  WARN:  ' . $warning);
+    }
+
+    $this->io()->writeln('');
+    $this->io()->writeln(sprintf('Preflight: %s (%d findings)', $plan->preflight['passed'] ? 'passed' : 'failed', count($plan->preflight['findings'])));
+    foreach ($plan->preflight['findings'] as $finding) {
+      $this->io()->writeln(sprintf('  %s: %s', $finding['code'], $finding['message']));
+    }
+
+    if ($this->output()->isVerbose() && $plan->items !== []) {
+      $this->io()->writeln('');
+      $this->io()->writeln('Items:');
+      foreach ($plan->items as $item) {
+        $this->io()->writeln(sprintf(
+          '  [%-20s] %s:%s%s',
+          $item->status->value,
+          $item->entityType,
+          $item->uuid,
+          $item->reason !== NULL ? ' — ' . $item->reason : '',
+        ));
       }
     }
   }

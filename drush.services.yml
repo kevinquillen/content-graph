@@ -9,5 +9,6 @@ services:
       - '@plugin.manager.content_graph_provider'
       - '@content_graph.package.builder'
       - '@current_user'
+      - '@content_graph.import.planner'
     tags:
       - { name: drush.command }
