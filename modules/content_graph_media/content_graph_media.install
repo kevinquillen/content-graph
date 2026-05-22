@@ -11,5 +11,7 @@ declare(strict_types=1);
  * Backfills existing media entities into the content graph on enable.
  */
 function content_graph_media_install(): void {
-  \Drupal::service('content_graph.backfiller')->backfill('media');
+  \Drupal::messenger()->addStatus(t(
+    'Content Graph Media is installed. To index existing media entities run: <code>drush content-graph:rebuild --entity-types=media</code>',
+  ));
 }

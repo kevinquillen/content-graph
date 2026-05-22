@@ -11,5 +11,7 @@ declare(strict_types=1);
  * Backfills existing user entities into the content graph on enable.
  */
 function content_graph_user_install(): void {
-  \Drupal::service('content_graph.backfiller')->backfill('user');
+  \Drupal::messenger()->addStatus(t(
+    'Content Graph User is installed. To index existing user entities run: <code>drush content-graph:rebuild --entity-types=user</code>',
+  ));
 }

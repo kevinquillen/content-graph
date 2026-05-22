@@ -12,6 +12,7 @@ use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityRepositoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\file\FileInterface;
 
@@ -59,6 +60,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     private readonly TimeInterface $time,
     private readonly UuidInterface $uuidGenerator,
     private readonly GraphDatabaseInterface $graphDatabase,
+    private readonly EntityRepositoryInterface $entityRepository,
   ) {
   }
 
@@ -549,13 +551,14 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
         continue;
       }
       $storage = $this->entityTypeManager->getStorage($entityType);
+      $uuidKey = $this->entityTypeManager->getDefinition($entityType)->getKey('uuid');
 
       foreach (array_chunk($rows, self::LOAD_BATCH_SIZE) as $chunk) {
         $uuids = array_values(array_unique(array_map(
           static fn (array $row): string => (string) $row['uuid'],
           $chunk,
         )));
-        $loadedByUuid = $this->loadChunkByUuid($storage, $uuids);
+        $loadedByUuid = $this->loadChunkByUuid($storage, $uuids, $uuidKey, $entityType);
 
         foreach ($chunk as $row) {
           $uuid = (string) $row['uuid'];
@@ -572,15 +575,37 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
   /**
    * Loads a chunk of entities by UUID and returns them keyed by UUID.
    *
+   * Some entity types do not declare uuid as a queryable property even
+   * though every entity instance carries one. Batched loadByProperties
+   * on those types throws a QueryException from the SQL Tables joiner.
+   * On any failure (missing key, non-queryable field, custom storage)
+   * fall back to the EntityRepository's per-uuid loader, which costs
+   * one query per entity but is universally compatible.
+   *
    * @return array<string, \Drupal\Core\Entity\EntityInterface>
    */
-  private function loadChunkByUuid($storage, array $uuids): array {
+  private function loadChunkByUuid($storage, array $uuids, string|false $uuidKey, string $entityType): array {
     if ($uuids === []) {
       return [];
     }
-    $loaded = $storage->loadByProperties(['uuid' => $uuids]);
+    if ($uuidKey !== FALSE && $uuidKey !== '') {
+      try {
+        $loaded = $storage->loadByProperties([$uuidKey => $uuids]);
+        $byUuid = [];
+        foreach ($loaded as $entity) {
+          if ($entity instanceof EntityInterface) {
+            $byUuid[(string) $entity->uuid()] = $entity;
+          }
+        }
+        return $byUuid;
+      }
+      catch (\Throwable) {
+        // Fall through to per-uuid loader below.
+      }
+    }
     $byUuid = [];
-    foreach ($loaded as $entity) {
+    foreach ($uuids as $uuid) {
+      $entity = $this->entityRepository->loadEntityByUuid($entityType, $uuid);
       if ($entity instanceof EntityInterface) {
         $byUuid[(string) $entity->uuid()] = $entity;
       }

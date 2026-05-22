@@ -143,6 +143,7 @@ services:
       - '@datetime.time'
       - '@uuid'
       - '@content_graph.database'
+      - '@entity.repository'
   Drupal\content_graph\Package\ContentPackageBuilderInterface: '@content_graph.package.builder'
 
   content_graph.indexer:
