@@ -31,9 +31,12 @@
           label: node.label,
           type: node.type,
           drupalId: node.drupalId || null,
+          graphUrl: node.graphUrl || null,
           missing: node.missing,
           isRoot: node.id === rootId,
-          followable: !node.missing && !!node.drupalId && node.id !== rootId,
+          // Followable iff the server gave us a routable URL for this
+          // entity and the node isn't the current root.
+          followable: !node.missing && !!node.graphUrl && node.id !== rootId,
         },
         classes: [
           node.missing ? 'missing' : '',
@@ -185,13 +188,10 @@
    * click, or the "View graph from here" link in the side panel.
    */
   function followNode(data) {
-    if (!data || !data.followable || !data.drupalId || !data.type) {
+    if (!data || !data.followable || !data.graphUrl) {
       return;
     }
-    const basePath = (drupalSettings.path && drupalSettings.path.baseUrl) || '/';
-    window.location.assign(
-      `${basePath}${encodeURIComponent(data.type)}/${encodeURIComponent(data.drupalId)}/content-graph`,
-    );
+    window.location.assign(data.graphUrl);
   }
 
   /**
@@ -356,7 +356,8 @@
         id: node.id,
         type: node.type,
         drupalId: node.drupalId || null,
-        followable: !node.missing && !!node.drupalId && node.id !== rootId,
+        graphUrl: node.graphUrl || null,
+        followable: !node.missing && !!node.graphUrl && node.id !== rootId,
       };
       group.addEventListener('click', (event) => {
         if (nodeData.followable && (event.metaKey || event.ctrlKey)) {
@@ -454,9 +455,8 @@
     if (!link) {
       return;
     }
-    if (nodeData && nodeData.followable && nodeData.drupalId) {
-      const basePath = (drupalSettings.path && drupalSettings.path.baseUrl) || '/';
-      link.href = `${basePath}${encodeURIComponent(nodeData.type)}/${encodeURIComponent(nodeData.drupalId)}/content-graph`;
+    if (nodeData && nodeData.followable && nodeData.graphUrl) {
+      link.href = nodeData.graphUrl;
       link.hidden = false;
     }
     else {

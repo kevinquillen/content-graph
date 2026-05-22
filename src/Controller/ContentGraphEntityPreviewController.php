@@ -376,6 +376,11 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         // drupal_id powers the click-to-follow navigation; without it
         // there is no canonical URL to navigate to.
         'drupalId' => isset($entity['drupal_id']) ? (string) $entity['drupal_id'] : NULL,
+        // graphUrl is built via Drupal's URL generator so entity types
+        // with quirky link templates (e.g. media's /media/{media}/edit)
+        // resolve correctly. The JS uses this verbatim and never
+        // constructs paths from drupalId itself.
+        'graphUrl' => $this->graphUrlForEntity($entity['entity_type'], $entity['drupal_id'] ?? NULL),
         'missing' => FALSE,
       ];
     }
@@ -387,6 +392,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         'label' => $key,
         'type' => $missing['target_entity_type'],
         'drupalId' => NULL,
+        'graphUrl' => NULL,
         'missing' => TRUE,
       ];
     }
@@ -408,6 +414,30 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         'id' => $root['entity_type'] . ':' . $root['uuid'],
       ],
     ];
+  }
+
+  /**
+   * Builds the per-entity content-graph URL via Drupal's URL generator.
+   *
+   * Entity types use different canonical link templates (node has
+   * `/node/{node}`, media has `/media/{media}/edit`, etc.), and the
+   * route subscriber mounts /content-graph as a suffix. Resolving via
+   * the registered route name guarantees the URL matches whatever the
+   * router actually serves.
+   */
+  private function graphUrlForEntity(string $entityType, mixed $drupalId): ?string {
+    if ($drupalId === NULL || $drupalId === '') {
+      return NULL;
+    }
+    try {
+      return \Drupal\Core\Url::fromRoute(
+        "entity.{$entityType}.content_graph",
+        [$entityType => $drupalId],
+      )->toString();
+    }
+    catch (\Throwable) {
+      return NULL;
+    }
   }
 
 }

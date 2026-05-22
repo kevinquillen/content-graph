@@ -268,9 +268,8 @@ final class ContentGraphPreviewForm extends FormBase {
         'id' => $key,
         'label' => $entity['label'] ?: $key,
         'type' => $entity['entity_type'],
-        // drupalId powers the click-to-follow navigation; without it
-        // there is no canonical URL to navigate to.
         'drupalId' => isset($entity['drupal_id']) ? (string) $entity['drupal_id'] : NULL,
+        'graphUrl' => $this->graphUrlForEntity($entity['entity_type'], $entity['drupal_id'] ?? NULL),
         'missing' => FALSE,
       ];
     }
@@ -282,6 +281,7 @@ final class ContentGraphPreviewForm extends FormBase {
         'label' => $key,
         'type' => $missing['target_entity_type'],
         'drupalId' => NULL,
+        'graphUrl' => NULL,
         'missing' => TRUE,
       ];
     }
@@ -303,6 +303,29 @@ final class ContentGraphPreviewForm extends FormBase {
       'edges' => $edges,
       'root' => NULL,
     ];
+  }
+
+  /**
+   * Builds the per-entity content-graph URL via Drupal's URL generator.
+   *
+   * See ContentGraphEntityPreviewController::graphUrlForEntity for the
+   * full rationale — duplicated here because both render paths emit
+   * the same JS payload shape and we want both to handle quirky
+   * canonical link templates (media's /media/{media}/edit, etc.).
+   */
+  private function graphUrlForEntity(string $entityType, mixed $drupalId): ?string {
+    if ($drupalId === NULL || $drupalId === '') {
+      return NULL;
+    }
+    try {
+      return \Drupal\Core\Url::fromRoute(
+        "entity.{$entityType}.content_graph",
+        [$entityType => $drupalId],
+      )->toString();
+    }
+    catch (\Throwable) {
+      return NULL;
+    }
   }
 
   /**
