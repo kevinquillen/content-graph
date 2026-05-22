@@ -10,6 +10,7 @@ use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
+use Drupal\content_graph\Import\RemoteImportClientInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -48,6 +49,7 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly AccountInterface $currentUser,
     private readonly ImportPlannerInterface $importPlanner,
     private readonly ImportApplierInterface $importApplier,
+    private readonly RemoteImportClientInterface $remoteImportClient,
   ) {
     parent::__construct();
   }
@@ -594,7 +596,11 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'dry-run', description: 'Run the planner only; never write to the target. Equivalent to cgip.')]
   #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity progress bar (useful for scripts).')]
   #[CLI\Option(name: 'no-rollback', description: 'Do not roll back on partial failure. Leaves applied entities and asset bytes in place.')]
-  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE, 'no-rollback' => FALSE]): int {
+  #[CLI\Option(name: 'remote', description: 'Push the package to a remote site instead of applying locally. Value is the base URL (e.g. https://target.example.com).')]
+  #[CLI\Option(name: 'user', description: 'Basic auth username for the --remote endpoint.')]
+  #[CLI\Option(name: 'password', description: 'Basic auth password for the --remote endpoint. For scripts prefer the CONTENT_GRAPH_REMOTE_PASSWORD env var.')]
+  #[CLI\Option(name: 'remote-timeout', description: 'HTTP timeout in seconds when pushing remotely. Default 600.')]
+  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE, 'no-rollback' => FALSE, 'remote' => '', 'user' => '', 'password' => '', 'remote-timeout' => 600]): int {
     if (!is_file($package)) {
       throw new \InvalidArgumentException(sprintf('Package not found at %s.', $package));
     }
@@ -603,6 +609,11 @@ final class ContentGraphCommands extends DrushCommands {
       $plan = $this->importPlanner->plan($package);
       $this->renderPlanTable($plan);
       return $plan->canApply() ? 0 : 1;
+    }
+
+    $remote = (string) ($options['remote'] ?? '');
+    if ($remote !== '') {
+      return $this->pushRemote($package, $remote, $options);
     }
 
     $verbose = $this->output()->isVerbose();
@@ -617,6 +628,57 @@ final class ContentGraphCommands extends DrushCommands {
     );
 
     return $this->renderApplyReport($report);
+  }
+
+  /**
+   * Pushes a package to a remote site over HTTP and prints the response.
+   */
+  private function pushRemote(string $packagePath, string $remoteBaseUrl, array $options): int {
+    $username = (string) ($options['user'] ?? '');
+    if ($username === '') {
+      throw new \InvalidArgumentException('--remote requires --user.');
+    }
+    $password = (string) ($options['password'] ?? '');
+    if ($password === '' && getenv('CONTENT_GRAPH_REMOTE_PASSWORD') !== FALSE) {
+      $password = (string) getenv('CONTENT_GRAPH_REMOTE_PASSWORD');
+    }
+    if ($password === '') {
+      throw new \InvalidArgumentException('--remote requires --password or the CONTENT_GRAPH_REMOTE_PASSWORD env var.');
+    }
+
+    try {
+      $result = $this->remoteImportClient->push(
+        packagePath: $packagePath,
+        remoteBaseUrl: $remoteBaseUrl,
+        username: $username,
+        password: $password,
+        rollbackOnFailure: !((bool) ($options['no-rollback'] ?? FALSE)),
+        timeoutSeconds: (float) ($options['remote-timeout'] ?? 600),
+      );
+    }
+    catch (\Throwable $e) {
+      $this->io()->error(sprintf('Remote push failed: %s', $e->getMessage()));
+      return 1;
+    }
+
+    $report = $result['report'];
+    $status = $result['http_status'];
+    $this->io()->writeln(sprintf('Remote: %s (HTTP %d)', rtrim($remoteBaseUrl, '/') . '/content-graph/import', $status));
+    if (isset($report['counts'])) {
+      $counts = $report['counts'];
+      $this->io()->writeln(sprintf(
+        'Remote report: created=%d revised=%d skipped=%d failed=%d rolled_back=%s',
+        $counts['created'] ?? 0,
+        $counts['revised'] ?? 0,
+        $counts['skipped'] ?? 0,
+        $counts['failed'] ?? 0,
+        !empty($report['rolled_back']) ? 'yes' : 'no',
+      ));
+    }
+    if (!empty($report['abort_reason'])) {
+      $this->io()->warning($report['abort_reason']);
+    }
+    return ($status >= 200 && $status < 300) ? 0 : 1;
   }
 
   /**

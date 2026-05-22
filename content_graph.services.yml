@@ -98,6 +98,12 @@ services:
       - '@content_graph.package.checksum'
   Drupal\content_graph\Import\AssetApplierInterface: '@content_graph.import.asset_applier'
 
+  content_graph.import.remote_client:
+    class: Drupal\content_graph\Import\RemoteImportClient
+    arguments:
+      - '@http_client'
+  Drupal\content_graph\Import\RemoteImportClientInterface: '@content_graph.import.remote_client'
+
   content_graph.import.applier:
     class: Drupal\content_graph\Import\ImportApplier
     arguments:

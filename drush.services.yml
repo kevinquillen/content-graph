@@ -11,5 +11,6 @@ services:
       - '@current_user'
       - '@content_graph.import.planner'
       - '@content_graph.import.applier'
+      - '@content_graph.import.remote_client'
     tags:
       - { name: drush.command }
