@@ -57,7 +57,10 @@ final class ContentGraphRouteSubscriber extends RouteSubscriberBase {
           'parameters' => [
             $entity_type_id => ['type' => 'entity:' . $entity_type_id],
           ],
-          '_admin_route' => FALSE,
+          // Treat the per-entity preview as an admin route so the
+          // configured admin theme (Gin, Claro, etc.) renders the page
+          // and the graph styles inherit admin chrome.
+          '_admin_route' => TRUE,
         ]
       );
       $collection->add("entity.{$entity_type_id}.content_graph", $route);
