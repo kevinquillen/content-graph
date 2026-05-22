@@ -10,5 +10,6 @@ services:
       - '@content_graph.package.builder'
       - '@current_user'
       - '@content_graph.import.planner'
+      - '@content_graph.import.applier'
     tags:
       - { name: drush.command }

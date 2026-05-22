@@ -81,6 +81,8 @@ parentheses.
 | `content-graph:export-preview`| `cgep`   | Deterministic JSON preview payload for one entity. |
 | `content-graph:package-preview`| `cgpp`  | Dry-run a promotion package build. Prints manifest + report as JSON, writes nothing. |
 | `content-graph:export-package`| `cgxp`   | Build and write a promotion package zip. Requires `--output=/path/to/package.zip` (or `--chunk-size` with `--output-dir`). Pass `--all` for the whole graph, `--entity-types=node,media` for typed bulk, `--chunk-size=5000 --output-dir=/path/` for chunked output. `--include-private` ships private:// file bytes; `--no-progress` suppresses the progress bar in scripted runs. |
+| `content-graph:import-plan`   | `cgip`   | Dry-run an import: validate, preflight, plan per-entity actions. `--format=json` for machine output. Exits 0 when the plan is apply-safe, 1 otherwise. Read-only. |
+| `content-graph:import-apply`  | `cgia`   | Apply a package on this site. Refuses unless the plan is apply-safe. `--dry-run` runs the planner only (equivalent to cgip). `--no-progress` suppresses the bar. |
 | `content-graph:providers`     | `cgp`    | List registered provider plugins. |
 | `content-graph:debug`         | `cgdbg`  | Show provider registry + supports() probe per entity type + current row counts. The fastest way to triage missing dependencies. |
 
@@ -122,8 +124,40 @@ the wire. Password hashes, roles, init mail, and login/access timestamps
 are deliberately omitted. Importers should land stub users blocked until
 an administrator activates them.
 
-Phase 2b (importer) is not implemented yet; packages built today are
-inspectable artifacts but not yet applicable on a target.
+### Importing a package
+
+```bash
+# Dry-run on the target: validate, preflight, per-entity plan
+drush cgip /tmp/promotion.zip
+
+# Apply for real (refuses unless the plan is apply-safe)
+drush cgia /tmp/promotion.zip
+```
+
+The importer:
+
+- Validates package integrity (schema, paths, sizes, checksums).
+- Preflights structural requires against the target (modules, bundles,
+  fields). Aborts upfront on missing surfaces with typed findings.
+- Plans every entity as `create`, `create_revision`, `skip_identical`,
+  or `conflict` (target changed independently since the last recorded
+  import — tracked in `content_graph_import_log`).
+- Topologically applies entities so prerequisites land before
+  dependents; references resolve cleanly.
+- Records every successful apply in the import log so the next planner
+  run can detect divergence.
+
+User entities ship as stripped stubs; the applier lands them blocked
+so an administrator must activate them.
+
+**Known V1 limitations:**
+
+- Asset byte transfer is not implemented. File entities apply with the
+  packaged uri as-is, so the target's filesystem must already contain
+  the file at that uri.
+- No automatic rollback on partial failure: a failed apply leaves
+  earlier successes in place. Re-running after fixing the cause picks
+  up where it stopped via `skip_identical`.
 
 ## UI
 

@@ -8,6 +8,7 @@ use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
@@ -46,6 +47,7 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly ContentPackageBuilderInterface $packageBuilder,
     private readonly AccountInterface $currentUser,
     private readonly ImportPlannerInterface $importPlanner,
+    private readonly ImportApplierInterface $importApplier,
   ) {
     parent::__construct();
   }
@@ -571,6 +573,85 @@ final class ContentGraphCommands extends DrushCommands {
         ));
       }
     }
+  }
+
+  /**
+   * Applies a promotion package onto this site.
+   *
+   * Runs the full pipeline (plan -> verify applyable -> write entities in
+   * topological order -> record audit log). Refuses to run unless the
+   * underlying plan canApply()=TRUE. Use --dry-run to inspect what would
+   * happen without writing — equivalent to cgip but with the same flag
+   * surface as the apply form so scripts can swap them.
+   *
+   * @param string $package
+   *   Absolute filesystem path to a promotion package zip.
+   * @param array $options
+   *   Drush options.
+   */
+  #[CLI\Command(name: 'content-graph:import-apply', aliases: ['cgia'])]
+  #[CLI\Argument(name: 'package', description: 'Absolute path to a promotion package zip.')]
+  #[CLI\Option(name: 'dry-run', description: 'Run the planner only; never write to the target. Equivalent to cgip.')]
+  #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity progress bar (useful for scripts).')]
+  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE]): int {
+    if (!is_file($package)) {
+      throw new \InvalidArgumentException(sprintf('Package not found at %s.', $package));
+    }
+
+    if ((bool) ($options['dry-run'] ?? FALSE)) {
+      $plan = $this->importPlanner->plan($package);
+      $this->renderPlanTable($plan);
+      return $plan->canApply() ? 0 : 1;
+    }
+
+    $verbose = $this->output()->isVerbose();
+    $showProgress = !((bool) ($options['no-progress'] ?? FALSE)) && !$verbose;
+    $progress = $this->resolveProgressCallback('apply', $showProgress, $verbose);
+
+    $report = $this->importApplier->apply(
+      packagePath: $package,
+      operatorUuid: $this->operatorUuid(),
+      progress: $progress,
+    );
+
+    return $this->renderApplyReport($report);
+  }
+
+  /**
+   * Renders an apply report and returns the appropriate exit code.
+   */
+  private function renderApplyReport(\Drupal\content_graph\Import\ImportApplyReport $report): int {
+    if (!$report->started) {
+      $this->io()->error(sprintf('Apply refused: %s', $report->abortReason ?? 'unknown reason'));
+      return 1;
+    }
+    $counts = $report->countsBySuccess();
+    if ($report->completed) {
+      $this->io()->success(sprintf(
+        'Applied package %s (created: %d, revised: %d, skipped: %d)',
+        $report->packageUuid,
+        $counts['created'],
+        $counts['revised'],
+        $counts['skipped'],
+      ));
+    }
+    else {
+      $this->io()->warning(sprintf(
+        'Apply did not complete (created: %d, revised: %d, skipped: %d, failed: %d). %s',
+        $counts['created'],
+        $counts['revised'],
+        $counts['skipped'],
+        $counts['failed'],
+        $report->abortReason ?? '',
+      ));
+    }
+    if ($report->warnings !== []) {
+      $this->io()->writeln(sprintf('%d warning(s):', count($report->warnings)));
+      foreach ($report->warnings as $w) {
+        $this->io()->writeln('  - ' . $w);
+      }
+    }
+    return $report->completed ? 0 : 1;
   }
 
   /**
