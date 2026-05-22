@@ -57,6 +57,12 @@ services:
     shared: false
   Drupal\content_graph\Package\PackageReaderInterface: '@content_graph.package.reader'
 
+  content_graph.import.validator:
+    class: Drupal\content_graph\Import\PackageValidator
+    arguments:
+      - '@content_graph.package.checksum'
+  Drupal\content_graph\Import\PackageValidatorInterface: '@content_graph.import.validator'
+
   content_graph.package.builder:
     class: Drupal\content_graph\Package\ContentPackageBuilder
     arguments:
