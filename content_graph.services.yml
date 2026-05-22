@@ -52,6 +52,21 @@ services:
       - '@content_graph.package.checksum'
   Drupal\content_graph\Package\PackageWriterInterface: '@content_graph.package.writer'
 
+  content_graph.package.builder:
+    class: Drupal\content_graph\Package\ContentPackageBuilder
+    arguments:
+      - '@content_graph.traversal'
+      - '@plugin.manager.content_graph_provider'
+      - '@content_graph.package.structural_dependency_collector'
+      - '@content_graph.package.asset_collector'
+      - '@content_graph.package.manifest_builder'
+      - '@content_graph.package.writer'
+      - '@entity_type.manager'
+      - '@config.factory'
+      - '@datetime.time'
+      - '@uuid'
+  Drupal\content_graph\Package\ContentPackageBuilderInterface: '@content_graph.package.builder'
+
   content_graph.indexer:
     class: Drupal\content_graph\GraphIndexer
     arguments:
