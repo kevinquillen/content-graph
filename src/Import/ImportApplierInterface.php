@@ -27,6 +27,7 @@ interface ImportApplierInterface {
     string $packagePath,
     ?string $operatorUuid = NULL,
     ?callable $progress = NULL,
+    bool $rollbackOnFailure = TRUE,
   ): ImportApplyReport;
 
 }

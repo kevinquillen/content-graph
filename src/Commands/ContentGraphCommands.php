@@ -593,7 +593,8 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Argument(name: 'package', description: 'Absolute path to a promotion package zip.')]
   #[CLI\Option(name: 'dry-run', description: 'Run the planner only; never write to the target. Equivalent to cgip.')]
   #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity progress bar (useful for scripts).')]
-  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE]): int {
+  #[CLI\Option(name: 'no-rollback', description: 'Do not roll back on partial failure. Leaves applied entities and asset bytes in place.')]
+  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE, 'no-rollback' => FALSE]): int {
     if (!is_file($package)) {
       throw new \InvalidArgumentException(sprintf('Package not found at %s.', $package));
     }
@@ -612,6 +613,7 @@ final class ContentGraphCommands extends DrushCommands {
       packagePath: $package,
       operatorUuid: $this->operatorUuid(),
       progress: $progress,
+      rollbackOnFailure: !((bool) ($options['no-rollback'] ?? FALSE)),
     );
 
     return $this->renderApplyReport($report);
@@ -636,12 +638,14 @@ final class ContentGraphCommands extends DrushCommands {
       ));
     }
     else {
+      $rollbackNote = $report->rolledBack ? ' Changes were rolled back.' : ' Changes left in place (--no-rollback).';
       $this->io()->warning(sprintf(
-        'Apply did not complete (created: %d, revised: %d, skipped: %d, failed: %d). %s',
+        'Apply did not complete (created: %d, revised: %d, skipped: %d, failed: %d).%s %s',
         $counts['created'],
         $counts['revised'],
         $counts['skipped'],
         $counts['failed'],
+        $rollbackNote,
         $report->abortReason ?? '',
       ));
     }

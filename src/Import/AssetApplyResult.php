@@ -17,11 +17,15 @@ final readonly class AssetApplyResult {
     public ?string $targetUri = NULL,
     public ?string $errorMessage = NULL,
     public array $warnings = [],
+    public bool $bytesWritten = FALSE,
   ) {
   }
 
-  public static function success(string $targetUri, array $warnings = []): self {
-    return new self(success: TRUE, targetUri: $targetUri, warnings: $warnings);
+  /**
+   * @param list<string> $warnings
+   */
+  public static function success(string $targetUri, array $warnings = [], bool $bytesWritten = FALSE): self {
+    return new self(success: TRUE, targetUri: $targetUri, warnings: $warnings, bytesWritten: $bytesWritten);
   }
 
   public static function failure(string $errorMessage, array $warnings = []): self {

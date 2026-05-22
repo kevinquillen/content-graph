@@ -66,7 +66,9 @@ final readonly class AssetApplier implements AssetApplierInterface {
     }
 
     if ($this->bytesAlreadyMatch($targetUri, (string) $row['sha256'])) {
-      return AssetApplyResult::success($targetUri);
+      // Dedup path: no bytes written, nothing to roll back on a later
+      // failure in the same apply run.
+      return AssetApplyResult::success($targetUri, bytesWritten: FALSE);
     }
 
     $directory = $this->fileSystem->dirname($targetUri);
@@ -109,7 +111,9 @@ final readonly class AssetApplier implements AssetApplierInterface {
       return AssetApplyResult::failure(sprintf('Failed to rename asset into place at %s.', $targetUri));
     }
 
-    return AssetApplyResult::success($targetUri);
+    // Newly-written bytes are reversible: track them so the orchestrator
+    // can roll back on a later failure within the same apply run.
+    return AssetApplyResult::success($targetUri, bytesWritten: TRUE);
   }
 
   /**

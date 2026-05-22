@@ -108,6 +108,7 @@ services:
       - '@content_graph.import.asset_applier'
       - '@content_graph.import.log'
       - '@datetime.time'
+      - '@database'
   Drupal\content_graph\Import\ImportApplierInterface: '@content_graph.import.applier'
 
   content_graph.import.planner:

@@ -6,6 +6,7 @@ namespace Drupal\content_graph\Import;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
+use Drupal\Core\Database\Connection;
 
 /**
  * Default import applier.
@@ -47,6 +48,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
     private AssetApplierInterface $assetApplier,
     private ImportLogInterface $importLog,
     private TimeInterface $time,
+    private Connection $database,
   ) {
   }
 
@@ -57,6 +59,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
     string $packagePath,
     ?string $operatorUuid = NULL,
     ?callable $progress = NULL,
+    bool $rollbackOnFailure = TRUE,
   ): ImportApplyReport {
     $plan = $this->planner->plan($packagePath);
     if (!$plan->canApply()) {
@@ -79,88 +82,157 @@ final readonly class ImportApplier implements ImportApplierInterface {
 
       $results = [];
       $warnings = [];
+      $newlyWrittenAssetPaths = [];
       $total = count($orderedItems);
       $processed = 0;
+      $rolledBack = FALSE;
+      $abortReason = NULL;
 
-      foreach ($orderedItems as $item) {
-        $processed++;
-        $key = $item->entityType . ':' . $item->uuid;
-        $payload = $payloads[$key] ?? NULL;
+      // Database transaction wraps every entity save and every import
+      // log row. On a failure (when rollback is enabled), the
+      // transaction unwinds and every DB change made by this apply run
+      // disappears. Asset bytes written to disk are tracked separately
+      // and removed below; pre-existing bytes hit by the dedup path are
+      // left alone.
+      $transaction = $rollbackOnFailure ? $this->database->startTransaction('content_graph_import') : NULL;
 
-        if ($payload === NULL && $item->status !== PlanItemStatus::SkipIdentical) {
-          $results[] = new ApplyItemResult(
+      try {
+        foreach ($orderedItems as $item) {
+          $processed++;
+          $key = $item->entityType . ':' . $item->uuid;
+          $payload = $payloads[$key] ?? NULL;
+
+          if ($payload === NULL && $item->status !== PlanItemStatus::SkipIdentical) {
+            $results[] = new ApplyItemResult(
+              entityType: $item->entityType,
+              uuid: $item->uuid,
+              status: $item->status,
+              success: FALSE,
+              errorMessage: 'Package has no payload for this plan item.',
+            );
+            $this->emitProgress($progress, $processed, $total, $item);
+            $abortReason = 'Missing payload aborted apply.';
+            break;
+          }
+
+          $existing = $item->status === PlanItemStatus::CreateRevision
+            ? $this->matcher->match($item->entityType, $item->uuid)
+            : NULL;
+
+          // File entities ship bytes alongside their row. Land the bytes
+          // first so the File entity's uri references existing content on
+          // save. Asset failure is not fatal to the entity apply — Drupal
+          // tolerates File rows pointing at missing bytes — but the
+          // operator needs to know.
+          if ($item->entityType === 'file' && in_array($item->status, [PlanItemStatus::Create, PlanItemStatus::CreateRevision], TRUE)) {
+            $assetResult = $this->assetApplier->apply($item->uuid, $assetsManifest, $this->reader);
+            if (!$assetResult->success) {
+              $warnings[] = sprintf('[file:%s] asset transfer failed: %s', $item->uuid, $assetResult->errorMessage ?? 'unknown');
+            }
+            elseif ($assetResult->bytesWritten && $assetResult->targetUri !== NULL) {
+              $newlyWrittenAssetPaths[] = $assetResult->targetUri;
+            }
+            foreach ($assetResult->warnings as $w) {
+              $warnings[] = sprintf('[file:%s] %s', $item->uuid, $w);
+            }
+          }
+
+          $result = $this->entityApplier->apply($item, $payload ?? [], $existing);
+          $applyItem = new ApplyItemResult(
             entityType: $item->entityType,
             uuid: $item->uuid,
             status: $item->status,
-            success: FALSE,
-            errorMessage: 'Package has no payload for this plan item.',
+            success: $result->success,
+            entityId: $result->entityId,
+            errorMessage: $result->errorMessage,
+            warnings: $result->warnings,
           );
+          $results[] = $applyItem;
+          foreach ($result->warnings as $warning) {
+            $warnings[] = sprintf('[%s:%s] %s', $item->entityType, $item->uuid, $warning);
+          }
           $this->emitProgress($progress, $processed, $total, $item);
-          return $this->buildReport($plan, $results, $warnings, completed: FALSE, abort: 'Missing payload aborted apply.');
-        }
 
-        $existing = $item->status === PlanItemStatus::CreateRevision
-          ? $this->matcher->match($item->entityType, $item->uuid)
-          : NULL;
-
-        // File entities ship bytes alongside their row. Land the bytes
-        // first so the File entity's uri references existing content on
-        // save. Asset failure is not fatal to the entity apply — Drupal
-        // tolerates File rows pointing at missing bytes — but the
-        // operator needs to know.
-        if ($item->entityType === 'file' && in_array($item->status, [PlanItemStatus::Create, PlanItemStatus::CreateRevision], TRUE)) {
-          $assetResult = $this->assetApplier->apply($item->uuid, $assetsManifest, $this->reader);
-          if (!$assetResult->success) {
-            $warnings[] = sprintf('[file:%s] asset transfer failed: %s', $item->uuid, $assetResult->errorMessage ?? 'unknown');
+          if (!$result->success) {
+            $abortReason = sprintf(
+              'Apply aborted on %s:%s — %s',
+              $item->entityType,
+              $item->uuid,
+              $result->errorMessage ?? 'unknown error',
+            );
+            break;
           }
-          foreach ($assetResult->warnings as $w) {
-            $warnings[] = sprintf('[file:%s] %s', $item->uuid, $w);
+
+          // Record success against the import log so future plans detect
+          // divergence accurately.
+          if ($item->packagedHash !== NULL) {
+            $this->importLog->record(
+              entityType: $item->entityType,
+              uuid: $item->uuid,
+              importedHash: $item->packagedHash,
+              packageUuid: $plan->packageUuid,
+              operatorUuid: $operatorUuid,
+              status: $item->status->value,
+              importedAt: $this->time->getRequestTime(),
+            );
           }
         }
 
-        $result = $this->entityApplier->apply($item, $payload ?? [], $existing);
-        $applyItem = new ApplyItemResult(
-          entityType: $item->entityType,
-          uuid: $item->uuid,
-          status: $item->status,
-          success: $result->success,
-          entityId: $result->entityId,
-          errorMessage: $result->errorMessage,
-          warnings: $result->warnings,
-        );
-        $results[] = $applyItem;
-        foreach ($result->warnings as $warning) {
-          $warnings[] = sprintf('[%s:%s] %s', $item->entityType, $item->uuid, $warning);
+        if ($abortReason !== NULL) {
+          // Failure path: roll back DB changes and remove asset bytes
+          // we wrote during this run. Dedup-hit paths stay because they
+          // pre-existed.
+          if ($transaction !== NULL) {
+            $transaction->rollBack();
+            $rolledBack = TRUE;
+          }
+          $this->cleanupAssets($newlyWrittenAssetPaths);
         }
-        $this->emitProgress($progress, $processed, $total, $item);
-
-        if (!$result->success) {
-          return $this->buildReport($plan, $results, $warnings, completed: FALSE, abort: sprintf(
-            'Apply aborted on %s:%s — %s',
-            $item->entityType,
-            $item->uuid,
-            $result->errorMessage ?? 'unknown error',
-          ));
+        // Success path: $transaction goes out of scope and commits.
+      }
+      catch (\Throwable $e) {
+        if ($transaction !== NULL) {
+          $transaction->rollBack();
+          $rolledBack = TRUE;
         }
-
-        // Record success against the import log so future plans detect
-        // divergence accurately.
-        if ($item->packagedHash !== NULL) {
-          $this->importLog->record(
-            entityType: $item->entityType,
-            uuid: $item->uuid,
-            importedHash: $item->packagedHash,
-            packageUuid: $plan->packageUuid,
-            operatorUuid: $operatorUuid,
-            status: $item->status->value,
-            importedAt: $this->time->getRequestTime(),
-          );
-        }
+        $this->cleanupAssets($newlyWrittenAssetPaths);
+        throw $e;
       }
 
-      return $this->buildReport($plan, $results, $warnings, completed: TRUE);
+      return new ImportApplyReport(
+        packageUuid: $plan->packageUuid,
+        started: TRUE,
+        completed: $abortReason === NULL,
+        items: $results,
+        warnings: $warnings,
+        abortReason: $abortReason,
+        rolledBack: $rolledBack,
+      );
     } finally {
       $this->reader->close();
+    }
+  }
+
+  /**
+   * Removes newly-written asset bytes after a rollback.
+   *
+   * @param list<string> $paths
+   *   Target URIs the AssetApplier wrote during this run. Each is best-
+   *   effort unlinked; failures are silent because the DB rollback has
+   *   already been committed and we are post-failure cleanup.
+   */
+  private function cleanupAssets(array $paths): void {
+    foreach ($paths as $path) {
+      // Resolve through Drupal's filesystem service so stream-wrapped
+      // uris (public://, private://) are deleted via the right wrapper.
+      $real = @realpath($path);
+      if ($real !== FALSE && is_file($real)) {
+        @unlink($real);
+        continue;
+      }
+      if (is_file($path)) {
+        @unlink($path);
+      }
     }
   }
 
@@ -248,29 +320,6 @@ final readonly class ImportApplier implements ImportApplierInterface {
       }
     }
     return $ordered;
-  }
-
-  /**
-   * Builds the final report.
-   *
-   * @param list<ApplyItemResult> $items
-   * @param list<string> $warnings
-   */
-  private function buildReport(
-    ImportPlan $plan,
-    array $items,
-    array $warnings,
-    bool $completed,
-    ?string $abort = NULL,
-  ): ImportApplyReport {
-    return new ImportApplyReport(
-      packageUuid: $plan->packageUuid,
-      started: TRUE,
-      completed: $completed,
-      items: $items,
-      warnings: $warnings,
-      abortReason: $abort,
-    );
   }
 
   /**

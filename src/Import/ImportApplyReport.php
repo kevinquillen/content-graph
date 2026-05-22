@@ -20,6 +20,7 @@ final readonly class ImportApplyReport {
     public array $items,
     public array $warnings,
     public ?string $abortReason = NULL,
+    public bool $rolledBack = FALSE,
   ) {
   }
 
@@ -48,6 +49,7 @@ final readonly class ImportApplyReport {
       'package_uuid' => $this->packageUuid,
       'started' => $this->started,
       'completed' => $this->completed,
+      'rolled_back' => $this->rolledBack,
       'abort_reason' => $this->abortReason,
       'counts' => $this->countsBySuccess(),
       'warnings' => $this->warnings,
