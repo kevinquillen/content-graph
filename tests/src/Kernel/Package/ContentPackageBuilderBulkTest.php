@@ -1,0 +1,150 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\content_graph\Kernel\Package;
+
+use Drupal\content_graph\Package\ContentPackageBuilderInterface;
+use Drupal\KernelTests\KernelTestBase;
+use Drupal\node\Entity\Node;
+use Drupal\node\Entity\NodeType;
+use Drupal\taxonomy\Entity\Term;
+use Drupal\taxonomy\Entity\Vocabulary;
+use Drupal\user\Entity\User;
+
+/**
+ * Tests bulk export modes that bypass dependency closure traversal.
+ *
+ * @group content_graph
+ */
+final class ContentPackageBuilderBulkTest extends KernelTestBase {
+
+  /**
+   * {@inheritdoc}
+   */
+  protected static $modules = [
+    'content_graph',
+    'content_graph_taxonomy',
+    'content_graph_user',
+    'field',
+    'filter',
+    'node',
+    'system',
+    'taxonomy',
+    'text',
+    'user',
+  ];
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    $this->installEntitySchema('user');
+    $this->installEntitySchema('node');
+    $this->installEntitySchema('taxonomy_term');
+    $this->installSchema('node', ['node_access']);
+    $this->installSchema('content_graph', [
+      'content_graph_entity',
+      'content_graph_revision',
+      'content_graph_edge',
+      'content_graph_asset',
+      'content_graph_snapshot',
+    ]);
+    $this->installConfig(['field', 'filter', 'node', 'system']);
+  }
+
+  /**
+   * --all packages every entity currently indexed in the graph projection.
+   */
+  public function testBuildBulkAllExportsEveryIndexedEntity(): void {
+    Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
+    NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
+
+    $author = User::create(['name' => 'bulk author', 'status' => 1]);
+    $author->save();
+    $term = Term::create(['vid' => 'tags', 'name' => 'bulk tag']);
+    $term->save();
+    $node = Node::create(['type' => 'article', 'title' => 'bulk node', 'uid' => $author->id(), 'status' => 1]);
+    $node->save();
+
+    // Index the node closure (pulls node + user), then index the term
+    // directly so all three appear in the graph projection.
+    $liveIndexer = $this->container->get('content_graph.live_indexer');
+    $liveIndexer->indexDependencyClosure($node);
+    $liveIndexer->indexDependencyClosure($term);
+
+    $builder = $this->container->get(ContentPackageBuilderInterface::class);
+    $output = $this->tempZip();
+
+    try {
+      $report = $builder->buildBulk(outputPath: $output);
+
+      $this->assertGreaterThanOrEqual(3, $report['counts']['entities'], 'Bulk export must include node, user, term.');
+      $this->assertFileExists($output);
+
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($output) === TRUE);
+      $manifest = json_decode($zip->getFromName('manifest.json'), TRUE);
+      $this->assertSame([], $manifest['roots'], 'Bulk packages have no operator-selected roots.');
+      $graph = json_decode($zip->getFromName('graph.json'), TRUE);
+      $this->assertSame('bulk', $graph['mode']);
+      $zip->close();
+    } finally {
+      if (file_exists($output)) {
+        unlink($output);
+      }
+    }
+  }
+
+  /**
+   * --entity-types restricts bulk export to the listed types only.
+   */
+  public function testBuildBulkEntityTypesFiltersScope(): void {
+    NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
+
+    $author = User::create(['name' => 'typed bulk author', 'status' => 1]);
+    $author->save();
+    $node = Node::create(['type' => 'article', 'title' => 'typed bulk node', 'uid' => $author->id(), 'status' => 1]);
+    $node->save();
+
+    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+
+    $builder = $this->container->get(ContentPackageBuilderInterface::class);
+    $output = $this->tempZip();
+
+    try {
+      $report = $builder->buildBulk(outputPath: $output, entityTypes: ['node']);
+
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($output) === TRUE);
+
+      $entityNames = [];
+      for ($i = 0; $i < $zip->numFiles; $i++) {
+        $name = $zip->getNameIndex($i);
+        if (str_starts_with($name, 'entities/')) {
+          $entityNames[] = $name;
+        }
+      }
+      $zip->close();
+
+      $this->assertNotEmpty($entityNames, 'Typed bulk export must include node entities.');
+      foreach ($entityNames as $name) {
+        $this->assertStringStartsWith('entities/node/', $name, 'Only node entity payloads must appear when filtered to node.');
+      }
+    } finally {
+      if (file_exists($output)) {
+        unlink($output);
+      }
+    }
+  }
+
+  private function tempZip(): string {
+    $path = tempnam(sys_get_temp_dir(), 'cg-bulk-') . '.zip';
+    if (file_exists($path)) {
+      unlink($path);
+    }
+    return $path;
+  }
+
+}

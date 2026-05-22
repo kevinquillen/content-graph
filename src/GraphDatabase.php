@@ -121,7 +121,12 @@ final class GraphDatabase implements GraphDatabaseInterface {
     do {
       $query = $this->connection()->select($table, 't')->fields('t');
       foreach ($conditions as $field => $value) {
-        $query->condition($field, $value);
+        if (is_array($value)) {
+          $query->condition($field, $value, 'IN');
+        }
+        else {
+          $query->condition($field, $value);
+        }
       }
       foreach ($order as $field => $direction) {
         $query->orderBy($field, $direction);

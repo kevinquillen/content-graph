@@ -7,6 +7,7 @@ namespace Drupal\content_graph\Package;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\content_graph\ContentGraphProviderManagerInterface;
+use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
@@ -57,6 +58,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     private readonly ConfigFactoryInterface $configFactory,
     private readonly TimeInterface $time,
     private readonly UuidInterface $uuidGenerator,
+    private readonly GraphDatabaseInterface $graphDatabase,
   ) {
   }
 
@@ -102,6 +104,181 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     return [
       'manifest' => $assembled['manifest'],
       'report' => $assembled['report'],
+    ];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function buildBulk(
+    string $outputPath,
+    ?array $entityTypes = NULL,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array {
+    [$closureRows, $edges] = $this->loadBulkClosure($entityTypes);
+    return $this->streamPackage(
+      closureRows: $closureRows,
+      graph: [
+        'schema' => 'drupal-content-graph-package-graph/v1',
+        'mode' => 'bulk',
+        'entity_types' => $entityTypes ?? [],
+        'roots' => [],
+        'entities' => $closureRows,
+        'edges' => $edges,
+        'missing' => [],
+        'cycles' => [],
+      ],
+      edgeCount: count($edges),
+      missing: [],
+      cycles: [],
+      roots: [],
+      outputPath: $outputPath,
+      operatorUuid: $operatorUuid,
+      options: $options,
+    );
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function previewBulk(
+    ?array $entityTypes = NULL,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array {
+    [$closureRows, $edges] = $this->loadBulkClosure($entityTypes);
+    $this->structuralCollector->reset();
+    $warnings = [];
+    $skipped = [];
+    $entityCount = 0;
+    $fileEntities = [];
+
+    foreach ($this->iterateBatchedClosure($closureRows) as [$row, $entity]) {
+      $result = $this->processLoadedEntityForPreview($row, $entity);
+      if ($result['skipped'] !== NULL) {
+        $skipped[] = $result['skipped'];
+        continue;
+      }
+      $entityCount++;
+      foreach ($result['warnings'] as $warning) {
+        $warnings[] = $warning;
+      }
+      if ($result['file'] !== NULL) {
+        $fileEntities[] = $result['file'];
+      }
+    }
+
+    $includePrivate = (bool) ($options['include_private'] ?? FALSE);
+    $assetResult = $this->assetCollector->collect($fileEntities, $includePrivate);
+    foreach ($assetResult['warnings'] as $warning) {
+      $warnings[] = $warning;
+    }
+
+    $manifest = $this->manifestBuilder->build(
+      packageUuid: $this->uuidGenerator->generate(),
+      roots: [],
+      requires: $this->structuralCollector->finalize(),
+      entityCount: $entityCount,
+      edgeCount: count($edges),
+      assetCount: count($assetResult['assets']),
+      createdTimestamp: $this->time->getRequestTime(),
+      createdByUuid: $operatorUuid,
+      sourceSiteUuid: (string) $this->configFactory->get('system.site')->get('uuid'),
+      sourceBaseUrl: $options['source_base_url'] ?? NULL,
+      warnings: $warnings,
+    );
+
+    return [
+      'manifest' => $manifest,
+      'report' => [
+        'counts' => [
+          'entities' => $entityCount,
+          'edges' => count($edges),
+          'assets' => count($assetResult['assets']),
+        ],
+        'warnings' => $warnings,
+        'skipped' => $skipped,
+      ],
+    ];
+  }
+
+  /**
+   * Loads the bulk-mode "closure" directly from the graph projection.
+   *
+   * Returns [closureRows, edges]. The entity row list is materialized so it
+   * can be grouped by type in the streaming loader — at bulk scale this
+   * costs ~200 bytes per entity, which is well within budget compared with
+   * the per-entity payloads it replaces.
+   *
+   * @param list<string>|null $entityTypes
+   *
+   * @return array{0: list<array>, 1: list<array>}
+   */
+  private function loadBulkClosure(?array $entityTypes): array {
+    $conditions = ['deleted' => 0];
+    if ($entityTypes !== NULL && $entityTypes !== []) {
+      $conditions['entity_type'] = $entityTypes;
+    }
+    $entities = [];
+    foreach ($this->graphDatabase->iterate('content_graph_entity', $conditions, ['id' => 'ASC']) as $row) {
+      $entities[] = $row;
+    }
+    $edgeConditions = [];
+    if ($entityTypes !== NULL && $entityTypes !== []) {
+      // For typed bulk mode only include edges whose source is in the type
+      // set. Edges whose target is outside still ship — the importer can
+      // surface those as missing_dependency.
+      $edgeConditions['source_entity_type'] = $entityTypes;
+    }
+    $edges = [];
+    foreach ($this->graphDatabase->iterate('content_graph_edge', $edgeConditions, ['id' => 'ASC']) as $row) {
+      $edges[] = $row;
+    }
+    return [$entities, $edges];
+  }
+
+  /**
+   * Buffered single-entity processor used by previewBulk (no writer calls).
+   *
+   * @return array{
+   *   skipped: array{entity_type: string, uuid: string, reason: string}|null,
+   *   warnings: list<string>,
+   *   file: \Drupal\file\FileInterface|null,
+   * }
+   */
+  private function processLoadedEntityForPreview(array $row, ?EntityInterface $entity): array {
+    $entityType = (string) $row['entity_type'];
+    $uuid = (string) $row['uuid'];
+    $emptyResult = ['warnings' => [], 'file' => NULL];
+
+    if ((int) ($row['deleted'] ?? 0) === 1) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'deleted']] + $emptyResult;
+    }
+    if ($entity === NULL) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'unloadable']] + $emptyResult;
+    }
+    $provider = $this->providerManager->getProviderForEntity($entity);
+    if ($provider === NULL) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'no_provider']] + $emptyResult;
+    }
+    $payload = $provider->serializeForPackage($entity);
+    if ($payload === []) {
+      return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'provider_opted_out']] + $emptyResult;
+    }
+    if ($entity instanceof ContentEntityInterface) {
+      $this->structuralCollector->addEntity($entity);
+    }
+    $warnings = [];
+    if (!empty($payload['warnings'])) {
+      foreach ($payload['warnings'] as $warning) {
+        $warnings[] = sprintf('[%s:%s] %s', $entityType, $uuid, $warning);
+      }
+    }
+    return [
+      'skipped' => NULL,
+      'warnings' => $warnings,
+      'file' => $entity instanceof FileInterface ? $entity : NULL,
     ];
   }
 

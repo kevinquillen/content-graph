@@ -326,15 +326,28 @@ final class ContentGraphCommands extends DrushCommands {
    *   Drush options.
    */
   #[CLI\Command(name: 'content-graph:package-preview', aliases: ['cgpp'])]
-  #[CLI\Argument(name: 'roots', description: 'Comma-separated root selectors as entity_type:uuid pairs.')]
+  #[CLI\Argument(name: 'roots', description: 'Comma-separated root selectors as entity_type:uuid pairs. Optional when --all or --entity-types is set.')]
+  #[CLI\Option(name: 'all', description: 'Preview a package containing every entity in the graph projection. Bypasses traversal; ignores roots.')]
+  #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity type IDs for bulk preview. Implies bulk mode; ignores roots.')]
   #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the preview asset count.')]
-  public function packagePreview(string $roots, array $options = ['include-private' => FALSE]): void {
-    $root_specs = $this->parseRootSelectors($roots);
-    $preview = $this->packageBuilder->preview(
-      roots: $root_specs,
-      operatorUuid: $this->operatorUuid(),
-      options: ['include_private' => (bool) $options['include-private']],
-    );
+  public function packagePreview(string $roots = '', array $options = ['all' => FALSE, 'entity-types' => '', 'include-private' => FALSE]): void {
+    $opts = ['include_private' => (bool) $options['include-private']];
+    [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
+    if ($bulkRequested) {
+      $preview = $this->packageBuilder->previewBulk(
+        entityTypes: $entityTypes,
+        operatorUuid: $this->operatorUuid(),
+        options: $opts,
+      );
+    }
+    else {
+      $root_specs = $this->parseRootSelectors($roots);
+      $preview = $this->packageBuilder->preview(
+        roots: $root_specs,
+        operatorUuid: $this->operatorUuid(),
+        options: $opts,
+      );
+    }
     $this->io()->writeln(json_encode($preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
   }
 
@@ -351,10 +364,12 @@ final class ContentGraphCommands extends DrushCommands {
    *   Drush options.
    */
   #[CLI\Command(name: 'content-graph:export-package', aliases: ['cgxp'])]
-  #[CLI\Argument(name: 'roots', description: 'Comma-separated root selectors as entity_type:uuid pairs.')]
+  #[CLI\Argument(name: 'roots', description: 'Comma-separated root selectors as entity_type:uuid pairs. Optional when --all or --entity-types is set.')]
   #[CLI\Option(name: 'output', description: 'Absolute path to write the package zip to. Required.')]
+  #[CLI\Option(name: 'all', description: 'Export every entity in the graph projection. Bypasses traversal; ignores roots.')]
+  #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity type IDs to bulk-export. Implies bulk mode; ignores roots.')]
   #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the package.')]
-  public function exportPackage(string $roots, array $options = ['output' => '', 'include-private' => FALSE]): void {
+  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'include-private' => FALSE]): void {
     $output = (string) $options['output'];
     if ($output === '') {
       throw new \InvalidArgumentException('The --output option is required.');
@@ -363,13 +378,25 @@ final class ContentGraphCommands extends DrushCommands {
     if (!is_dir($directory) || !is_writable($directory)) {
       throw new \InvalidArgumentException(sprintf('Output directory %s is missing or not writable.', $directory));
     }
-    $root_specs = $this->parseRootSelectors($roots);
-    $report = $this->packageBuilder->build(
-      roots: $root_specs,
-      outputPath: $output,
-      operatorUuid: $this->operatorUuid(),
-      options: ['include_private' => (bool) $options['include-private']],
-    );
+    $opts = ['include_private' => (bool) $options['include-private']];
+    [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
+    if ($bulkRequested) {
+      $report = $this->packageBuilder->buildBulk(
+        outputPath: $output,
+        entityTypes: $entityTypes,
+        operatorUuid: $this->operatorUuid(),
+        options: $opts,
+      );
+    }
+    else {
+      $root_specs = $this->parseRootSelectors($roots);
+      $report = $this->packageBuilder->build(
+        roots: $root_specs,
+        outputPath: $output,
+        operatorUuid: $this->operatorUuid(),
+        options: $opts,
+      );
+    }
     $this->io()->success(sprintf(
       'Wrote package %s (entities: %d, edges: %d, assets: %d) to %s',
       $report['package_uuid'],
@@ -390,6 +417,26 @@ final class ContentGraphCommands extends DrushCommands {
         $this->io()->writeln(sprintf(' - %s:%s (%s)', $skip['entity_type'], $skip['uuid'], $skip['reason']));
       }
     }
+  }
+
+  /**
+   * Resolves --all / --entity-types into [bulkRequested, ?entityTypes].
+   *
+   * @return array{0: bool, 1: list<string>|null}
+   */
+  private function resolveBulkMode(array $options): array {
+    $rawTypes = trim((string) ($options['entity-types'] ?? ''));
+    $types = $rawTypes === ''
+      ? []
+      : array_values(array_filter(array_map('trim', explode(',', $rawTypes))));
+    $all = (bool) ($options['all'] ?? FALSE);
+    if (!$all && $types === []) {
+      return [FALSE, NULL];
+    }
+    if ($all && $types !== []) {
+      throw new \InvalidArgumentException('Use either --all or --entity-types, not both.');
+    }
+    return [TRUE, $types === [] ? NULL : $types];
   }
 
   /**

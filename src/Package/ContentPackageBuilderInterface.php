@@ -76,4 +76,48 @@ interface ContentPackageBuilderInterface {
     array $options = [],
   ): array;
 
+  /**
+   * Builds a package from every indexed entity, optionally filtered by type.
+   *
+   * Bypasses dependency closure traversal and streams directly from the
+   * graph projection. Use when the operator wants the whole graph or every
+   * entity of selected types, instead of a closure from explicit roots.
+   *
+   * @param string $outputPath
+   *   Absolute filesystem path for the resulting zip.
+   * @param list<string>|null $entityTypes
+   *   Restrict to these entity type IDs, or NULL for everything indexed.
+   * @param string|null $operatorUuid
+   *   UUID of the user invoking the build, for manifest attribution.
+   * @param array{
+   *   include_private?: bool,
+   *   source_base_url?: string|null,
+   * } $options
+   *
+   * @return array
+   *   Build report, same shape as build().
+   */
+  public function buildBulk(
+    string $outputPath,
+    ?array $entityTypes = NULL,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array;
+
+  /**
+   * Dry-runs a bulk build without writing the zip.
+   *
+   * Bulk preview deliberately omits the per-entity payloads from its return
+   * value — at 100k entities the JSON would be unusable — and surfaces
+   * only the manifest plus report. To inspect payloads, build a real
+   * package and unzip it.
+   *
+   * @return array{manifest: array, report: array}
+   */
+  public function previewBulk(
+    ?array $entityTypes = NULL,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array;
+
 }

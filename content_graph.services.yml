@@ -65,6 +65,7 @@ services:
       - '@config.factory'
       - '@datetime.time'
       - '@uuid'
+      - '@content_graph.database'
   Drupal\content_graph\Package\ContentPackageBuilderInterface: '@content_graph.package.builder'
 
   content_graph.indexer:
