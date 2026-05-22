@@ -1,0 +1,252 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\content_graph\Kernel\Import;
+
+use Drupal\content_graph\Import\EntityApplierInterface;
+use Drupal\content_graph\Import\ImportPlanItem;
+use Drupal\content_graph\Import\PlanItemStatus;
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\KernelTests\KernelTestBase;
+use Drupal\node\Entity\Node;
+use Drupal\node\Entity\NodeType;
+use Drupal\taxonomy\Entity\Term;
+use Drupal\taxonomy\Entity\Vocabulary;
+use Drupal\user\Entity\User;
+use PHPUnit\Framework\Attributes\Group;
+
+/**
+ * Tests EntityApplier create / create_revision / skip_identical paths.
+ */
+#[Group('content_graph')]
+final class EntityApplierTest extends KernelTestBase {
+
+  /**
+   * {@inheritdoc}
+   */
+  protected static $modules = [
+    'content_graph',
+    'field',
+    'filter',
+    'node',
+    'system',
+    'taxonomy',
+    'text',
+    'user',
+  ];
+
+  private EntityApplierInterface $applier;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    $this->installEntitySchema('user');
+    $this->installEntitySchema('node');
+    $this->installEntitySchema('taxonomy_term');
+    $this->installSchema('node', ['node_access']);
+    $this->installConfig(['field', 'filter', 'node', 'system']);
+    NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
+    Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
+    $this->applier = $this->container->get(EntityApplierInterface::class);
+  }
+
+  /**
+   * Create produces a new entity with the packaged UUID preserved.
+   */
+  public function testCreateProducesNewEntityWithPackagedUuid(): void {
+    $uuid = '11111111-1111-4111-8111-111111111111';
+    $payload = [
+      'entity_type' => 'node',
+      'uuid' => $uuid,
+      'bundle' => 'article',
+      'langcode' => 'en',
+      'fields' => [
+        'title' => ['type' => 'string', 'values' => [['value' => 'created from import']]],
+      ],
+    ];
+    $item = new ImportPlanItem('node', $uuid, 'article', PlanItemStatus::Create);
+
+    $result = $this->applier->apply($item, $payload, NULL);
+
+    $this->assertTrue($result->success, $result->errorMessage ?? '');
+    $matches = $this->container->get('entity_type.manager')->getStorage('node')->loadByProperties(['uuid' => $uuid]);
+    $this->assertCount(1, $matches);
+    $node = reset($matches);
+    $this->assertSame('created from import', (string) $node->label());
+  }
+
+  /**
+   * CreateRevision updates the existing entity and cuts a new revision.
+   */
+  public function testCreateRevisionUpdatesExistingEntity(): void {
+    $author = User::create(['name' => 'rev author', 'status' => 1]);
+    $author->save();
+    $node = Node::create(['type' => 'article', 'title' => 'original', 'uid' => $author->id(), 'status' => 1]);
+    $node->save();
+    $originalRevisionId = $node->getRevisionId();
+
+    $payload = [
+      'entity_type' => 'node',
+      'uuid' => (string) $node->uuid(),
+      'bundle' => 'article',
+      'fields' => [
+        'title' => ['type' => 'string', 'values' => [['value' => 'updated by import']]],
+      ],
+    ];
+    $item = new ImportPlanItem('node', (string) $node->uuid(), 'article', PlanItemStatus::CreateRevision);
+
+    $result = $this->applier->apply($item, $payload, $node);
+
+    $this->assertTrue($result->success, $result->errorMessage ?? '');
+    $reloaded = Node::load($node->id());
+    $this->assertSame('updated by import', (string) $reloaded->label());
+    $this->assertNotSame($originalRevisionId, $reloaded->getRevisionId(), 'A new revision must be cut.');
+  }
+
+  /**
+   * Reference fields rewrite packaged target_uuid to local target_id.
+   */
+  public function testReferenceFieldsResolveTargetUuidToLocalId(): void {
+    FieldStorageConfig::create([
+      'entity_type' => 'node',
+      'field_name' => 'field_tags',
+      'type' => 'entity_reference',
+      'settings' => ['target_type' => 'taxonomy_term'],
+    ])->save();
+    FieldConfig::create([
+      'entity_type' => 'node',
+      'bundle' => 'article',
+      'field_name' => 'field_tags',
+      'label' => 'Tags',
+    ])->save();
+
+    $term = Term::create(['vid' => 'tags', 'name' => 'pre-existing term']);
+    $term->save();
+
+    $nodeUuid = '22222222-2222-4222-8222-222222222222';
+    $payload = [
+      'entity_type' => 'node',
+      'uuid' => $nodeUuid,
+      'bundle' => 'article',
+      'fields' => [
+        'title' => ['type' => 'string', 'values' => [['value' => 'tagged']]],
+        'field_tags' => [
+          'type' => 'entity_reference',
+          'values' => [
+            ['target_entity_type' => 'taxonomy_term', 'target_uuid' => (string) $term->uuid()],
+          ],
+        ],
+      ],
+    ];
+    $result = $this->applier->apply(
+      new ImportPlanItem('node', $nodeUuid, 'article', PlanItemStatus::Create),
+      $payload,
+      NULL,
+    );
+
+    $this->assertTrue($result->success, $result->errorMessage ?? '');
+    $matches = $this->container->get('entity_type.manager')->getStorage('node')->loadByProperties(['uuid' => $nodeUuid]);
+    $node = reset($matches);
+    $this->assertSame((int) $term->id(), (int) $node->get('field_tags')->target_id);
+    $this->assertEmpty($result->warnings, 'Resolved reference should produce no warning.');
+  }
+
+  /**
+   * Unresolvable references are dropped with a warning rather than crashing.
+   */
+  public function testUnresolvableReferencesAreDroppedWithWarning(): void {
+    FieldStorageConfig::create([
+      'entity_type' => 'node',
+      'field_name' => 'field_tags',
+      'type' => 'entity_reference',
+      'settings' => ['target_type' => 'taxonomy_term'],
+    ])->save();
+    FieldConfig::create([
+      'entity_type' => 'node',
+      'bundle' => 'article',
+      'field_name' => 'field_tags',
+      'label' => 'Tags',
+    ])->save();
+
+    $nodeUuid = '33333333-3333-4333-8333-333333333333';
+    $payload = [
+      'entity_type' => 'node',
+      'uuid' => $nodeUuid,
+      'bundle' => 'article',
+      'fields' => [
+        'title' => ['type' => 'string', 'values' => [['value' => 'tagged']]],
+        'field_tags' => [
+          'type' => 'entity_reference',
+          'values' => [
+            ['target_entity_type' => 'taxonomy_term', 'target_uuid' => 'does-not-exist-on-target'],
+          ],
+        ],
+      ],
+    ];
+    $result = $this->applier->apply(
+      new ImportPlanItem('node', $nodeUuid, 'article', PlanItemStatus::Create),
+      $payload,
+      NULL,
+    );
+
+    $this->assertTrue($result->success, $result->errorMessage ?? '');
+    $this->assertNotEmpty($result->warnings);
+    $this->assertStringContainsString('could not be resolved', $result->warnings[0]);
+    $matches = $this->container->get('entity_type.manager')->getStorage('node')->loadByProperties(['uuid' => $nodeUuid]);
+    $node = reset($matches);
+    $this->assertNull($node->get('field_tags')->target_id);
+  }
+
+  /**
+   * user_stub flag forces status=0 on the new user.
+   */
+  public function testUserStubLandsBlocked(): void {
+    $uuid = '44444444-4444-4444-8444-444444444444';
+    $payload = [
+      'entity_type' => 'user',
+      'uuid' => $uuid,
+      'bundle' => 'user',
+      'user_stub' => TRUE,
+      'fields' => [
+        'name' => ['type' => 'string', 'values' => [['value' => 'imported stub']]],
+        'mail' => ['type' => 'email', 'values' => [['value' => 'stub@example.test']]],
+      ],
+    ];
+    $result = $this->applier->apply(
+      new ImportPlanItem('user', $uuid, 'user', PlanItemStatus::Create),
+      $payload,
+      NULL,
+    );
+
+    $this->assertTrue($result->success, $result->errorMessage ?? '');
+    $matches = $this->container->get('entity_type.manager')->getStorage('user')->loadByProperties(['uuid' => $uuid]);
+    $user = reset($matches);
+    $this->assertSame('0', (string) $user->get('status')->value, 'Stub users must land blocked.');
+  }
+
+  /**
+   * SkipIdentical is a no-op that returns success.
+   */
+  public function testSkipIdenticalIsNoOp(): void {
+    $author = User::create(['name' => 'skip author', 'status' => 1]);
+    $author->save();
+    $node = Node::create(['type' => 'article', 'title' => 'untouched', 'uid' => $author->id(), 'status' => 1]);
+    $node->save();
+    $originalRevisionId = $node->getRevisionId();
+
+    $result = $this->applier->apply(
+      new ImportPlanItem('node', (string) $node->uuid(), 'article', PlanItemStatus::SkipIdentical),
+      ['entity_type' => 'node', 'uuid' => (string) $node->uuid()],
+      $node,
+    );
+
+    $this->assertTrue($result->success);
+    $reloaded = Node::load($node->id());
+    $this->assertSame($originalRevisionId, $reloaded->getRevisionId(), 'SkipIdentical must not change the entity.');
+  }
+
+}

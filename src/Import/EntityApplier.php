@@ -1,0 +1,298 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph\Import;
+
+use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Entity\RevisionableInterface;
+use Drupal\Core\Entity\RevisionLogInterface;
+
+/**
+ * Default entity applier for promotion package imports.
+ *
+ * For Create: instantiates a new entity of the packaged type and saves
+ * with the payload's field values, the packaged UUID preserved, and a
+ * resolved local ID assigned by Drupal.
+ *
+ * For CreateRevision: loads the existing target, updates its field
+ * values from the payload, marks a new revision (if the entity type is
+ * revisionable), and saves. The previous default revision becomes a
+ * historical revision; the freshly saved one becomes default.
+ *
+ * For SkipIdentical: no-op success. The orchestrator still calls us so
+ * audit log writes happen consistently.
+ *
+ * Reference fields are resolved at apply time via the EntityMatcher:
+ * each packaged target_uuid is looked up on the target, and the field
+ * item is rewritten to use the local target_id. References that cannot
+ * be resolved (target absent on this site, not in this package) are
+ * dropped with a warning so a partial import does not corrupt the
+ * referencing entity's field — Drupal would otherwise reject the save
+ * or store a dangling id.
+ *
+ * V1 limitation: file entities are saved with the packaged uri as-is.
+ * Asset byte transfer is not implemented yet; the target's filesystem
+ * must already contain the file at the packaged uri, or the File entity
+ * will reference missing bytes. Recorded as a known gap; full asset
+ * transfer is a follow-up commit.
+ */
+final readonly class EntityApplier implements EntityApplierInterface {
+
+  /**
+   * Reference-shaped field types whose items carry packaged UUIDs.
+   *
+   * Must stay in sync with ContentEntitySerializer::REFERENCE_FIELD_TYPES;
+   * the serializer emits these as target_uuid, the applier resolves them
+   * back to target_id.
+   */
+  private const REFERENCE_FIELD_TYPES = [
+    'entity_reference',
+    'entity_reference_revisions',
+    'file',
+    'image',
+  ];
+
+  public function __construct(
+    private EntityTypeManagerInterface $entityTypeManager,
+    private EntityMatcherInterface $matcher,
+  ) {
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function apply(ImportPlanItem $item, array $payload, ?EntityInterface $existing): EntityApplierResult {
+    if ($item->status === PlanItemStatus::SkipIdentical) {
+      return EntityApplierResult::success($existing?->id() === NULL ? NULL : (string) $existing->id());
+    }
+    if ($item->status !== PlanItemStatus::Create && $item->status !== PlanItemStatus::CreateRevision) {
+      return EntityApplierResult::failure(sprintf(
+        'EntityApplier refuses to apply status %s for %s:%s.',
+        $item->status->value,
+        $item->entityType,
+        $item->uuid,
+      ));
+    }
+
+    if (!$this->entityTypeManager->hasDefinition($item->entityType)) {
+      return EntityApplierResult::failure(sprintf('Unknown entity type %s.', $item->entityType));
+    }
+
+    try {
+      if ($item->status === PlanItemStatus::Create) {
+        return $this->applyCreate($item, $payload);
+      }
+      return $this->applyRevision($item, $payload, $existing);
+    }
+    catch (\Throwable $e) {
+      return EntityApplierResult::failure(sprintf(
+        'Apply failed for %s:%s: %s',
+        $item->entityType,
+        $item->uuid,
+        $e->getMessage(),
+      ));
+    }
+  }
+
+  /**
+   * Creates a brand-new entity from the packaged payload.
+   */
+  private function applyCreate(ImportPlanItem $item, array $payload): EntityApplierResult {
+    $warnings = [];
+    $storage = $this->entityTypeManager->getStorage($item->entityType);
+    $values = $this->initialEntityValues($payload, $warnings);
+    $entity = $storage->create($values);
+    $this->applyRevisionMetadata($entity, $payload);
+    $entity->save();
+    return EntityApplierResult::success((string) $entity->id(), $warnings);
+  }
+
+  /**
+   * Updates an existing entity and saves it as a new revision.
+   */
+  private function applyRevision(ImportPlanItem $item, array $payload, ?EntityInterface $existing): EntityApplierResult {
+    if (!$existing instanceof ContentEntityInterface) {
+      return EntityApplierResult::failure(sprintf(
+        'CreateRevision requires an existing entity but none was provided for %s:%s.',
+        $item->entityType,
+        $item->uuid,
+      ));
+    }
+
+    $warnings = [];
+    foreach ($this->fieldValuesFromPayload($payload, $warnings) as $fieldName => $value) {
+      if (!$existing->hasField($fieldName)) {
+        $warnings[] = sprintf('Skipped field %s: not present on target entity.', $fieldName);
+        continue;
+      }
+      $existing->set($fieldName, $value);
+    }
+
+    if ($existing instanceof RevisionableInterface) {
+      $existing->setNewRevision(TRUE);
+      if ($existing instanceof RevisionLogInterface) {
+        $log = (string) ($payload['revision_log'] ?? '');
+        $existing->setRevisionLogMessage($log !== '' ? $log : 'Imported by content_graph');
+        $existing->setRevisionCreationTime(time());
+        $revisionUid = $this->resolveUserId($payload['revision_uid_uuid'] ?? NULL);
+        if ($revisionUid !== NULL) {
+          $existing->setRevisionUserId((int) $revisionUid);
+        }
+      }
+    }
+
+    $this->applyModerationState($existing, $payload);
+    $existing->save();
+    return EntityApplierResult::success((string) $existing->id(), $warnings);
+  }
+
+  /**
+   * Builds the initial values array for storage->create().
+   *
+   * Includes uuid, langcode, bundle, field values, and per-entity-type
+   * adjustments such as forcing status=0 for user_stub payloads.
+   *
+   * @param list<string> $warnings
+   */
+  private function initialEntityValues(array $payload, array &$warnings): array {
+    $values = [
+      'uuid' => (string) $payload['uuid'],
+    ];
+    if (!empty($payload['bundle'])) {
+      $values['type'] = $payload['bundle'];
+      $values['bundle'] = $payload['bundle'];
+    }
+    if (!empty($payload['langcode'])) {
+      $values['langcode'] = $payload['langcode'];
+    }
+    foreach ($this->fieldValuesFromPayload($payload, $warnings) as $name => $value) {
+      $values[$name] = $value;
+    }
+
+    // User stub lands blocked; admin activates manually after review.
+    if (!empty($payload['user_stub'])) {
+      $values['status'] = 0;
+    }
+
+    return $values;
+  }
+
+  /**
+   * Converts the packaged `fields` map into a Drupal field-values array.
+   *
+   * Reference field items are rewritten from target_uuid to target_id by
+   * resolving against the live target site. Unresolvable references are
+   * dropped with a warning.
+   *
+   * @param list<string> $warnings
+   *
+   * @return array<string, mixed>
+   */
+  private function fieldValuesFromPayload(array $payload, array &$warnings): array {
+    $out = [];
+    foreach ($payload['fields'] ?? [] as $name => $field) {
+      if (!is_array($field) || !isset($field['type'])) {
+        continue;
+      }
+      $values = $field['values'] ?? [];
+      if (!is_array($values) || $values === []) {
+        // Redacted fields show up as 'values' => '***redacted***' (string).
+        // Skip those — there is nothing meaningful to apply.
+        continue;
+      }
+      if (in_array($field['type'], self::REFERENCE_FIELD_TYPES, TRUE)) {
+        $resolved = [];
+        foreach ($values as $item) {
+          if (!is_array($item)) {
+            continue;
+          }
+          $targetType = (string) ($item['target_entity_type'] ?? '');
+          $targetUuid = (string) ($item['target_uuid'] ?? '');
+          if ($targetType === '' || $targetUuid === '') {
+            continue;
+          }
+          $target = $this->matcher->match($targetType, $targetUuid);
+          if ($target === NULL) {
+            $warnings[] = sprintf('Reference %s -> %s:%s could not be resolved on target.', $name, $targetType, $targetUuid);
+            continue;
+          }
+          $resolved[] = ['target_id' => (int) $target->id()] + $this->stripReferenceItemMetadata($item);
+        }
+        if ($resolved !== []) {
+          $out[$name] = $resolved;
+        }
+        continue;
+      }
+      $out[$name] = $values;
+    }
+    return $out;
+  }
+
+  /**
+   * Drops keys from a reference item that the applier reconstructed.
+   *
+   * Leaves only descriptive sidecar values like alt/title/width/height on
+   * image items; target identity keys are replaced by target_id.
+   *
+   * @return array<string, mixed>
+   */
+  private function stripReferenceItemMetadata(array $item): array {
+    unset($item['target_entity_type'], $item['target_uuid']);
+    return $item;
+  }
+
+  /**
+   * Sets created/changed timestamps on the new entity when packaged.
+   */
+  private function applyRevisionMetadata(EntityInterface $entity, array $payload): void {
+    if (!$entity instanceof ContentEntityInterface) {
+      return;
+    }
+    if ($entity->hasField('created') && isset($payload['created']) && is_int($payload['created'])) {
+      $entity->set('created', $payload['created']);
+    }
+    if ($entity->hasField('changed') && isset($payload['changed']) && is_int($payload['changed'])) {
+      $entity->set('changed', $payload['changed']);
+    }
+    if ($entity instanceof RevisionLogInterface) {
+      $log = (string) ($payload['revision_log'] ?? '');
+      if ($log !== '') {
+        $entity->setRevisionLogMessage($log);
+      }
+      $revisionUid = $this->resolveUserId($payload['revision_uid_uuid'] ?? NULL);
+      if ($revisionUid !== NULL) {
+        $entity->setRevisionUserId((int) $revisionUid);
+      }
+    }
+    $this->applyModerationState($entity, $payload);
+  }
+
+  /**
+   * Mirrors the source moderation state if the entity supports it.
+   */
+  private function applyModerationState(EntityInterface $entity, array $payload): void {
+    if (!$entity instanceof ContentEntityInterface) {
+      return;
+    }
+    $state = $payload['moderation_state'] ?? NULL;
+    if ($state === NULL || !$entity->hasField('moderation_state')) {
+      return;
+    }
+    $entity->set('moderation_state', (string) $state);
+  }
+
+  /**
+   * Resolves a packaged user UUID to a local user id.
+   */
+  private function resolveUserId(?string $uuid): ?string {
+    if ($uuid === NULL || $uuid === '') {
+      return NULL;
+    }
+    $user = $this->matcher->match('user', $uuid);
+    return $user === NULL ? NULL : (string) $user->id();
+  }
+
+}

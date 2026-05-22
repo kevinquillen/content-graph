@@ -83,6 +83,13 @@ services:
       - '@content_graph.database'
   Drupal\content_graph\Import\ImportLogInterface: '@content_graph.import.log'
 
+  content_graph.import.entity_applier:
+    class: Drupal\content_graph\Import\EntityApplier
+    arguments:
+      - '@entity_type.manager'
+      - '@content_graph.import.entity_matcher'
+  Drupal\content_graph\Import\EntityApplierInterface: '@content_graph.import.entity_applier'
+
   content_graph.import.planner:
     class: Drupal\content_graph\Import\ImportPlanner
     arguments:
