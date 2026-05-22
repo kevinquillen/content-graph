@@ -1,0 +1,299 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph\Import;
+
+use Drupal\Component\Datetime\TimeInterface;
+use Drupal\content_graph\Package\PackageReaderInterface;
+
+/**
+ * Default import applier.
+ *
+ * Flow:
+ *
+ *   plan = planner.plan(packagePath)
+ *   if !plan.canApply():           abort, return reasons
+ *   open reader
+ *   load entity payloads into memory keyed by entity_type:uuid
+ *   compute topological order from graph.json edges
+ *   for each plan item in topo order:
+ *       payload    = payloads[item.key]
+ *       existing   = matcher.match(item.entity_type, item.uuid)   (for revisions)
+ *       result     = entityApplier.apply(item, payload, existing)
+ *       if success: importLog.record(item, applied_hash)
+ *       else:       stop, return partial report
+ *   close reader
+ *   return report
+ *
+ * Topological order ensures references resolve first: if A references B
+ * and both are in the package, B is applied first so A's reference
+ * resolves cleanly. Cycles are detected and tolerated — cycle members
+ * apply in arbitrary order with a warning; references that cannot
+ * resolve degrade gracefully via the EntityApplier's warning path.
+ *
+ * Failure stops the apply but leaves successfully-applied items in
+ * place. The audit log records what landed; re-running the import
+ * after fixing the underlying cause will skip-identical the already-
+ * applied items and continue from where the failure happened.
+ */
+final readonly class ImportApplier implements ImportApplierInterface {
+
+  public function __construct(
+    private ImportPlannerInterface $planner,
+    private PackageReaderInterface $reader,
+    private EntityMatcherInterface $matcher,
+    private EntityApplierInterface $entityApplier,
+    private ImportLogInterface $importLog,
+    private TimeInterface $time,
+  ) {
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function apply(
+    string $packagePath,
+    ?string $operatorUuid = NULL,
+    ?callable $progress = NULL,
+  ): ImportApplyReport {
+    $plan = $this->planner->plan($packagePath);
+    if (!$plan->canApply()) {
+      return new ImportApplyReport(
+        packageUuid: $plan->packageUuid,
+        started: FALSE,
+        completed: FALSE,
+        items: [],
+        warnings: [],
+        abortReason: $this->summarizeUnappliable($plan),
+      );
+    }
+
+    $this->reader->open($packagePath);
+    try {
+      $payloads = $this->loadPayloads();
+      $graph = $this->reader->getGraph();
+      $orderedItems = $this->topologicalOrder($plan->items, $graph);
+
+      $results = [];
+      $warnings = [];
+      $total = count($orderedItems);
+      $processed = 0;
+
+      foreach ($orderedItems as $item) {
+        $processed++;
+        $key = $item->entityType . ':' . $item->uuid;
+        $payload = $payloads[$key] ?? NULL;
+
+        if ($payload === NULL && $item->status !== PlanItemStatus::SkipIdentical) {
+          $results[] = new ApplyItemResult(
+            entityType: $item->entityType,
+            uuid: $item->uuid,
+            status: $item->status,
+            success: FALSE,
+            errorMessage: 'Package has no payload for this plan item.',
+          );
+          $this->emitProgress($progress, $processed, $total, $item);
+          return $this->buildReport($plan, $results, $warnings, completed: FALSE, abort: 'Missing payload aborted apply.');
+        }
+
+        $existing = $item->status === PlanItemStatus::CreateRevision
+          ? $this->matcher->match($item->entityType, $item->uuid)
+          : NULL;
+
+        $result = $this->entityApplier->apply($item, $payload ?? [], $existing);
+        $applyItem = new ApplyItemResult(
+          entityType: $item->entityType,
+          uuid: $item->uuid,
+          status: $item->status,
+          success: $result->success,
+          entityId: $result->entityId,
+          errorMessage: $result->errorMessage,
+          warnings: $result->warnings,
+        );
+        $results[] = $applyItem;
+        foreach ($result->warnings as $warning) {
+          $warnings[] = sprintf('[%s:%s] %s', $item->entityType, $item->uuid, $warning);
+        }
+        $this->emitProgress($progress, $processed, $total, $item);
+
+        if (!$result->success) {
+          return $this->buildReport($plan, $results, $warnings, completed: FALSE, abort: sprintf(
+            'Apply aborted on %s:%s — %s',
+            $item->entityType,
+            $item->uuid,
+            $result->errorMessage ?? 'unknown error',
+          ));
+        }
+
+        // Record success against the import log so future plans detect
+        // divergence accurately.
+        if ($item->packagedHash !== NULL) {
+          $this->importLog->record(
+            entityType: $item->entityType,
+            uuid: $item->uuid,
+            importedHash: $item->packagedHash,
+            packageUuid: $plan->packageUuid,
+            operatorUuid: $operatorUuid,
+            status: $item->status->value,
+            importedAt: $this->time->getRequestTime(),
+          );
+        }
+      }
+
+      return $this->buildReport($plan, $results, $warnings, completed: TRUE);
+    } finally {
+      $this->reader->close();
+    }
+  }
+
+  /**
+   * Loads every entity payload into memory keyed by entity_type:uuid.
+   *
+   * @return array<string, array>
+   */
+  private function loadPayloads(): array {
+    $payloads = [];
+    foreach ($this->reader->iterateEntities() as $entry) {
+      $p = $entry['payload'];
+      $key = (string) ($p['entity_type'] ?? '') . ':' . (string) ($p['uuid'] ?? '');
+      $payloads[$key] = $p;
+    }
+    return $payloads;
+  }
+
+  /**
+   * Sorts plan items so prerequisites apply before dependents.
+   *
+   * Implements Kahn's algorithm against the dependency graph derived
+   * from graph.json edges. Cycle members fall through to "arbitrary
+   * append" after Kahn's drains; that path also produces a warning
+   * indirectly via the EntityApplier when references cannot resolve.
+   *
+   * @param list<ImportPlanItem> $items
+   *
+   * @return list<ImportPlanItem>
+   */
+  private function topologicalOrder(array $items, array $graph): array {
+    $byKey = [];
+    foreach ($items as $item) {
+      $byKey[$item->entityType . ':' . $item->uuid] = $item;
+    }
+    if ($byKey === []) {
+      return [];
+    }
+
+    // Build dependent_of[B] = [A, ...] (B is a prerequisite for A) and
+    // prereqCount[A] = how many prerequisites A still has.
+    $dependentOf = [];
+    $prereqCount = array_fill_keys(array_keys($byKey), 0);
+
+    foreach ($graph['edges'] ?? [] as $edge) {
+      $sourceKey = (string) ($edge['source_entity_type'] ?? '') . ':' . (string) ($edge['source_uuid'] ?? '');
+      $targetKey = (string) ($edge['target_entity_type'] ?? '') . ':' . (string) ($edge['target_uuid'] ?? '');
+      if (!isset($byKey[$sourceKey], $byKey[$targetKey])) {
+        // Edges that leave the package set are irrelevant for ordering.
+        continue;
+      }
+      if ($sourceKey === $targetKey) {
+        // Self-reference is not an ordering constraint.
+        continue;
+      }
+      $dependentOf[$targetKey][] = $sourceKey;
+      $prereqCount[$sourceKey]++;
+    }
+
+    $queue = [];
+    foreach ($prereqCount as $key => $count) {
+      if ($count === 0) {
+        $queue[] = $key;
+      }
+    }
+
+    $ordered = [];
+    while ($queue !== []) {
+      $current = array_shift($queue);
+      $ordered[] = $byKey[$current];
+      foreach ($dependentOf[$current] ?? [] as $dependent) {
+        $prereqCount[$dependent]--;
+        if ($prereqCount[$dependent] === 0) {
+          $queue[] = $dependent;
+        }
+      }
+    }
+
+    // Anything left has a cycle; append in arbitrary key order.
+    if (count($ordered) < count($byKey)) {
+      foreach ($byKey as $key => $item) {
+        if (!in_array($item, $ordered, TRUE)) {
+          $ordered[] = $item;
+        }
+      }
+    }
+    return $ordered;
+  }
+
+  /**
+   * Builds the final report.
+   *
+   * @param list<ApplyItemResult> $items
+   * @param list<string> $warnings
+   */
+  private function buildReport(
+    ImportPlan $plan,
+    array $items,
+    array $warnings,
+    bool $completed,
+    ?string $abort = NULL,
+  ): ImportApplyReport {
+    return new ImportApplyReport(
+      packageUuid: $plan->packageUuid,
+      started: TRUE,
+      completed: $completed,
+      items: $items,
+      warnings: $warnings,
+      abortReason: $abort,
+    );
+  }
+
+  /**
+   * Short prose for the abort reason when canApply() is FALSE.
+   */
+  private function summarizeUnappliable(ImportPlan $plan): string {
+    if (!$plan->validation['valid']) {
+      return 'Package validation failed: ' . implode('; ', $plan->validation['errors']);
+    }
+    if (!$plan->preflight['passed']) {
+      $codes = array_unique(array_column($plan->preflight['findings'], 'code'));
+      return 'Structural preflight failed: ' . implode(', ', $codes);
+    }
+    $blocking = array_filter($plan->items, static fn (ImportPlanItem $i): bool => $i->status->isBlocking());
+    if ($blocking !== []) {
+      $first = reset($blocking);
+      return sprintf(
+        '%d plan item(s) carry blocking status, including %s:%s -> %s',
+        count($blocking),
+        $first->entityType,
+        $first->uuid,
+        $first->status->value,
+      );
+    }
+    return 'Plan is not applyable.';
+  }
+
+  /**
+   * Calls the progress callback with the item's row metadata.
+   */
+  private function emitProgress(?callable $progress, int $processed, int $total, ImportPlanItem $item): void {
+    if ($progress === NULL) {
+      return;
+    }
+    $progress($processed, $total, [
+      'entity_type' => $item->entityType,
+      'uuid' => $item->uuid,
+      'bundle' => $item->bundle,
+      'label' => null,
+    ]);
+  }
+
+}

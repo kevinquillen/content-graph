@@ -162,8 +162,10 @@ final readonly class EntityApplier implements EntityApplierInterface {
       'uuid' => (string) $payload['uuid'],
     ];
     if (!empty($payload['bundle'])) {
-      $values['type'] = $payload['bundle'];
-      $values['bundle'] = $payload['bundle'];
+      $bundleKey = $this->bundleKey((string) $payload['entity_type']);
+      if ($bundleKey !== NULL) {
+        $values[$bundleKey] = $payload['bundle'];
+      }
     }
     if (!empty($payload['langcode'])) {
       $values['langcode'] = $payload['langcode'];
@@ -193,7 +195,16 @@ final readonly class EntityApplier implements EntityApplierInterface {
    */
   private function fieldValuesFromPayload(array $payload, array &$warnings): array {
     $out = [];
+    // The entity type's bundle field (e.g. `vid` on taxonomy_term) often
+    // appears in the packaged fields map as an entity reference to a
+    // Config entity. Initial entity values already set it from the
+    // payload's structural `bundle` key, so skip it here to avoid
+    // overwriting it with an unresolvable target_id.
+    $bundleKey = $this->bundleKey((string) ($payload['entity_type'] ?? ''));
     foreach ($payload['fields'] ?? [] as $name => $field) {
+      if ($bundleKey !== NULL && $name === $bundleKey) {
+        continue;
+      }
       if (!is_array($field) || !isset($field['type'])) {
         continue;
       }
@@ -282,6 +293,21 @@ final readonly class EntityApplier implements EntityApplierInterface {
       return;
     }
     $entity->set('moderation_state', (string) $state);
+  }
+
+  /**
+   * Returns the field name used to store an entity type's bundle.
+   *
+   * node → `type`, taxonomy_term → `vid`, media/paragraph → `bundle`,
+   * single-bundle types → NULL.
+   */
+  private function bundleKey(string $entityType): ?string {
+    if (!$this->entityTypeManager->hasDefinition($entityType)) {
+      return NULL;
+    }
+    $definition = $this->entityTypeManager->getDefinition($entityType);
+    $key = $definition->getKey('bundle');
+    return $key === FALSE || $key === '' ? NULL : $key;
   }
 
   /**

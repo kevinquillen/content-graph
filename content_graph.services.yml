@@ -90,6 +90,17 @@ services:
       - '@content_graph.import.entity_matcher'
   Drupal\content_graph\Import\EntityApplierInterface: '@content_graph.import.entity_applier'
 
+  content_graph.import.applier:
+    class: Drupal\content_graph\Import\ImportApplier
+    arguments:
+      - '@content_graph.import.planner'
+      - '@content_graph.package.reader'
+      - '@content_graph.import.entity_matcher'
+      - '@content_graph.import.entity_applier'
+      - '@content_graph.import.log'
+      - '@datetime.time'
+  Drupal\content_graph\Import\ImportApplierInterface: '@content_graph.import.applier'
+
   content_graph.import.planner:
     class: Drupal\content_graph\Import\ImportPlanner
     arguments:
