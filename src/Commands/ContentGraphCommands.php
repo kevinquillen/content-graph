@@ -365,21 +365,61 @@ final class ContentGraphCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'content-graph:export-package', aliases: ['cgxp'])]
   #[CLI\Argument(name: 'roots', description: 'Comma-separated root selectors as entity_type:uuid pairs. Optional when --all or --entity-types is set.')]
-  #[CLI\Option(name: 'output', description: 'Absolute path to write the package zip to. Required.')]
+  #[CLI\Option(name: 'output', description: 'Absolute path to write the package zip to. Required unless --chunk-size is set.')]
   #[CLI\Option(name: 'all', description: 'Export every entity in the graph projection. Bypasses traversal; ignores roots.')]
   #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity type IDs to bulk-export. Implies bulk mode; ignores roots.')]
+  #[CLI\Option(name: 'chunk-size', description: 'Split bulk exports into chunks of this many entities. Requires bulk mode and --output-dir.')]
+  #[CLI\Option(name: 'output-dir', description: 'Directory to write chunked packages (pkg-0001.zip, ...). Required when --chunk-size is set.')]
   #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the package.')]
-  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'include-private' => FALSE]): void {
+  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'chunk-size' => 0, 'output-dir' => '', 'include-private' => FALSE]): void {
+    $opts = ['include_private' => (bool) $options['include-private']];
+    [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
+    $chunkSize = (int) ($options['chunk-size'] ?? 0);
+
+    if ($chunkSize > 0) {
+      if (!$bulkRequested) {
+        throw new \InvalidArgumentException('--chunk-size requires bulk mode (--all or --entity-types).');
+      }
+      $outputDir = (string) $options['output-dir'];
+      if ($outputDir === '') {
+        throw new \InvalidArgumentException('--chunk-size requires --output-dir.');
+      }
+      $result = $this->packageBuilder->buildChunked(
+        outputDir: $outputDir,
+        chunkSize: $chunkSize,
+        entityTypes: $entityTypes,
+        operatorUuid: $this->operatorUuid(),
+        options: $opts,
+      );
+      $this->io()->success(sprintf(
+        'Wrote %d chunk(s) to %s (entities: %d, edges: %d, assets: %d, warnings: %d, skipped: %d)',
+        count($result['chunks']),
+        $outputDir,
+        $result['totals']['entities'],
+        $result['totals']['edges'],
+        $result['totals']['assets'],
+        $result['totals']['warnings'],
+        $result['totals']['skipped'],
+      ));
+      foreach ($result['chunks'] as $report) {
+        $this->io()->writeln(sprintf(
+          ' - %s (entities: %d, assets: %d)',
+          $report['output_path'],
+          $report['counts']['entities'],
+          $report['counts']['assets'],
+        ));
+      }
+      return;
+    }
+
     $output = (string) $options['output'];
     if ($output === '') {
-      throw new \InvalidArgumentException('The --output option is required.');
+      throw new \InvalidArgumentException('The --output option is required (or use --chunk-size with --output-dir for chunked mode).');
     }
     $directory = dirname($output);
     if (!is_dir($directory) || !is_writable($directory)) {
       throw new \InvalidArgumentException(sprintf('Output directory %s is missing or not writable.', $directory));
     }
-    $opts = ['include_private' => (bool) $options['include-private']];
-    [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
     if ($bulkRequested) {
       $report = $this->packageBuilder->buildBulk(
         outputPath: $output,

@@ -120,4 +120,50 @@ interface ContentPackageBuilderInterface {
     array $options = [],
   ): array;
 
+  /**
+   * Builds a bulk export as a sequence of chunked packages.
+   *
+   * Each chunk is a fully self-describing package (manifest, graph slice,
+   * entities, assets, checksums). Importers process chunks independently,
+   * so a failure on chunk N does not invalidate chunks 1..N-1; the
+   * operator can rerun just chunk N.
+   *
+   * Recommended over a single archive when the total entity count would
+   * approach ZipPackageWriter::MAX_ENTRIES_PER_ARCHIVE or when import
+   * resumability matters more than a single-file artifact.
+   *
+   * @param string $outputDir
+   *   Directory to write `pkg-0001.zip`, `pkg-0002.zip`, ... into.
+   *   Must exist and be writable. Existing pkg-*.zip files are not
+   *   overwritten unless the operator removes them first.
+   * @param int $chunkSize
+   *   Maximum entities per chunk. Asset count per chunk floats with
+   *   whichever file entities land in that chunk.
+   * @param list<string>|null $entityTypes
+   *   Restrict to these entity types, or NULL for the whole graph.
+   * @param string|null $operatorUuid
+   * @param array{
+   *   include_private?: bool,
+   *   source_base_url?: string|null,
+   * } $options
+   *
+   * @return array{
+   *   chunks: list<array{
+   *     output_path: string,
+   *     package_uuid: string,
+   *     counts: array{entities: int, edges: int, assets: int},
+   *     warnings: list<string>,
+   *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
+   *   }>,
+   *   totals: array{entities: int, edges: int, assets: int, warnings: int, skipped: int},
+   * }
+   */
+  public function buildChunked(
+    string $outputDir,
+    int $chunkSize,
+    ?array $entityTypes = NULL,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array;
+
 }

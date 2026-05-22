@@ -204,6 +204,111 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
   }
 
   /**
+   * {@inheritdoc}
+   */
+  public function buildChunked(
+    string $outputDir,
+    int $chunkSize,
+    ?array $entityTypes = NULL,
+    ?string $operatorUuid = NULL,
+    array $options = [],
+  ): array {
+    if ($chunkSize < 1) {
+      throw new \InvalidArgumentException('chunkSize must be at least 1.');
+    }
+    if (!is_dir($outputDir) || !is_writable($outputDir)) {
+      throw new \InvalidArgumentException(sprintf('Output directory %s is missing or not writable.', $outputDir));
+    }
+    [$allClosureRows, $allEdges] = $this->loadBulkClosure($entityTypes);
+
+    $reports = [];
+    $totals = ['entities' => 0, 'edges' => 0, 'assets' => 0, 'warnings' => 0, 'skipped' => 0];
+    $chunkIndex = 1;
+
+    foreach (array_chunk($allClosureRows, $chunkSize) as $chunkRows) {
+      $chunkUuids = $this->collectUuids($chunkRows);
+      $chunkEdges = $this->filterEdgesForChunk($allEdges, $chunkUuids);
+      $outputPath = sprintf('%s/pkg-%04d.zip', rtrim($outputDir, '/'), $chunkIndex);
+
+      if (file_exists($outputPath)) {
+        throw new \RuntimeException(sprintf(
+          'Refusing to overwrite existing chunk at %s. Remove existing pkg-*.zip files before rerunning.',
+          $outputPath,
+        ));
+      }
+
+      $report = $this->streamPackage(
+        closureRows: $chunkRows,
+        graph: [
+          'schema' => 'drupal-content-graph-package-graph/v1',
+          'mode' => 'bulk_chunk',
+          'chunk_index' => $chunkIndex,
+          'entity_types' => $entityTypes ?? [],
+          'roots' => [],
+          'entities' => $chunkRows,
+          'edges' => $chunkEdges,
+          'missing' => [],
+          'cycles' => [],
+        ],
+        edgeCount: count($chunkEdges),
+        missing: [],
+        cycles: [],
+        roots: [],
+        outputPath: $outputPath,
+        operatorUuid: $operatorUuid,
+        options: $options,
+      );
+
+      $reports[] = $report;
+      $totals['entities'] += $report['counts']['entities'];
+      $totals['edges'] += $report['counts']['edges'];
+      $totals['assets'] += $report['counts']['assets'];
+      $totals['warnings'] += count($report['warnings']);
+      $totals['skipped'] += count($report['skipped']);
+      $chunkIndex++;
+    }
+
+    return [
+      'chunks' => $reports,
+      'totals' => $totals,
+    ];
+  }
+
+  /**
+   * @return array<string, true>
+   */
+  private function collectUuids(array $rows): array {
+    $map = [];
+    foreach ($rows as $row) {
+      $map[(string) $row['entity_type'] . ':' . (string) $row['uuid']] = TRUE;
+    }
+    return $map;
+  }
+
+  /**
+   * Keeps edges whose source AND target both fall inside this chunk.
+   *
+   * Cross-chunk edges are intentionally dropped from the chunk's graph.json
+   * because each chunk must be independently meaningful. The importer
+   * relies on entity payloads' own reference fields to reconnect across
+   * chunks at import time; chunk-local graph.json is only a navigation
+   * aid for the entities physically in that chunk.
+   *
+   * @param array<string, true> $chunkUuids
+   */
+  private function filterEdgesForChunk(array $allEdges, array $chunkUuids): array {
+    $filtered = [];
+    foreach ($allEdges as $edge) {
+      $sourceKey = $edge['source_entity_type'] . ':' . $edge['source_uuid'];
+      $targetKey = ($edge['target_entity_type'] ?? '') . ':' . ($edge['target_uuid'] ?? '');
+      if (isset($chunkUuids[$sourceKey]) && isset($chunkUuids[$targetKey])) {
+        $filtered[] = $edge;
+      }
+    }
+    return $filtered;
+  }
+
+  /**
    * Loads the bulk-mode "closure" directly from the graph projection.
    *
    * Returns [closureRows, edges]. The entity row list is materialized so it
