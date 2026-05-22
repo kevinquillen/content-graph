@@ -69,9 +69,12 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity types to index. Defaults to every supported content entity type.')]
   #[CLI\Option(name: 'batch-size', description: 'Number of entities to load per batch.')]
   #[CLI\Option(name: 'truncate', description: 'Wipe every graph table before reindex instead of clearing only the rebuilt entity types.')]
-  public function rebuild(array $options = ['entity-types' => '', 'batch-size' => 100, 'truncate' => FALSE]): void {
+  #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity-type progress bar (useful for scripts).')]
+  public function rebuild(array $options = ['entity-types' => '', 'batch-size' => 100, 'truncate' => FALSE, 'no-progress' => FALSE]): void {
     $entity_types = $this->resolveEntityTypes((string) $options['entity-types']);
     $batch_size = max(1, (int) $options['batch-size']);
+    $verbose = $this->output()->isVerbose();
+    $showProgress = !((bool) ($options['no-progress'] ?? FALSE)) && !$verbose && $this->output()->isDecorated();
 
     if ($entity_types === []) {
       $this->io()->warning('No entity types resolved. Verify that provider submodules are enabled (try `drush cgp`) and run `drush cr`.');
@@ -96,10 +99,27 @@ final class ContentGraphCommands extends DrushCommands {
         $query->sort($id_key);
       }
       $ids = $query->execute();
+      $bar = NULL;
+      if ($showProgress && $ids !== []) {
+        $bar = new ProgressBar($this->output(), count($ids));
+        $bar->setFormat(sprintf('  %s: %%current%%/%%max%% [%%bar%%] %%percent:3s%%%%', $entity_type));
+        $bar->start();
+      }
       foreach (array_chunk($ids, $batch_size) as $chunk) {
         foreach ($storage->loadMultiple($chunk) as $entity) {
           try {
             $total += $this->indexer->indexKnownRevisions($entity);
+            if ($verbose) {
+              $this->output()->writeln(sprintf(
+                '  %s:%s — %s',
+                $entity_type,
+                (string) $entity->uuid(),
+                (string) $entity->label(),
+              ));
+            }
+            if ($bar !== NULL) {
+              $bar->advance();
+            }
           }
           catch (\Throwable $exception) {
             $failures++;
@@ -108,8 +128,18 @@ final class ContentGraphCommands extends DrushCommands {
               '@id' => $entity->id(),
               '@message' => $exception->getMessage(),
             ]);
+            if ($bar !== NULL) {
+              $bar->advance();
+            }
           }
         }
+        // Bound entity static cache growth so rebuild stays cheap on very
+        // large tables.
+        $storage->resetCache();
+      }
+      if ($bar !== NULL) {
+        $bar->finish();
+        $this->output()->writeln('');
       }
       $this->io()->writeln(sprintf('Indexed %s %s entities.', count($ids), $entity_type));
     }
