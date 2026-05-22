@@ -150,11 +150,25 @@ The importer:
 User entities ship as stripped stubs; the applier lands them blocked
 so an administrator must activate them.
 
+### Asset bytes
+
+File entity bytes ship inside the package at `assets/sha256/{hash}` and
+are correlated to File entity UUIDs via `assets.json`. The importer
+extracts them through three safety nets:
+
+1. **Content-addressed dedup at apply time.** If the target uri already
+   holds bytes whose SHA-256 matches the packaged hash, no write
+   happens. Identical re-imports never touch disk.
+2. **Post-extract hash verification.** Bytes are streamed to a sibling
+   temp file, re-hashed, and atomically renamed onto the destination
+   only when the digest matches. Truncated streams and tampered packages
+   fail closed.
+3. **Scheme availability check.** Packaged `private://` uris fail loudly
+   on a target with no private wrapper rather than landing in an
+   unexpected scheme.
+
 **Known V1 limitations:**
 
-- Asset byte transfer is not implemented. File entities apply with the
-  packaged uri as-is, so the target's filesystem must already contain
-  the file at that uri.
 - No automatic rollback on partial failure: a failed apply leaves
   earlier successes in place. Re-running after fixing the cause picks
   up where it stopped via `skip_identical`.
