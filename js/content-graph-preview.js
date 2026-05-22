@@ -58,24 +58,26 @@
       ? {
           name: 'breadthfirst',
           animate: false,
-          padding: 80,
-          spacingFactor: 2.4,
+          padding: 100,
+          spacingFactor: 3.2,
           directed: true,
+          fit: true,
         }
       : {
           name: 'cose',
           animate: false,
-          padding: 80,
-          // Aggressive spacing — connected nodes were previously bunched
-          // together at the layout's gravitational center. These values
-          // push neighbors apart and let leaf branches breathe.
-          idealEdgeLength: 220,
-          nodeRepulsion: 60000,
-          nodeOverlap: 50,
-          gravity: 0.05,
-          numIter: 2500,
-          edgeElasticity: 100,
-          nestingFactor: 1.2,
+          padding: 100,
+          // Pushed hard to keep connected nodes visibly apart. Combined
+          // with cy.fit() after layoutstop, the result fills the canvas
+          // and labels are readable without zooming.
+          idealEdgeLength: 320,
+          nodeRepulsion: 150000,
+          nodeOverlap: 80,
+          gravity: 0.02,
+          numIter: 3500,
+          edgeElasticity: 80,
+          nestingFactor: 1.4,
+          fit: true,
         };
 
     const cy = window.cytoscape({

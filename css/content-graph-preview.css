@@ -20,7 +20,7 @@
 }
 
 .content-graph-preview__graph {
-  min-height: min(80vh, 720px);
+  min-height: 90vh;
   margin: 1rem 0;
   border: 1px solid #d3d4d9;
   background: #fff;
