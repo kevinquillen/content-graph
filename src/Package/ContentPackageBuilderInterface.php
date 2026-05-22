@@ -45,8 +45,10 @@ interface ContentPackageBuilderInterface {
    * Implementations are called once per entity processed by the streaming
    * loop. $total is provided when the builder knows it upfront (always for
    * root and bulk modes, per-chunk for chunked mode) and NULL when it can't.
+   * $row carries the closure row (entity_type, uuid, bundle, label) so a
+   * verbose CLI can name the entity being processed; pass NULL to ignore.
    *
-   * @psalm-type ProgressCallback callable(int $processed, int|null $total): void
+   * @psalm-type ProgressCallback callable(int $processed, int|null $total, array|null $row): void
    */
   public function build(
     array $roots,

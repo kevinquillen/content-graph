@@ -444,7 +444,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
         if ($result['skipped'] !== NULL) {
           $skipped[] = $result['skipped'];
           if ($progress !== NULL) {
-            $progress($rowsSeen, $totalRows);
+            $progress($rowsSeen, $totalRows, $row);
           }
           continue;
         }
@@ -456,7 +456,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
           $fileEntities[] = $result['file'];
         }
         if ($progress !== NULL) {
-          $progress($rowsSeen, $totalRows);
+          $progress($rowsSeen, $totalRows, $row);
         }
       }
 

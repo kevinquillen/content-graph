@@ -377,7 +377,9 @@ final class ContentGraphCommands extends DrushCommands {
     $opts = ['include_private' => (bool) $options['include-private']];
     [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
     $chunkSize = (int) ($options['chunk-size'] ?? 0);
-    $showProgress = !((bool) ($options['no-progress'] ?? FALSE));
+    $verbose = $this->output()->isVerbose();
+    // -v supersedes the bar: per-entity lines + bar at once is too noisy.
+    $showProgress = !((bool) ($options['no-progress'] ?? FALSE)) && !$verbose;
 
     if ($chunkSize > 0) {
       if (!$bulkRequested) {
@@ -393,7 +395,7 @@ final class ContentGraphCommands extends DrushCommands {
         entityTypes: $entityTypes,
         operatorUuid: $this->operatorUuid(),
         options: $opts,
-        progress: $showProgress ? $this->makeProgressCallback('chunk') : NULL,
+        progress: $this->resolveProgressCallback('chunk', $showProgress, $verbose),
       );
       $this->io()->success(sprintf(
         'Wrote %d chunk(s) to %s (entities: %d, edges: %d, assets: %d, warnings: %d, skipped: %d)',
@@ -430,7 +432,7 @@ final class ContentGraphCommands extends DrushCommands {
         entityTypes: $entityTypes,
         operatorUuid: $this->operatorUuid(),
         options: $opts,
-        progress: $showProgress ? $this->makeProgressCallback('package') : NULL,
+        progress: $this->resolveProgressCallback('package', $showProgress, $verbose),
       );
     }
     else {
@@ -440,7 +442,7 @@ final class ContentGraphCommands extends DrushCommands {
         outputPath: $output,
         operatorUuid: $this->operatorUuid(),
         options: $opts,
-        progress: $showProgress ? $this->makeProgressCallback('package') : NULL,
+        progress: $this->resolveProgressCallback('package', $showProgress, $verbose),
       );
     }
     $this->io()->success(sprintf(
@@ -503,6 +505,45 @@ final class ContentGraphCommands extends DrushCommands {
       throw new \InvalidArgumentException('At least one root selector is required.');
     }
     return $roots;
+  }
+
+  /**
+   * Picks the right progress callback for the operator's flag combination.
+   *
+   * Verbose mode wins: when -v is set, the bar is suppressed and each
+   * entity is printed as it streams. Otherwise the bar runs unless
+   * --no-progress is set or the output stream is not a TTY.
+   */
+  private function resolveProgressCallback(string $scope, bool $showProgress, bool $verbose): ?callable {
+    if ($verbose) {
+      return $this->makeVerboseCallback();
+    }
+    return $showProgress ? $this->makeProgressCallback($scope) : NULL;
+  }
+
+  /**
+   * Returns a callback that prints one line per entity being processed.
+   *
+   * Designed for diagnostic runs where operators want to see exactly which
+   * entity is in flight (e.g., to identify the slow / failing one).
+   */
+  private function makeVerboseCallback(): callable {
+    $output = $this->output();
+    return function (int $processed, ?int $total, ?array $row = NULL) use ($output): void {
+      if ($row === NULL) {
+        return;
+      }
+      $progress = $total !== NULL ? sprintf('%d/%d', $processed, $total) : (string) $processed;
+      $label = isset($row['label']) && $row['label'] !== '' ? ' — ' . (string) $row['label'] : '';
+      $output->writeln(sprintf(
+        '  [%s] %s:%s (%s)%s',
+        $progress,
+        (string) $row['entity_type'],
+        (string) $row['uuid'],
+        (string) ($row['bundle'] ?? ''),
+        $label,
+      ));
+    };
   }
 
   /**
