@@ -15,6 +15,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drush\Attributes as CLI;
 use Drush\Commands\DrushCommands;
+use Symfony\Component\Console\Helper\ProgressBar;
 
 /**
  * Provides Drush commands for graph indexing and inspection.
@@ -371,10 +372,12 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'chunk-size', description: 'Split bulk exports into chunks of this many entities. Requires bulk mode and --output-dir.')]
   #[CLI\Option(name: 'output-dir', description: 'Directory to write chunked packages (pkg-0001.zip, ...). Required when --chunk-size is set.')]
   #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the package.')]
-  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'chunk-size' => 0, 'output-dir' => '', 'include-private' => FALSE]): void {
+  #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity progress bar (useful for scripts).')]
+  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'chunk-size' => 0, 'output-dir' => '', 'include-private' => FALSE, 'no-progress' => FALSE]): void {
     $opts = ['include_private' => (bool) $options['include-private']];
     [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
     $chunkSize = (int) ($options['chunk-size'] ?? 0);
+    $showProgress = !((bool) ($options['no-progress'] ?? FALSE));
 
     if ($chunkSize > 0) {
       if (!$bulkRequested) {
@@ -390,6 +393,7 @@ final class ContentGraphCommands extends DrushCommands {
         entityTypes: $entityTypes,
         operatorUuid: $this->operatorUuid(),
         options: $opts,
+        progress: $showProgress ? $this->makeProgressCallback('chunk') : NULL,
       );
       $this->io()->success(sprintf(
         'Wrote %d chunk(s) to %s (entities: %d, edges: %d, assets: %d, warnings: %d, skipped: %d)',
@@ -426,6 +430,7 @@ final class ContentGraphCommands extends DrushCommands {
         entityTypes: $entityTypes,
         operatorUuid: $this->operatorUuid(),
         options: $opts,
+        progress: $showProgress ? $this->makeProgressCallback('package') : NULL,
       );
     }
     else {
@@ -435,6 +440,7 @@ final class ContentGraphCommands extends DrushCommands {
         outputPath: $output,
         operatorUuid: $this->operatorUuid(),
         options: $opts,
+        progress: $showProgress ? $this->makeProgressCallback('package') : NULL,
       );
     }
     $this->io()->success(sprintf(
@@ -497,6 +503,42 @@ final class ContentGraphCommands extends DrushCommands {
       throw new \InvalidArgumentException('At least one root selector is required.');
     }
     return $roots;
+  }
+
+  /**
+   * Builds a progress callback that drives a Symfony ProgressBar.
+   *
+   * Returns NULL when the output stream is not a TTY so script invocations
+   * do not flood logs with redraw escape sequences.
+   *
+   * @param string $scope
+   *   Label shown in the progress prefix (`package` or `chunk`).
+   */
+  private function makeProgressCallback(string $scope): ?callable {
+    $output = $this->output();
+    if (!$output->isDecorated()) {
+      return NULL;
+    }
+    $bar = NULL;
+    $lastTotal = -1;
+    return function (int $processed, ?int $total) use ($output, $scope, &$bar, &$lastTotal): void {
+      if ($bar === NULL || $total !== $lastTotal) {
+        if ($bar !== NULL) {
+          $bar->finish();
+          $output->writeln('');
+        }
+        $bar = new ProgressBar($output, (int) ($total ?? 0));
+        $bar->setFormat(sprintf('  %s: %%current%%/%%max%% [%%bar%%] %%percent:3s%%%%', $scope));
+        $bar->start();
+        $lastTotal = $total ?? -1;
+      }
+      $bar->setProgress($processed);
+      if ($total !== NULL && $processed >= $total) {
+        $bar->finish();
+        $output->writeln('');
+        $bar = NULL;
+      }
+    };
   }
 
   /**

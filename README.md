@@ -80,7 +80,7 @@ parentheses.
 | `content-graph:dependencies`  | `cgd`    | Print the dependency closure for one entity. |
 | `content-graph:export-preview`| `cgep`   | Deterministic JSON preview payload for one entity. |
 | `content-graph:package-preview`| `cgpp`  | Dry-run a promotion package build. Prints manifest + report as JSON, writes nothing. |
-| `content-graph:export-package`| `cgxp`   | Build and write a promotion package zip. Requires `--output=/path/to/package.zip`. Pass `--include-private` to ship private:// file bytes. |
+| `content-graph:export-package`| `cgxp`   | Build and write a promotion package zip. Requires `--output=/path/to/package.zip` (or `--chunk-size` with `--output-dir`). Pass `--all` for the whole graph, `--entity-types=node,media` for typed bulk, `--chunk-size=5000 --output-dir=/path/` for chunked output. `--include-private` ships private:// file bytes; `--no-progress` suppresses the progress bar in scripted runs. |
 | `content-graph:providers`     | `cgp`    | List registered provider plugins. |
 | `content-graph:debug`         | `cgdbg`  | Show provider registry + supports() probe per entity type + current row counts. The fastest way to triage missing dependencies. |
 
@@ -100,8 +100,21 @@ checksums.json                                 # sha256 over every other file
 Root selectors are passed as `entity_type:uuid` pairs, comma-separated:
 
 ```bash
+# Explicit roots + closure walk
 drush cgxp "node:abc,node:def" --output=/tmp/promotion.zip
+
+# Bulk modes (bypass traversal, stream directly from the projection)
+drush cgxp --all --output=/tmp/full-graph.zip
+drush cgxp --entity-types=node,media --output=/tmp/scoped.zip
+
+# Chunked output (recommended for large bulk exports)
+drush cgxp --all --chunk-size=5000 --output-dir=/tmp/packages/
 ```
+
+Chunked output writes `pkg-0001.zip`, `pkg-0002.zip`, ... Each chunk is
+independently importable; a failure on chunk N only requires rerunning N,
+not the whole export. The writer refuses to overwrite existing chunks, so
+clean the output directory between runs.
 
 User entities ship as **stripped stubs**: only `uuid`, `name`, `mail`,
 `preferred_langcode`, `preferred_admin_langcode`, and `timezone` cross

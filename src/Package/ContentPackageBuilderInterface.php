@@ -39,11 +39,21 @@ interface ContentPackageBuilderInterface {
    * }
    *   A build report.
    */
+  /**
+   * Optional progress callback signature.
+   *
+   * Implementations are called once per entity processed by the streaming
+   * loop. $total is provided when the builder knows it upfront (always for
+   * root and bulk modes, per-chunk for chunked mode) and NULL when it can't.
+   *
+   * @psalm-type ProgressCallback callable(int $processed, int|null $total): void
+   */
   public function build(
     array $roots,
     string $outputPath,
     ?string $operatorUuid = NULL,
     array $options = [],
+    ?callable $progress = NULL,
   ): array;
 
   /**
@@ -102,6 +112,7 @@ interface ContentPackageBuilderInterface {
     ?array $entityTypes = NULL,
     ?string $operatorUuid = NULL,
     array $options = [],
+    ?callable $progress = NULL,
   ): array;
 
   /**
@@ -164,6 +175,7 @@ interface ContentPackageBuilderInterface {
     ?array $entityTypes = NULL,
     ?string $operatorUuid = NULL,
     array $options = [],
+    ?callable $progress = NULL,
   ): array;
 
 }

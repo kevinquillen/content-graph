@@ -70,6 +70,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     string $outputPath,
     ?string $operatorUuid = NULL,
     array $options = [],
+    ?callable $progress = NULL,
   ): array {
     $closure = $this->traversal->dependencyClosure($roots);
     return $this->streamPackage(
@@ -89,6 +90,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
       outputPath: $outputPath,
       operatorUuid: $operatorUuid,
       options: $options,
+      progress: $progress,
     );
   }
 
@@ -115,6 +117,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     ?array $entityTypes = NULL,
     ?string $operatorUuid = NULL,
     array $options = [],
+    ?callable $progress = NULL,
   ): array {
     [$closureRows, $edges] = $this->loadBulkClosure($entityTypes);
     return $this->streamPackage(
@@ -136,6 +139,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
       outputPath: $outputPath,
       operatorUuid: $operatorUuid,
       options: $options,
+      progress: $progress,
     );
   }
 
@@ -212,6 +216,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     ?array $entityTypes = NULL,
     ?string $operatorUuid = NULL,
     array $options = [],
+    ?callable $progress = NULL,
   ): array {
     if ($chunkSize < 1) {
       throw new \InvalidArgumentException('chunkSize must be at least 1.');
@@ -257,6 +262,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
         outputPath: $outputPath,
         operatorUuid: $operatorUuid,
         options: $options,
+        progress: $progress,
       );
 
       $reports[] = $report;
@@ -414,6 +420,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     string $outputPath,
     ?string $operatorUuid,
     array $options,
+    ?callable $progress = NULL,
   ): array {
     $packageUuid = $this->uuidGenerator->generate();
     $includePrivate = (bool) ($options['include_private'] ?? FALSE);
@@ -422,6 +429,8 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     $skipped = [];
     $entityCount = 0;
     $fileEntities = [];
+    $totalRows = count($closureRows);
+    $rowsSeen = 0;
 
     $this->structuralCollector->reset();
     $this->writer->open($outputPath);
@@ -430,9 +439,13 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
       $this->writer->writeGraph($graph);
 
       foreach ($this->iterateBatchedClosure($closureRows) as [$row, $entity]) {
+        $rowsSeen++;
         $result = $this->processLoadedEntity($row, $entity);
         if ($result['skipped'] !== NULL) {
           $skipped[] = $result['skipped'];
+          if ($progress !== NULL) {
+            $progress($rowsSeen, $totalRows);
+          }
           continue;
         }
         $entityCount++;
@@ -441,6 +454,9 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
         }
         if ($result['file'] !== NULL) {
           $fileEntities[] = $result['file'];
+        }
+        if ($progress !== NULL) {
+          $progress($rowsSeen, $totalRows);
         }
       }
 
