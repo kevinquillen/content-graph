@@ -2,7 +2,7 @@ name: Content Graph Media
 type: module
 description: Adds media entity support to Content Graph.
 package: Content
-core_version_requirement: ^11.3 || ^12
+core_version_requirement: ^10.2 || ^11 || ^12
 dependencies:
   - content_graph:content_graph
   - content_graph:content_graph_file

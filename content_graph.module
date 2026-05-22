@@ -1,0 +1,43 @@
+<?php
+
+/**
+ * @file
+ * Entity lifecycle hooks for Content Graph.
+ *
+ * Procedural hooks are used (rather than the Drupal 11.1+ #[Hook] attribute
+ * class) so the module remains installable on Drupal 10.2+. Each handler
+ * simply queues an upsert or delete against the content graph manager; all
+ * indexing work happens asynchronously in the content_graph_index queue
+ * worker.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Entity\EntityInterface;
+
+/**
+ * Implements hook_entity_insert().
+ *
+ * Queues a newly inserted entity for graph indexing.
+ */
+function content_graph_entity_insert(EntityInterface $entity): void {
+  \Drupal::service('content_graph.manager')->queueUpsert($entity);
+}
+
+/**
+ * Implements hook_entity_update().
+ *
+ * Queues an updated entity for graph indexing.
+ */
+function content_graph_entity_update(EntityInterface $entity): void {
+  \Drupal::service('content_graph.manager')->queueUpsert($entity);
+}
+
+/**
+ * Implements hook_entity_delete().
+ *
+ * Queues a deleted entity for graph cleanup.
+ */
+function content_graph_entity_delete(EntityInterface $entity): void {
+  \Drupal::service('content_graph.manager')->queueDelete($entity);
+}
