@@ -58,6 +58,7 @@ final readonly class EntityApplier implements EntityApplierInterface {
   public function __construct(
     private EntityTypeManagerInterface $entityTypeManager,
     private EntityMatcherInterface $matcher,
+    private FieldRehydratorRegistry $rehydrators,
   ) {
   }
 
@@ -212,6 +213,22 @@ final readonly class EntityApplier implements EntityApplierInterface {
       if (!is_array($values) || $values === []) {
         // Redacted fields show up as 'values' => '***redacted***' (string).
         // Skip those — there is nothing meaningful to apply.
+        continue;
+      }
+      // First-class extension point: if a rehydrator is registered for
+      // this field type (layout_section, eventually paragraphs, etc.),
+      // it converts the portable payload back to the native field
+      // value. Falls through to the generic reference / scalar paths
+      // below when no rehydrator claims the type.
+      $rehydrator = $this->rehydrators->rehydratorFor((string) $field['type']);
+      if ($rehydrator !== NULL) {
+        $result = $rehydrator->rehydrate($name, $values);
+        foreach ($result['warnings'] ?? [] as $w) {
+          $warnings[] = sprintf('[%s] %s', $name, $w);
+        }
+        if (!empty($result['values'])) {
+          $out[$name] = $result['values'];
+        }
         continue;
       }
       if (in_array($field['type'], self::REFERENCE_FIELD_TYPES, TRUE)) {

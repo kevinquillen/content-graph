@@ -83,11 +83,17 @@ services:
       - '@content_graph.database'
   Drupal\content_graph\Import\ImportLogInterface: '@content_graph.import.log'
 
+  content_graph.import.field_rehydrator_registry:
+    class: Drupal\content_graph\Import\FieldRehydratorRegistry
+    tags:
+      - { name: service_collector, tag: content_graph.field_rehydrator, call: addRehydrator }
+
   content_graph.import.entity_applier:
     class: Drupal\content_graph\Import\EntityApplier
     arguments:
       - '@entity_type.manager'
       - '@content_graph.import.entity_matcher'
+      - '@content_graph.import.field_rehydrator_registry'
   Drupal\content_graph\Import\EntityApplierInterface: '@content_graph.import.entity_applier'
 
   content_graph.import.asset_applier:
