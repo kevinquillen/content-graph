@@ -52,6 +52,11 @@ services:
       - '@content_graph.package.checksum'
   Drupal\content_graph\Package\PackageWriterInterface: '@content_graph.package.writer'
 
+  content_graph.package.reader:
+    class: Drupal\content_graph\Package\ZipPackageReader
+    shared: false
+  Drupal\content_graph\Package\PackageReaderInterface: '@content_graph.package.reader'
+
   content_graph.package.builder:
     class: Drupal\content_graph\Package\ContentPackageBuilder
     arguments:
