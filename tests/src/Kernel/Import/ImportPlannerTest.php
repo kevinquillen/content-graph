@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Import;
 
+use Drupal\content_graph\Import\ImportLogInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
 use Drupal\content_graph\Import\PlanItemStatus;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
@@ -47,6 +48,7 @@ final class ImportPlannerTest extends KernelTestBase {
       'content_graph_edge',
       'content_graph_asset',
       'content_graph_snapshot',
+      'content_graph_import_log',
     ]);
     $this->installConfig(['field', 'filter', 'node', 'system']);
     NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
@@ -117,6 +119,51 @@ final class ImportPlannerTest extends KernelTestBase {
       $this->assertNotNull($item);
       $this->assertSame(PlanItemStatus::Create, $item->status);
       $this->assertNull($item->targetHash);
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * Target edited after a recorded import plans as conflict, not revision.
+   */
+  public function testTargetDivergedFromImportLogPlansAsConflict(): void {
+    [$path, $node] = $this->buildPackageForNewNode('conflict baseline');
+
+    try {
+      // Record a prior import landing at the node's original hash.
+      $row = $this->container->get('content_graph.database')->rows(
+        'content_graph_entity',
+        ['entity_type' => 'node', 'uuid' => $node->uuid()],
+      );
+      $originalHash = $row[0]['content_hash'];
+
+      $this->container->get(ImportLogInterface::class)->record(
+        entityType: 'node',
+        uuid: (string) $node->uuid(),
+        importedHash: $originalHash,
+        packageUuid: 'prior-pkg-uuid',
+        operatorUuid: NULL,
+        status: 'create',
+        importedAt: 1_700_000_000,
+      );
+
+      // Now edit the target so its hash diverges from BOTH the package
+      // (built before the edit) and the last-imported hash (recorded
+      // above). Package was built with title 'conflict baseline', so
+      // editing the title leaves the package's hash equal to the
+      // last-imported hash but the target's hash different.
+      $node->set('title', 'edited locally');
+      $node->save();
+      $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+
+      $plan = $this->container->get(ImportPlannerInterface::class)->plan($path);
+      $item = $this->findItem($plan->items, 'node', (string) $node->uuid());
+      $this->assertNotNull($item);
+      $this->assertSame(PlanItemStatus::Conflict, $item->status);
+      $this->assertSame($originalHash, $item->detail['last_imported_hash'] ?? NULL);
     } finally {
       if (file_exists($path)) {
         unlink($path);

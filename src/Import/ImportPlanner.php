@@ -28,10 +28,13 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
  * kept current by the indexer / live indexer; a stale projection is
  * an operational bug, not a planner concern.
  *
- * Conflict detection ("target changed independently since a previous
- * import") is reserved for a future commit that records an import log
- * on the target. Until then, hash mismatches always plan as
- * `create_revision`.
+ * Conflict detection: when the target's current content_hash differs
+ * from both the package's hash and the hash this entity was last
+ * imported at, the target has been edited independently since the last
+ * import. That emits `conflict` instead of `create_revision` so the
+ * operator must decide whether to overwrite. When no import log exists
+ * for the entity, hash mismatch always plans as `create_revision`
+ * (first-time imports cannot detect divergence).
  */
 final readonly class ImportPlanner implements ImportPlannerInterface {
 
@@ -42,6 +45,7 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
     private EntityMatcherInterface $matcher,
     private EntityTypeManagerInterface $entityTypeManager,
     private GraphDatabaseInterface $graphDatabase,
+    private ImportLogInterface $importLog,
   ) {
   }
 
@@ -139,6 +143,25 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
         status: PlanItemStatus::SkipIdentical,
         packagedHash: $packagedHash,
         targetHash: $targetHash,
+      );
+    }
+
+    // Conflict detection: target diverged from the last imported state.
+    $lastImported = $this->importLog->getLastImportedHash($entityType, $uuid);
+    if (
+      $lastImported !== NULL
+      && $targetHash !== NULL
+      && !hash_equals($lastImported, $targetHash)
+    ) {
+      return new ImportPlanItem(
+        entityType: $entityType,
+        uuid: $uuid,
+        bundle: $bundle,
+        status: PlanItemStatus::Conflict,
+        packagedHash: $packagedHash,
+        targetHash: $targetHash,
+        reason: 'Target has been edited since the last import. Apply would discard local changes.',
+        detail: ['last_imported_hash' => $lastImported],
       );
     }
 

@@ -215,5 +215,41 @@ function content_graph_schema(): array {
     'unique keys' => ['snapshot_uuid' => ['snapshot_uuid']],
   ];
 
+  $schema['content_graph_import_log'] = [
+    'description' => 'Records every entity an import package wrote to the target. Drives conflict detection on subsequent imports.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      // The content_hash that was applied. Hash mismatch between this
+      // value and the current target's hash means the target was edited
+      // independently after the last import.
+      'imported_hash' => ['type' => 'char', 'length' => 64, 'not null' => TRUE],
+      'package_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'operator_uuid' => ['type' => 'varchar', 'length' => 128],
+      'status' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'imported_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => ['entity_identity' => ['entity_type', 'uuid']],
+    'indexes' => ['package' => ['package_uuid']],
+  ];
+
   return $schema;
+}
+
+/**
+ * Adds the content_graph_import_log table.
+ */
+function content_graph_update_9001(): void {
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+  $schema = content_graph_schema();
+  if (!$connection->schema()->tableExists('content_graph_import_log')) {
+    $connection->schema()->createTable('content_graph_import_log', $schema['content_graph_import_log']);
+  }
 }

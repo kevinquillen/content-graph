@@ -77,6 +77,12 @@ services:
       - '@entity_type.manager'
   Drupal\content_graph\Import\EntityMatcherInterface: '@content_graph.import.entity_matcher'
 
+  content_graph.import.log:
+    class: Drupal\content_graph\Import\ImportLog
+    arguments:
+      - '@content_graph.database'
+  Drupal\content_graph\Import\ImportLogInterface: '@content_graph.import.log'
+
   content_graph.import.planner:
     class: Drupal\content_graph\Import\ImportPlanner
     arguments:
@@ -86,6 +92,7 @@ services:
       - '@content_graph.import.entity_matcher'
       - '@entity_type.manager'
       - '@content_graph.database'
+      - '@content_graph.import.log'
   Drupal\content_graph\Import\ImportPlannerInterface: '@content_graph.import.planner'
 
   content_graph.package.builder:
