@@ -63,6 +63,14 @@ services:
       - '@content_graph.package.checksum'
   Drupal\content_graph\Import\PackageValidatorInterface: '@content_graph.import.validator'
 
+  content_graph.import.structural_preflight:
+    class: Drupal\content_graph\Import\StructuralPreflight
+    arguments:
+      - '@module_handler'
+      - '@entity_type.bundle.info'
+      - '@entity_field.manager'
+  Drupal\content_graph\Import\StructuralPreflightInterface: '@content_graph.import.structural_preflight'
+
   content_graph.package.builder:
     class: Drupal\content_graph\Package\ContentPackageBuilder
     arguments:
