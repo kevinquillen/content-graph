@@ -1,0 +1,23 @@
+content_graph_api.closure:
+  path: '/api/content-graph/closure'
+  defaults:
+    _controller: 'Drupal\content_graph_api\Controller\ClosureController::closure'
+  methods: [POST]
+  requirements:
+    _permission: 'access content graph api'
+  options:
+    no_cache: TRUE
+    _auth: [basic_auth, cookie]
+
+content_graph_api.entity_relations:
+  path: '/api/content-graph/entity/{entity_type}/{uuid}/relations'
+  defaults:
+    _controller: 'Drupal\content_graph_api\Controller\EntityRelationsController::relations'
+  methods: [GET]
+  requirements:
+    _permission: 'access content graph api'
+    entity_type: '[a-z][a-z0-9_]*'
+    uuid: '[0-9a-fA-F-]{8,36}'
+  options:
+    no_cache: TRUE
+    _auth: [basic_auth, cookie]

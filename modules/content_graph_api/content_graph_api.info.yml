@@ -1,0 +1,8 @@
+name: Content Graph API
+type: module
+description: Headless / role-aware HTTP API for navigating the content graph.
+package: Content
+core_version_requirement: ^10.2 || ^11 || ^12
+dependencies:
+  - content_graph:content_graph
+  - drupal:basic_auth

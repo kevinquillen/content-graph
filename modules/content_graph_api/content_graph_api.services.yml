@@ -1,0 +1,5 @@
+services:
+  content_graph_api.access_wrapper:
+    class: Drupal\content_graph_api\Access\GraphAccessWrapper
+    arguments:
+      - '@entity_type.manager'

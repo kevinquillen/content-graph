@@ -1,0 +1,9 @@
+access content graph api:
+  title: 'Use the Content Graph API'
+  description: 'Grants the bearer access to the content graph HTTP API. Per-entity access checks still apply to each returned row.'
+  restrict access: true
+
+view all content graph entities:
+  title: 'View all content graph entities (bypass entity access)'
+  description: 'Skip per-entity access checks when querying the API. Reserved for trusted service accounts (vector-DB indexers, search index rebuilders). Equivalent to admin visibility into the projection.'
+  restrict access: true
