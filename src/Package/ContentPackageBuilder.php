@@ -32,6 +32,20 @@ use Drupal\file\FileInterface;
  */
 final class ContentPackageBuilder implements ContentPackageBuilderInterface {
 
+  /**
+   * Entities per load query.
+   *
+   * Sized to balance two concerns at scale:
+   * - too small (e.g. 1) yields N+1 queries against MySQL and dominates total
+   *   time for large exports;
+   * - too large (e.g. 1000) holds too many ContentEntityInterface objects
+   *   plus their field values in memory at once.
+   *
+   * 50 keeps peak in-flight payload count low while cutting query count by
+   * 50× versus per-entity loading.
+   */
+  private const LOAD_BATCH_SIZE = 50;
+
   public function __construct(
     private readonly GraphTraversalInterface $traversal,
     private readonly ContentGraphProviderManagerInterface $providerManager,
@@ -133,8 +147,8 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     try {
       $this->writer->writeGraph($graph);
 
-      foreach ($closureRows as $row) {
-        $result = $this->streamOneEntity($row);
+      foreach ($this->iterateBatchedClosure($closureRows) as [$row, $entity]) {
+        $result = $this->processLoadedEntity($row, $entity);
         if ($result['skipped'] !== NULL) {
           $skipped[] = $result['skipped'];
           continue;
@@ -201,7 +215,74 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
   }
 
   /**
-   * Loads, serializes, and streams one entity to the writer.
+   * Yields (row, entity) pairs after batch-loading by entity type.
+   *
+   * Closure rows are grouped by entity type and loaded in chunks of
+   * LOAD_BATCH_SIZE via a single loadByProperties() call per chunk. After
+   * each chunk the entity storage cache is cleared so a 100k-entity export
+   * does not pin every loaded entity in Drupal's static cache.
+   *
+   * Rows the storage cannot resolve (deleted, missing entity type, etc.)
+   * are yielded with a NULL entity so the caller can record a skip reason
+   * and continue.
+   *
+   * @return \Generator<int, array{0: array, 1: \Drupal\Core\Entity\EntityInterface|null}>
+   */
+  private function iterateBatchedClosure(array $closureRows): \Generator {
+    $byType = [];
+    foreach ($closureRows as $row) {
+      $byType[(string) $row['entity_type']][] = $row;
+    }
+
+    foreach ($byType as $entityType => $rows) {
+      if (!$this->entityTypeManager->hasDefinition($entityType)) {
+        foreach ($rows as $row) {
+          yield [$row, NULL];
+        }
+        continue;
+      }
+      $storage = $this->entityTypeManager->getStorage($entityType);
+
+      foreach (array_chunk($rows, self::LOAD_BATCH_SIZE) as $chunk) {
+        $uuids = array_values(array_unique(array_map(
+          static fn (array $row): string => (string) $row['uuid'],
+          $chunk,
+        )));
+        $loadedByUuid = $this->loadChunkByUuid($storage, $uuids);
+
+        foreach ($chunk as $row) {
+          $uuid = (string) $row['uuid'];
+          yield [$row, $loadedByUuid[$uuid] ?? NULL];
+        }
+
+        // Drupal keeps every loaded entity in a per-storage static cache.
+        // Reset between chunks so long-running exports do not pile up.
+        $storage->resetCache();
+      }
+    }
+  }
+
+  /**
+   * Loads a chunk of entities by UUID and returns them keyed by UUID.
+   *
+   * @return array<string, \Drupal\Core\Entity\EntityInterface>
+   */
+  private function loadChunkByUuid($storage, array $uuids): array {
+    if ($uuids === []) {
+      return [];
+    }
+    $loaded = $storage->loadByProperties(['uuid' => $uuids]);
+    $byUuid = [];
+    foreach ($loaded as $entity) {
+      if ($entity instanceof EntityInterface) {
+        $byUuid[(string) $entity->uuid()] = $entity;
+      }
+    }
+    return $byUuid;
+  }
+
+  /**
+   * Serializes a single already-loaded entity and streams it to the writer.
    *
    * @return array{
    *   skipped: array{entity_type: string, uuid: string, reason: string}|null,
@@ -209,15 +290,14 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    *   file: \Drupal\file\FileInterface|null,
    * }
    */
-  private function streamOneEntity(array $row): array {
+  private function processLoadedEntity(array $row, ?EntityInterface $entity): array {
     $entityType = (string) $row['entity_type'];
     $uuid = (string) $row['uuid'];
-    $emptyResult = ['skipped' => NULL, 'warnings' => [], 'file' => NULL];
+    $emptyResult = ['warnings' => [], 'file' => NULL];
 
     if ((int) ($row['deleted'] ?? 0) === 1) {
       return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'deleted']] + $emptyResult;
     }
-    $entity = $this->loadEntityByUuid($entityType, $uuid);
     if ($entity === NULL) {
       return ['skipped' => ['entity_type' => $entityType, 'uuid' => $uuid, 'reason' => 'unloadable']] + $emptyResult;
     }
