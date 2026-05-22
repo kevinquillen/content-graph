@@ -11,5 +11,5 @@ declare(strict_types=1);
  * Backfills existing taxonomy terms into the content graph on enable.
  */
 function content_graph_taxonomy_install(): void {
-  _content_graph_backfill_entity_type('taxonomy_term');
+  \Drupal::service('content_graph.backfiller')->backfill('taxonomy_term');
 }

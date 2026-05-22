@@ -11,5 +11,5 @@ declare(strict_types=1);
  * Backfills existing file entities into the content graph on enable.
  */
 function content_graph_file_install(): void {
-  _content_graph_backfill_entity_type('file');
+  \Drupal::service('content_graph.backfiller')->backfill('file');
 }

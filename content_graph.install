@@ -9,51 +9,6 @@ declare(strict_types=1);
 
 use Drupal\Core\Database\Database;
 use Drupal\Core\Database\ConnectionNotDefinedException;
-use Drupal\Core\Entity\EntityInterface;
-
-/**
- * Indexes every entity of one type into the content graph synchronously.
- *
- * Provider submodules call this from their install hook so that enabling a
- * submodule retroactively populates content_graph_entity, content_graph_edge,
- * and related tables for entities that already exist in the database.
- *
- * @param string $entity_type
- *   The entity type ID to backfill.
- *
- * @return int
- *   The number of entities indexed.
- */
-function _content_graph_backfill_entity_type(string $entity_type): int {
-  $entity_type_manager = \Drupal::entityTypeManager();
-  if (!$entity_type_manager->hasDefinition($entity_type)) {
-    return 0;
-  }
-
-  // Make sure the provider plugin manager picks up plugins shipped by the
-  // submodule that is being installed; without this the indexer's supports()
-  // check would still be answering from a pre-install cache.
-  \Drupal::service('plugin.manager.content_graph_provider')->clearCachedDefinitions();
-
-  $indexer = \Drupal::service('content_graph.indexer');
-  $storage = $entity_type_manager->getStorage($entity_type);
-  $ids = $storage->getQuery()->accessCheck(FALSE)->execute();
-  $count = 0;
-  foreach (array_chunk($ids, 100) as $chunk) {
-    foreach ($storage->loadMultiple($chunk) as $entity) {
-      if ($entity instanceof EntityInterface) {
-        $count += $indexer->indexKnownRevisions($entity);
-      }
-    }
-  }
-  if ($count > 0) {
-    \Drupal::messenger()->addStatus(t('Content Graph indexed @count @type entities.', [
-      '@count' => $count,
-      '@type' => $entity_type,
-    ]));
-  }
-  return $count;
-}
 
 /**
  * Creates graph tables on the content_graph database connection.

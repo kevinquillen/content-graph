@@ -156,6 +156,15 @@ services:
       - '@file_system'
   Drupal\content_graph\GraphIndexerInterface: '@content_graph.indexer'
 
+  content_graph.backfiller:
+    class: Drupal\content_graph\GraphBackfiller
+    arguments:
+      - '@entity_type.manager'
+      - '@plugin.manager.content_graph_provider'
+      - '@content_graph.indexer'
+      - '@messenger'
+  Drupal\content_graph\GraphBackfillerInterface: '@content_graph.backfiller'
+
   content_graph.live_indexer:
     class: Drupal\content_graph\GraphLiveIndexer
     arguments:
