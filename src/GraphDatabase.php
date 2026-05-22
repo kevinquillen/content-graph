@@ -99,4 +99,44 @@ final class GraphDatabase implements GraphDatabaseInterface {
     return $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
   }
 
+  /**
+   * {@inheritdoc}
+   */
+  public function iterate(
+    string $table,
+    array $conditions = [],
+    array $order = [],
+    int $pageSize = 1000,
+  ): \Generator {
+    if ($pageSize < 1) {
+      throw new \InvalidArgumentException('pageSize must be >= 1.');
+    }
+    // Pagination by offset is unstable without an ordering. Default to the
+    // primary id column when callers do not supply one.
+    if ($order === []) {
+      $order = ['id' => 'ASC'];
+    }
+
+    $offset = 0;
+    do {
+      $query = $this->connection()->select($table, 't')->fields('t');
+      foreach ($conditions as $field => $value) {
+        $query->condition($field, $value);
+      }
+      foreach ($order as $field => $direction) {
+        $query->orderBy($field, $direction);
+      }
+      $query->range($offset, $pageSize);
+
+      $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      if ($rows === []) {
+        return;
+      }
+      foreach ($rows as $row) {
+        yield $row;
+      }
+      $offset += count($rows);
+    } while (count($rows) === $pageSize);
+  }
+
 }

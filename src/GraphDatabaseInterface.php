@@ -43,7 +43,8 @@ interface GraphDatabaseInterface {
    * @param string $table
    *   The graph table name.
    * @param array $conditions
-   *   Field equality conditions keyed by column name.
+   *   Field equality conditions keyed by column name. Scalar values produce
+   *   `=`, list values produce `IN(...)`.
    * @param array $order
    *   Sort directions keyed by column name.
    *
@@ -51,5 +52,36 @@ interface GraphDatabaseInterface {
    *   Matching rows as associative arrays.
    */
   public function rows(string $table, array $conditions = [], array $order = []): array;
+
+  /**
+   * Iterates rows from a graph table in pages without materializing them all.
+   *
+   * Memory-bounded alternative to rows() for bulk-export-scale reads. The
+   * iterator fetches one page at a time and yields each row, so callers can
+   * stream millions of rows without piling the whole result into PHP memory.
+   *
+   * Ordering is required (and defaults to the primary `id` column when
+   * omitted) because pagination by offset is unstable without it.
+   *
+   * @param string $table
+   *   The graph table name.
+   * @param array $conditions
+   *   Field equality conditions keyed by column name. Same semantics as
+   *   rows().
+   * @param array $order
+   *   Sort directions keyed by column name. Defaults to `['id' => 'ASC']`.
+   * @param int $pageSize
+   *   Rows fetched per database round trip. Larger pages reduce query count;
+   *   smaller pages reduce peak memory.
+   *
+   * @return \Generator<int, array<string, mixed>>
+   *   Yields one row per iteration as an associative array.
+   */
+  public function iterate(
+    string $table,
+    array $conditions = [],
+    array $order = [],
+    int $pageSize = 1000,
+  ): \Generator;
 
 }
