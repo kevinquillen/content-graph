@@ -268,6 +268,9 @@ final class ContentGraphPreviewForm extends FormBase {
         'id' => $key,
         'label' => $entity['label'] ?: $key,
         'type' => $entity['entity_type'],
+        // drupalId powers the click-to-follow navigation; without it
+        // there is no canonical URL to navigate to.
+        'drupalId' => isset($entity['drupal_id']) ? (string) $entity['drupal_id'] : NULL,
         'missing' => FALSE,
       ];
     }
@@ -278,6 +281,7 @@ final class ContentGraphPreviewForm extends FormBase {
         'id' => $key,
         'label' => $key,
         'type' => $missing['target_entity_type'],
+        'drupalId' => NULL,
         'missing' => TRUE,
       ];
     }
@@ -291,9 +295,13 @@ final class ContentGraphPreviewForm extends FormBase {
         'label' => $edge['field_name'],
       ];
     }
+    // Bulk preview has no single root entity, so the JS treats every
+    // resolvable node as followable. Pass NULL to skip the is-root
+    // styling that the per-entity tab uses.
     return [
       'nodes' => array_values($nodes),
       'edges' => $edges,
+      'root' => NULL,
     ];
   }
 
