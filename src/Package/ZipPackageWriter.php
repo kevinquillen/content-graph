@@ -11,10 +11,37 @@ namespace Drupal\content_graph\Package;
  * renames the temp onto the destination only at close(). A crash or
  * explicit abort() leaves the destination untouched. checksums.json is
  * composed inside close() so it covers every other entry.
+ *
+ * ## ZIP64 and archive size
+ *
+ * Modern libzip (1.6+, shipped with PHP 8.x) writes ZIP64 extensions
+ * automatically when any of the standard ZIP boundaries would otherwise
+ * be exceeded:
+ *   - more than 65,535 entries in an archive
+ *   - any single entry larger than 4 GiB
+ *   - total archive size larger than 4 GiB
+ * No explicit flag is required from PHP's ZipArchive API.
+ *
+ * Even with ZIP64, large single-archive packages are operationally awkward
+ * (slow open in tools, long importer runs, painful restart-on-failure).
+ * For exports likely to exceed entry/size budgets, use the chunked output
+ * mode on the package builder which writes many small zips instead of one
+ * huge one. MAX_ENTRIES_PER_ARCHIVE is a defensive cap that throws long
+ * before libzip's limits and points the operator at chunked output.
  */
 final class ZipPackageWriter implements PackageWriterInterface {
 
   private const JSON_FLAGS = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
+
+  /**
+   * Soft cap on entries per archive.
+   *
+   * Set well below the 65,535 pre-ZIP64 limit so even consumers that don't
+   * understand ZIP64 can still open the archive, and well below operational
+   * pain points (zip viewer slowness, importer batch size). Operators
+   * exceeding this should switch to chunked output mode.
+   */
+  public const MAX_ENTRIES_PER_ARCHIVE = 50000;
 
   /**
    * Active zip handle, or NULL when not in an open() session.
@@ -45,6 +72,11 @@ final class ZipPackageWriter implements PackageWriterInterface {
    */
   private array $written = ['graph' => FALSE, 'manifest' => FALSE];
 
+  /**
+   * Live count of entries added to the archive (entities + assets + control).
+   */
+  private int $entryCount = 0;
+
   public function __construct(
     private readonly PackageChecksumInterface $checksum,
   ) {
@@ -61,6 +93,7 @@ final class ZipPackageWriter implements PackageWriterInterface {
     $this->tempPath = $outputPath . '.partial-' . bin2hex(random_bytes(6));
     $this->hashes = [];
     $this->written = ['graph' => FALSE, 'manifest' => FALSE];
+    $this->entryCount = 0;
 
     $zip = new \ZipArchive();
     $status = $zip->open($this->tempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
@@ -105,12 +138,14 @@ final class ZipPackageWriter implements PackageWriterInterface {
       // Same content-addressed bytes already written; skip without error.
       return;
     }
+    $this->assertWithinEntryBudget();
     if (!$this->zip->addFile($asset->realPath, $path)) {
       throw new \RuntimeException(sprintf('Failed to add asset %s to package.', $asset->realPath));
     }
     // AssetCollector already streamed the bytes through SHA-256 once; reuse
     // its result instead of hashing them a second time.
     $this->hashes[$path] = $asset->sha256;
+    $this->entryCount++;
   }
 
   /**
@@ -179,9 +214,27 @@ final class ZipPackageWriter implements PackageWriterInterface {
    * Adds a JSON-encoded payload and records its hash for checksums.json.
    */
   private function writeJson(string $path, array $payload): void {
+    $this->assertWithinEntryBudget();
     $json = json_encode($payload, self::JSON_FLAGS);
     $this->zip->addFromString($path, $json);
     $this->hashes[$path] = $this->checksum->hashString($json);
+    $this->entryCount++;
+  }
+
+  /**
+   * Throws when an archive is about to exceed its entry budget.
+   *
+   * Catches scale problems at the writer boundary with a clear,
+   * actionable message instead of a cryptic libzip failure 49,000
+   * entities into a hot bulk export.
+   */
+  private function assertWithinEntryBudget(): void {
+    if ($this->entryCount >= self::MAX_ENTRIES_PER_ARCHIVE) {
+      throw new \RuntimeException(sprintf(
+        'Package archive would exceed %d entries. Switch to chunked output mode (export-package --chunk-size=...) so the export produces multiple smaller zips.',
+        self::MAX_ENTRIES_PER_ARCHIVE,
+      ));
+    }
   }
 
   /**
@@ -202,6 +255,7 @@ final class ZipPackageWriter implements PackageWriterInterface {
     $this->tempPath = NULL;
     $this->hashes = [];
     $this->written = ['graph' => FALSE, 'manifest' => FALSE];
+    $this->entryCount = 0;
   }
 
 }
