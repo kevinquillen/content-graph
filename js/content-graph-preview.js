@@ -21,7 +21,9 @@
   function renderCytoscape(element, graph) {
     element.innerHTML = '';
     const elements = [];
+    const typesPresent = new Set();
     graph.nodes.forEach((node) => {
+      typesPresent.add(node.type);
       elements.push({
         data: {
           id: node.id,
@@ -43,32 +45,59 @@
       });
     });
 
+    const perTypeStyles = Array.from(typesPresent).map((type) => ({
+      selector: `node[type = "${cssEscape(type)}"]`,
+      style: {
+        'background-color': fillForType(type),
+        'border-color': strokeForType(type),
+      },
+    }));
+
+    const useBreadthFirst = graph.nodes.length > 30;
+    const layout = useBreadthFirst
+      ? {
+          name: 'breadthfirst',
+          animate: false,
+          padding: 60,
+          spacingFactor: 1.6,
+          directed: true,
+        }
+      : {
+          name: 'cose',
+          animate: false,
+          padding: 60,
+          idealEdgeLength: 140,
+          nodeRepulsion: 16000,
+          nodeOverlap: 30,
+          gravity: 0.15,
+          numIter: 1200,
+        };
+
     const cy = window.cytoscape({
       container: element,
       elements,
-      layout: {
-        name: graph.nodes.length > 20 ? 'breadthfirst' : 'cose',
-        animate: false,
-        padding: 40,
-      },
+      layout,
       style: [
         {
           selector: 'node',
           style: {
             'background-color': '#e8f0fe',
             'border-color': '#2f6fed',
-            'border-width': 2,
+            'border-width': 2.5,
             color: '#232429',
             content: 'data(label)',
-            'font-size': 11,
-            'height': 46,
+            'font-size': 12,
+            'font-weight': 500,
+            'height': 56,
             'label': 'data(label)',
-            'text-max-width': 120,
+            'text-max-width': 160,
             'text-valign': 'bottom',
+            'text-margin-y': 4,
             'text-wrap': 'ellipsis',
-            'width': 46,
+            'width': 56,
           },
         },
+        ...perTypeStyles,
         {
           selector: 'node.missing',
           style: {
@@ -81,7 +110,7 @@
           selector: 'node:selected',
           style: {
             'border-color': '#1f4f9e',
-            'border-width': 4,
+            'border-width': 5,
           },
         },
         {
@@ -90,8 +119,8 @@
             'curve-style': 'bezier',
             'font-size': 10,
             'label': 'data(label)',
-            'line-color': '#8e929c',
-            'target-arrow-color': '#8e929c',
+            'line-color': '#a4a8b1',
+            'target-arrow-color': '#a4a8b1',
             'target-arrow-shape': 'triangle',
             'text-background-color': '#fff',
             'text-background-opacity': 1,
@@ -102,12 +131,103 @@
       ],
       userZoomingEnabled: true,
       userPanningEnabled: true,
+      wheelSensitivity: 0.25,
     });
 
     cy.on('tap', 'node', (event) => {
       const data = event.target.data();
       showEntityJson(element, data.id, data.label, data.missing);
     });
+
+    renderLegend(element, typesPresent);
+  }
+
+  /**
+   * Reads `--cg-color-<type>` from the closest container that defines it,
+   * falling back to a hardcoded palette so the JS works even if the CSS
+   * variables are absent (themes that strip module CSS, etc.).
+   */
+  function readTypeColor(type) {
+    const root = document.querySelector('.content-graph-preview') || document.documentElement;
+    const styles = window.getComputedStyle(root);
+    const value = styles.getPropertyValue(`--cg-color-${type}`).trim();
+    if (value) {
+      return value;
+    }
+    const fallback = {
+      node: '#2f6fed',
+      user: '#7e3ad8',
+      file: '#2a8a45',
+      media: '#d4731a',
+      taxonomy_term: '#0c8ea7',
+      menu_link_content: '#b1308e',
+      path_alias: '#5d5d5d',
+      shortcut: '#8b6914',
+      paragraph: '#b04018',
+      block_content: '#2d6d6d',
+      comment: '#6a4c93',
+    };
+    return fallback[type] || '#55565b';
+  }
+
+  function strokeForType(type) {
+    return readTypeColor(type);
+  }
+
+  /**
+   * Lightens the type color for the node fill. Keeping the fill close to
+   * the stroke makes nodes scannable at a glance while preserving the
+   * label contrast.
+   */
+  function fillForType(type) {
+    const color = readTypeColor(type);
+    return mixWithWhite(color, 0.82);
+  }
+
+  function mixWithWhite(hex, weight) {
+    const m = hex.match(/^#?([0-9a-f]{6})$/i);
+    if (!m) {
+      return '#e8f0fe';
+    }
+    const value = parseInt(m[1], 16);
+    const r = (value >> 16) & 0xff;
+    const g = (value >> 8) & 0xff;
+    const b = value & 0xff;
+    const mr = Math.round(r + (255 - r) * weight);
+    const mg = Math.round(g + (255 - g) * weight);
+    const mb = Math.round(b + (255 - b) * weight);
+    return `#${((mr << 16) | (mg << 8) | mb).toString(16).padStart(6, '0')}`;
+  }
+
+  function cssEscape(value) {
+    return String(value).replace(/(["\\])/g, '\\$1');
+  }
+
+  function renderLegend(graphElement, typesPresent) {
+    const existing = graphElement.parentNode.querySelector('.content-graph-preview__legend');
+    if (existing) {
+      existing.remove();
+    }
+    if (typesPresent.size === 0) {
+      return;
+    }
+    const legend = document.createElement('div');
+    legend.className = 'content-graph-preview__legend';
+    legend.setAttribute('aria-label', Drupal.t('Legend: node color by entity type'));
+    Array.from(typesPresent).sort().forEach((type) => {
+      const item = document.createElement('span');
+      item.className = 'content-graph-preview__legend-item';
+      const swatch = document.createElement('span');
+      swatch.className = 'content-graph-preview__legend-swatch';
+      swatch.style.background = fillForType(type);
+      swatch.style.borderColor = strokeForType(type);
+      const label = document.createElement('span');
+      label.textContent = type;
+      item.appendChild(swatch);
+      item.appendChild(label);
+      legend.appendChild(item);
+    });
+    graphElement.parentNode.insertBefore(legend, graphElement);
   }
 
   function renderSvg(element, graph) {
@@ -170,7 +290,9 @@
     const nodeLayer = createSvg('g');
     nodeLayer.setAttribute('class', 'content-graph-preview__nodes');
     svg.appendChild(nodeLayer);
+    const typesPresent = new Set();
     graph.nodes.forEach((node) => {
+      typesPresent.add(node.type);
       const position = positions[node.id];
       const group = createSvg('g');
       group.setAttribute('class', node.missing ? 'is-missing' : '');
@@ -190,6 +312,10 @@
       circle.setAttribute('cx', position.x);
       circle.setAttribute('cy', position.y);
       circle.setAttribute('r', 34);
+      if (!node.missing) {
+        circle.setAttribute('fill', fillForType(node.type));
+        circle.setAttribute('stroke', strokeForType(node.type));
+      }
       group.appendChild(circle);
 
       const type = createSvg('text');
@@ -207,6 +333,8 @@
       label.textContent = truncate(node.label, 28);
       group.appendChild(label);
     });
+
+    renderLegend(element, typesPresent);
   }
 
   function showEntityJson(graphElement, id, label, missing) {
