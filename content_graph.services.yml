@@ -105,6 +105,7 @@ services:
       - '@content_graph.package.reader'
       - '@content_graph.import.entity_matcher'
       - '@content_graph.import.entity_applier'
+      - '@content_graph.import.asset_applier'
       - '@content_graph.import.log'
       - '@datetime.time'
   Drupal\content_graph\Import\ImportApplierInterface: '@content_graph.import.applier'

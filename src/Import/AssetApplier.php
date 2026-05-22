@@ -74,15 +74,13 @@ final readonly class AssetApplier implements AssetApplierInterface {
       return AssetApplyResult::failure(sprintf('Cannot prepare directory %s for asset write.', $directory));
     }
 
-    $tempUri = $targetUri . '.cg-import-' . bin2hex(random_bytes(4));
-    $tempReal = $this->fileSystem->realpath($tempUri);
-    if ($tempReal === FALSE) {
-      // Some stream wrappers do not return a real path; fall back to a
-      // local temp file then move via the FileSystem service.
-      $tempReal = $this->fileSystem->tempnam('temporary://', 'cg-asset-');
-      if ($tempReal === FALSE) {
-        return AssetApplyResult::failure('Could not allocate a temporary path for asset extraction.');
-      }
+    // Extract to a sibling temp file then atomically rename onto the
+    // destination. Sibling-of-destination keeps the rename atomic on
+    // most filesystems (rename across filesystems falls back to copy
+    // + unlink, which is slower but still correct).
+    $tempReal = $this->resolveSiblingTempPath($targetUri);
+    if ($tempReal === NULL) {
+      return AssetApplyResult::failure(sprintf('Could not allocate a temporary path next to %s for asset extraction.', $targetUri));
     }
 
     $extracted = $reader->extractAssetTo($packagePath, $tempReal);
@@ -100,19 +98,47 @@ final readonly class AssetApplier implements AssetApplierInterface {
       ));
     }
 
-    if (!@rename($tempReal, $this->fileSystem->realpath($targetUri) ?: $targetUri)) {
-      // Some destinations (e.g. private:// without realpath) require the
-      // FileSystem service to perform the move.
-      try {
-        $this->fileSystem->move($tempUri, $targetUri, FileSystemInterface::EXISTS_REPLACE);
-      }
-      catch (\Throwable $e) {
-        @unlink($tempReal);
-        return AssetApplyResult::failure(sprintf('Failed to move asset into place at %s: %s', $targetUri, $e->getMessage()));
-      }
+    $targetReal = $this->resolveTargetRealPath($targetUri);
+    if ($targetReal === NULL) {
+      @unlink($tempReal);
+      return AssetApplyResult::failure(sprintf('Could not resolve real-disk path for %s.', $targetUri));
+    }
+
+    if (!@rename($tempReal, $targetReal)) {
+      @unlink($tempReal);
+      return AssetApplyResult::failure(sprintf('Failed to rename asset into place at %s.', $targetUri));
     }
 
     return AssetApplyResult::success($targetUri);
+  }
+
+  /**
+   * Returns a real-disk path next to where targetUri will land, or NULL.
+   */
+  private function resolveSiblingTempPath(string $targetUri): ?string {
+    $directory = $this->fileSystem->dirname($targetUri);
+    $directoryReal = $this->fileSystem->realpath($directory);
+    if ($directoryReal === FALSE) {
+      // Stream wrapper that does not expose a real path; fall back to
+      // a path that uses the wrapper, accepting that rename may not be
+      // strictly atomic on it.
+      return $directory . '/.cg-import-' . bin2hex(random_bytes(6));
+    }
+    return rtrim($directoryReal, '/') . '/.cg-import-' . bin2hex(random_bytes(6));
+  }
+
+  /**
+   * Returns the real-disk path the target uri resolves to (creating none).
+   */
+  private function resolveTargetRealPath(string $targetUri): ?string {
+    $directory = $this->fileSystem->dirname($targetUri);
+    $directoryReal = $this->fileSystem->realpath($directory);
+    if ($directoryReal === FALSE) {
+      // The uri may already be a plain absolute path with no stream
+      // wrapper; treat it as a literal filesystem location.
+      return $targetUri;
+    }
+    return rtrim($directoryReal, '/') . '/' . basename($targetUri);
   }
 
   /**

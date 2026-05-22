@@ -44,6 +44,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
     private PackageReaderInterface $reader,
     private EntityMatcherInterface $matcher,
     private EntityApplierInterface $entityApplier,
+    private AssetApplierInterface $assetApplier,
     private ImportLogInterface $importLog,
     private TimeInterface $time,
   ) {
@@ -73,6 +74,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
     try {
       $payloads = $this->loadPayloads();
       $graph = $this->reader->getGraph();
+      $assetsManifest = $this->reader->getAssetsManifest();
       $orderedItems = $this->topologicalOrder($plan->items, $graph);
 
       $results = [];
@@ -100,6 +102,21 @@ final readonly class ImportApplier implements ImportApplierInterface {
         $existing = $item->status === PlanItemStatus::CreateRevision
           ? $this->matcher->match($item->entityType, $item->uuid)
           : NULL;
+
+        // File entities ship bytes alongside their row. Land the bytes
+        // first so the File entity's uri references existing content on
+        // save. Asset failure is not fatal to the entity apply — Drupal
+        // tolerates File rows pointing at missing bytes — but the
+        // operator needs to know.
+        if ($item->entityType === 'file' && in_array($item->status, [PlanItemStatus::Create, PlanItemStatus::CreateRevision], TRUE)) {
+          $assetResult = $this->assetApplier->apply($item->uuid, $assetsManifest, $this->reader);
+          if (!$assetResult->success) {
+            $warnings[] = sprintf('[file:%s] asset transfer failed: %s', $item->uuid, $assetResult->errorMessage ?? 'unknown');
+          }
+          foreach ($assetResult->warnings as $w) {
+            $warnings[] = sprintf('[file:%s] %s', $item->uuid, $w);
+          }
+        }
 
         $result = $this->entityApplier->apply($item, $payload ?? [], $existing);
         $applyItem = new ApplyItemResult(
