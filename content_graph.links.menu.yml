@@ -10,3 +10,9 @@ content_graph.promote:
   route_name: content_graph.promote
   parent: system.admin_content
   weight: 51
+content_graph.import:
+  title: 'Import content package'
+  description: 'Upload and apply a promotion package.'
+  route_name: content_graph.import
+  parent: system.admin_content
+  weight: 52

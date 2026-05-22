@@ -14,6 +14,14 @@ content_graph.promote:
   requirements:
     _permission: 'export content graph packages'
 
+content_graph.import:
+  path: '/admin/content/content-graph/import'
+  defaults:
+    _form: '\Drupal\content_graph\Form\ContentGraphImportForm'
+    _title: 'Import a promotion package'
+  requirements:
+    _permission: 'apply content graph imports'
+
 content_graph.entity_json:
   path: '/admin/content/content-graph/entity/{entity_type}/{uuid}/json'
   defaults:
