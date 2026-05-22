@@ -90,6 +90,14 @@ services:
       - '@content_graph.import.entity_matcher'
   Drupal\content_graph\Import\EntityApplierInterface: '@content_graph.import.entity_applier'
 
+  content_graph.import.asset_applier:
+    class: Drupal\content_graph\Import\AssetApplier
+    arguments:
+      - '@file_system'
+      - '@stream_wrapper_manager'
+      - '@content_graph.package.checksum'
+  Drupal\content_graph\Import\AssetApplierInterface: '@content_graph.import.asset_applier'
+
   content_graph.import.applier:
     class: Drupal\content_graph\Import\ImportApplier
     arguments:
