@@ -6,6 +6,14 @@ content_graph.preview:
   requirements:
     _permission: 'view content graph'
 
+content_graph.promote:
+  path: '/admin/content/content-graph/promote'
+  defaults:
+    _form: '\Drupal\content_graph\Form\ContentGraphPromoteForm'
+    _title: 'Promote content (build a package)'
+  requirements:
+    _permission: 'export content graph packages'
+
 content_graph.entity_json:
   path: '/admin/content/content-graph/entity/{entity_type}/{uuid}/json'
   defaults:

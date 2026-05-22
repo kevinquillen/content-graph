@@ -6,3 +6,13 @@ administer content graph:
   title: 'Administer content graph'
   description: 'Administer content graph indexing and previews.'
   restrict access: true
+
+export content graph packages:
+  title: 'Export content graph promotion packages'
+  description: 'Use the promote UI or Drush to package content for export.'
+  restrict access: true
+
+apply content graph imports:
+  title: 'Apply content graph promotion packages'
+  description: 'Use the import UI, Drush apply command, or the HTTP receiver endpoint to write packaged content to this site. A holder of this permission can write any content the package contains.'
+  restrict access: true

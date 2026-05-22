@@ -4,3 +4,9 @@ content_graph.preview:
   route_name: content_graph.preview
   parent: system.admin_content
   weight: 50
+content_graph.promote:
+  title: 'Promote content'
+  description: 'Build a promotion package from selected content.'
+  route_name: content_graph.promote
+  parent: system.admin_content
+  weight: 51
