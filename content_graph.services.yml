@@ -24,6 +24,13 @@ services:
       - '@content_graph.sensitive_field_redactor'
   Drupal\content_graph\Package\ContentEntitySerializerInterface: '@content_graph.package.entity_serializer'
 
+  content_graph.package.structural_dependency_collector:
+    class: Drupal\content_graph\Package\StructuralDependencyCollector
+    arguments:
+      - '@entity_type.manager'
+      - '@plugin.manager.field.field_type'
+  Drupal\content_graph\Package\StructuralDependencyCollectorInterface: '@content_graph.package.structural_dependency_collector'
+
   content_graph.indexer:
     class: Drupal\content_graph\GraphIndexer
     arguments:
