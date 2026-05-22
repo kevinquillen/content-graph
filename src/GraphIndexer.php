@@ -1,0 +1,444 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph;
+
+use Drupal\content_graph\Plugin\ContentGraphProvider\ContentGraphProviderInterface;
+use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Core\Config\Entity\ConfigEntityTypeInterface;
+use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityPublishedInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Entity\RevisionableInterface;
+use Drupal\Core\Entity\RevisionableStorageInterface;
+use Drupal\Core\File\FileSystemInterface;
+
+/**
+ * Writes entity, revision, edge, and asset rows into the graph projection.
+ */
+final class GraphIndexer implements GraphIndexerInterface {
+
+  /**
+   * The sorted content graph providers.
+   *
+   * @var \Drupal\content_graph\Plugin\ContentGraphProvider\ContentGraphProviderInterface[]|null
+   */
+  private ?array $providers = NULL;
+
+  /**
+   * Memoized config-entity-type-id checks keyed by entity type ID.
+   *
+   * @var array<string, bool>
+   */
+  private array $configEntityTypeCache = [];
+
+  /**
+   * Constructs a graph indexer.
+   *
+   * @param \Drupal\content_graph\GraphDatabaseInterface $database
+   *   The graph database gateway.
+   * @param \Drupal\content_graph\GraphNormalizer $normalizer
+   *   The entity normalizer.
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
+   *   The entity type manager.
+   * @param \Drupal\Component\Datetime\TimeInterface $time
+   *   The time service.
+   * @param \Drupal\content_graph\ContentGraphProviderManagerInterface $providerManager
+   *   The graph provider plugin manager.
+   * @param \Drupal\Core\File\FileSystemInterface $fileSystem
+   *   The file system service, used to resolve stream wrapper URIs.
+   */
+  public function __construct(
+    private readonly GraphDatabaseInterface               $database,
+    private readonly GraphNormalizer                      $normalizer,
+    private readonly EntityTypeManagerInterface           $entityTypeManager,
+    private readonly TimeInterface                        $time,
+    private readonly ContentGraphProviderManagerInterface $providerManager,
+    private readonly FileSystemInterface                  $fileSystem,
+  ) {
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function supports(EntityInterface $entity): bool {
+    return $this->provider($entity) !== NULL;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function indexEntity(EntityInterface $entity): void {
+    if (!$this->supports($entity)) {
+      return;
+    }
+
+    $now = $this->time->getRequestTime();
+    $provider = $this->provider($entity);
+    $normalized = $this->normalizer->normalize($entity) + [
+      'provider' => $provider?->normalize($entity) ?? [],
+    ];
+    $content_hash = $this->normalizer->hash($normalized);
+    $revision_id = $this->revisionId($entity);
+    $revision_key = $revision_id ?? '';
+    $langcode = $this->langcode($entity);
+    $published = $this->published($entity);
+    $changed = $this->changed($entity);
+
+    $this->database->upsert(
+          'content_graph_entity', [
+            'entity_type' => $entity->getEntityTypeId(),
+            'uuid' => (string) $entity->uuid(),
+          ], [
+            'bundle' => $entity instanceof ContentEntityInterface ? $entity->bundle() : NULL,
+            'drupal_id' => (string) $entity->id(),
+            'langcode' => $langcode,
+            'status' => $published,
+            'label' => mb_substr((string) $entity->label(), 0, 512),
+            'content_hash' => $content_hash,
+            'changed' => $changed,
+            'deleted' => 0,
+            'created_at' => $now,
+            'updated_at' => $now,
+          ]
+      );
+
+    $this->database->upsert(
+          'content_graph_revision', [
+            'entity_type' => $entity->getEntityTypeId(),
+            'uuid' => (string) $entity->uuid(),
+            'revision_id' => $revision_key,
+            'langcode' => $langcode ?? '',
+          ], [
+            'bundle' => $entity instanceof ContentEntityInterface ? $entity->bundle() : NULL,
+            'drupal_id' => (string) $entity->id(),
+            'revision_hash' => $content_hash,
+            'default_revision' => $this->isDefaultRevision($entity) ? 1 : 0,
+            'published' => $published,
+            'created_at' => $now,
+          ]
+      );
+
+    if ($this->isDefaultRevision($entity)) {
+      $this->markOtherRevisionsNotDefault($entity, $revision_key, $langcode);
+    }
+
+    $this->deleteEdges($entity->getEntityTypeId(), (string) $entity->uuid(), $revision_id, $langcode);
+    foreach ($provider?->discoverEdges($entity) ?? [] as $edge) {
+      // Edges to config entities (user roles, vocabularies, view modes, etc.)
+      // are not graph dependencies — they belong to config deployment, not
+      // content packaging. Skipping them keeps the missing-dependency report
+      // focused on real content references.
+      if ($this->isConfigEntityType((string) $edge['target_entity_type'])) {
+        continue;
+      }
+      $this->database->connection()->insert('content_graph_edge')->fields($edge + ['created_at' => $now])->execute();
+    }
+
+    if ($entity->getEntityTypeId() === 'file') {
+      $this->indexAsset($entity, $now);
+    }
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function deleteEntity(string $entity_type, string $uuid): void {
+    $this->database->connection()->update('content_graph_entity')
+      ->fields(['deleted' => 1, 'updated_at' => $this->time->getRequestTime()])
+      ->condition('entity_type', $entity_type)
+      ->condition('uuid', $uuid)
+      ->execute();
+    $this->database->connection()->delete('content_graph_edge')
+      ->condition('source_entity_type', $entity_type)
+      ->condition('source_uuid', $uuid)
+      ->execute();
+  }
+
+  /**
+   * Indexes known revisions for an entity using public storage APIs.
+   *
+   * Drupal core does not expose a generic all-revision-ID API for every
+   * revisionable entity type. Where an entity-specific public API exists, such
+   * as node storage's revisionIds(), every revision is indexed. Otherwise the
+   * current default revision and latest revision are indexed.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The default entity used to discover revision storage.
+   *
+   * @return int
+   *   The number of entity revisions indexed.
+   */
+  public function indexKnownRevisions(EntityInterface $entity): int {
+    if (!$this->supports($entity)) {
+      return 0;
+    }
+
+    $storage = $this->entityTypeManager->getStorage($entity->getEntityTypeId());
+    // Entity types like file and user implement RevisionableInterface through
+    // ContentEntityBase and are served by storage classes that implement
+    // RevisionableStorageInterface, but their entity type definition declares
+    // revisionable: false. Treat those as single-revision and short-circuit,
+    // otherwise the revision walk below collects only NULL revision IDs and
+    // the entity is silently dropped from the graph projection.
+    if (!$entity->getEntityType()->isRevisionable() || !$entity instanceof RevisionableInterface || !$storage instanceof RevisionableStorageInterface) {
+      $this->indexEntity($entity);
+      return 1;
+    }
+
+    $revision_ids = [];
+    if (method_exists($storage, 'revisionIds')) {
+      $revision_ids = $storage->revisionIds($entity);
+    }
+    $latest_revision_id = $storage->getLatestRevisionId($entity->id());
+    if ($latest_revision_id !== NULL) {
+      $revision_ids[] = $latest_revision_id;
+    }
+    $revision_ids[] = $entity->getRevisionId();
+    $revision_ids = array_values(array_unique(array_filter($revision_ids)));
+    sort($revision_ids);
+
+    $count = 0;
+    foreach ($revision_ids as $revision_id) {
+      $revision = $storage->loadRevision($revision_id);
+      if ($revision instanceof EntityInterface) {
+        $this->indexEntity($revision);
+        $count++;
+      }
+    }
+    return $count;
+  }
+
+  /**
+   * Deletes existing outgoing edges for one indexed source revision.
+   *
+   * @param string $entity_type
+   *   The source entity type ID.
+   * @param string $uuid
+   *   The source entity UUID.
+   * @param string|null $revision_id
+   *   The source revision ID, or NULL for non-revisionable entities.
+   * @param string|null $langcode
+   *   The source language code, or NULL when unavailable.
+   */
+  private function deleteEdges(string $entity_type, string $uuid, ?string $revision_id, ?string $langcode): void {
+    $query = $this->database->connection()->delete('content_graph_edge')
+      ->condition('source_entity_type', $entity_type)
+      ->condition('source_uuid', $uuid);
+    $query->condition('source_revision_id', $revision_id);
+    if ($langcode !== NULL) {
+      $query->condition('source_langcode', $langcode);
+    }
+    $query->execute();
+  }
+
+  /**
+   * Indexes file metadata for asset lookup.
+   *
+   * Avoids rehashing the file on every index pass by reusing the stored sha256
+   * when the existing asset row was written at or after the file's changed
+   * timestamp. The hash is computed against the local realpath rather than the
+   * stream URI to keep behavior consistent in Drush/queue contexts where
+   * stream wrappers can be unreliable.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $file
+   *   The file entity to index.
+   * @param int $now
+   *   The current request timestamp.
+   */
+  private function indexAsset(EntityInterface $file, int $now): void {
+    $uri = method_exists($file, 'getFileUri') ? (string) $file->getFileUri() : '';
+    $file_changed = method_exists($file, 'getChangedTime') ? (int) $file->getChangedTime() : NULL;
+
+    $existing = $this->database->rows('content_graph_asset', ['file_uuid' => (string) $file->uuid()])[0] ?? NULL;
+    $reuse_hash = $existing
+      && !empty($existing['sha256'])
+      && $file_changed !== NULL
+      && (int) $existing['updated_at'] >= $file_changed
+      && (string) $existing['uri'] === $uri;
+
+    if ($reuse_hash) {
+      $sha = (string) $existing['sha256'];
+    }
+    else {
+      $local_path = $uri !== '' ? $this->fileSystem->realpath($uri) : FALSE;
+      $sha = ($local_path !== FALSE && is_readable($local_path)) ? hash_file('sha256', $local_path) : NULL;
+    }
+
+    $this->database->upsert(
+          'content_graph_asset', ['file_uuid' => (string) $file->uuid()], [
+            'fid' => (string) $file->id(),
+            'uri' => $uri,
+            'filename' => method_exists($file, 'getFilename') ? $file->getFilename() : NULL,
+            'mime' => method_exists($file, 'getMimeType') ? $file->getMimeType() : NULL,
+            'size' => method_exists($file, 'getSize') ? (int) $file->getSize() : NULL,
+            'sha256' => $sha,
+            'created_at' => $existing['created_at'] ?? $now,
+            'updated_at' => $now,
+          ]
+      );
+  }
+
+  /**
+   * Determines whether a given entity type ID belongs to a config entity.
+   *
+   * Result is memoized per call site instance because the indexer is invoked
+   * repeatedly during a rebuild loop and entity-type-manager lookups are not
+   * free under cold-cache conditions.
+   *
+   * @param string $entity_type_id
+   *   The entity type ID to test.
+   *
+   * @return bool
+   *   TRUE if the entity type is a config entity type.
+   */
+  private function isConfigEntityType(string $entity_type_id): bool {
+    if ($entity_type_id === '') {
+      return FALSE;
+    }
+    if (!array_key_exists($entity_type_id, $this->configEntityTypeCache)) {
+      $definition = $this->entityTypeManager->getDefinition($entity_type_id, FALSE);
+      $this->configEntityTypeCache[$entity_type_id] = $definition instanceof ConfigEntityTypeInterface;
+    }
+    return $this->configEntityTypeCache[$entity_type_id];
+  }
+
+  /**
+   * Finds the first provider that supports an entity.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being indexed.
+   *
+   * @return \Drupal\content_graph\Plugin\ContentGraphProvider\ContentGraphProviderInterface|null
+   *   The matching provider, or NULL when unsupported.
+   */
+  private function provider(EntityInterface $entity): ?ContentGraphProviderInterface {
+    foreach ($this->providers() as $provider) {
+      if ($provider->supports($entity)) {
+        return $provider;
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Returns sorted provider plugins.
+   *
+   * @return \Drupal\content_graph\Plugin\ContentGraphProvider\ContentGraphProviderInterface[]
+   *   The provider plugins.
+   */
+  private function providers(): array {
+    if ($this->providers === NULL) {
+      $this->providers = $this->providerManager->getSortedProviders();
+    }
+    return $this->providers;
+  }
+
+  /**
+   * Gets a stable revision identifier for an entity.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity or entity revision being indexed.
+   *
+   * @return string|null
+   *   The revision ID, or NULL for non-revisionable entities.
+   */
+  private function revisionId(EntityInterface $entity): ?string {
+    if ($entity instanceof RevisionableInterface && $entity->getRevisionId() !== NULL) {
+      return (string) $entity->getRevisionId();
+    }
+    return NULL;
+  }
+
+  /**
+   * Determines whether an entity is its default revision.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity or entity revision being indexed.
+   *
+   * @return bool
+   *   TRUE when the entity is not revisionable or is the default revision.
+   */
+  private function isDefaultRevision(EntityInterface $entity): bool {
+    if ($entity instanceof RevisionableInterface) {
+      return $entity->isDefaultRevision();
+    }
+    return TRUE;
+  }
+
+  /**
+   * Gets an entity language code when available.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being indexed.
+   *
+   * @return string|null
+   *   The language code, or NULL for entities without language.
+   */
+  private function langcode(EntityInterface $entity): ?string {
+    return method_exists($entity, 'language') ? $entity->language()->getId() : NULL;
+  }
+
+  /**
+   * Gets a published status value when available.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being indexed.
+   *
+   * @return int|null
+   *   One for published, zero for unpublished, or NULL when not applicable.
+   */
+  private function published(EntityInterface $entity): ?int {
+    if ($entity instanceof EntityPublishedInterface) {
+      return (int) $entity->isPublished();
+    }
+    if ($entity instanceof ContentEntityInterface && $entity->hasField('status')) {
+      return (int) (bool) $entity->get('status')->value;
+    }
+    return NULL;
+  }
+
+  /**
+   * Gets a changed timestamp when available.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being indexed.
+   *
+   * @return int|null
+   *   The changed timestamp, or NULL when unavailable.
+   */
+  private function changed(EntityInterface $entity): ?int {
+    if ($entity instanceof ContentEntityInterface && $entity->hasField('changed')) {
+      return (int) $entity->get('changed')->value;
+    }
+    return NULL;
+  }
+
+  /**
+   * Clears stale default revision markers for the same entity translation.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity whose default revision was indexed.
+   * @param string $revision_id
+   *   The revision ID that should remain marked as default.
+   * @param string|null $langcode
+   *   The entity language code, or NULL for entities without language.
+   */
+  private function markOtherRevisionsNotDefault(EntityInterface $entity, string $revision_id, ?string $langcode): void {
+    $query = $this->database->connection()->update('content_graph_revision')
+      ->fields(['default_revision' => 0])
+      ->condition('entity_type', $entity->getEntityTypeId())
+      ->condition('uuid', (string) $entity->uuid());
+    if ($langcode !== NULL) {
+      $query->condition('langcode', $langcode);
+    }
+    else {
+      $query->condition('langcode', '');
+    }
+    $query->condition('revision_id', $revision_id, '<>');
+    $query->execute();
+  }
+
+}

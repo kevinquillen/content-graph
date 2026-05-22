@@ -1,0 +1,58 @@
+services:
+  plugin.manager.content_graph_provider:
+    class: Drupal\content_graph\ContentGraphProviderManager
+    parent: default_plugin_manager
+  Drupal\content_graph\ContentGraphProviderManagerInterface: '@plugin.manager.content_graph_provider'
+
+  content_graph.database:
+    class: Drupal\content_graph\GraphDatabase
+  Drupal\content_graph\GraphDatabaseInterface: '@content_graph.database'
+
+  content_graph.normalizer:
+    class: Drupal\content_graph\GraphNormalizer
+    arguments:
+      - '@entity_type.manager'
+
+  content_graph.sensitive_field_redactor:
+    class: Drupal\content_graph\SensitiveFieldRedactor
+  Drupal\content_graph\SensitiveFieldRedactor: '@content_graph.sensitive_field_redactor'
+
+  content_graph.indexer:
+    class: Drupal\content_graph\GraphIndexer
+    arguments:
+      - '@content_graph.database'
+      - '@content_graph.normalizer'
+      - '@entity_type.manager'
+      - '@datetime.time'
+      - '@plugin.manager.content_graph_provider'
+      - '@file_system'
+  Drupal\content_graph\GraphIndexerInterface: '@content_graph.indexer'
+
+  content_graph.live_indexer:
+    class: Drupal\content_graph\GraphLiveIndexer
+    arguments:
+      - '@content_graph.indexer'
+  Drupal\content_graph\GraphLiveIndexerInterface: '@content_graph.live_indexer'
+
+  content_graph.traversal:
+    class: Drupal\content_graph\GraphTraversal
+    arguments:
+      - '@content_graph.database'
+  Drupal\content_graph\GraphTraversalInterface: '@content_graph.traversal'
+
+  content_graph.manager:
+    class: Drupal\content_graph\ContentGraphManager
+    arguments:
+      - '@content_graph.indexer'
+      - '@content_graph.traversal'
+      - '@queue'
+      - '@entity_type.manager'
+      - '@datetime.time'
+
+  Drupal\content_graph\ContentGraphManagerInterface: '@content_graph.manager'
+
+  content_graph.route_subscriber:
+    class: Drupal\content_graph\Routing\ContentGraphRouteSubscriber
+    arguments: ['@entity_type.manager']
+    tags:
+      - { name: event_subscriber }

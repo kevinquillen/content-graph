@@ -1,0 +1,398 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph\Commands;
+
+use Drupal\content_graph\ContentGraphProviderManagerInterface;
+use Drupal\content_graph\GraphDatabaseInterface;
+use Drupal\content_graph\GraphIndexerInterface;
+use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drush\Attributes as CLI;
+use Drush\Commands\DrushCommands;
+
+/**
+ * Provides Drush commands for graph indexing and inspection.
+ */
+final class ContentGraphCommands extends DrushCommands {
+
+  /**
+   * Constructs content graph Drush commands.
+   *
+   * @param \Drupal\content_graph\GraphDatabaseInterface $database
+   *   The graph database gateway.
+   * @param \Drupal\content_graph\GraphIndexerInterface $indexer
+   *   The graph indexer.
+   * @param \Drupal\content_graph\GraphTraversalInterface $traversal
+   *   The graph traversal service.
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
+   *   The entity type manager.
+   * @param \Drupal\content_graph\ContentGraphProviderManagerInterface $providerManager
+   *   The content graph provider plugin manager.
+   */
+  public function __construct(
+    private readonly GraphDatabaseInterface $database,
+    private readonly GraphIndexerInterface $indexer,
+    private readonly GraphTraversalInterface $traversal,
+    private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly ContentGraphProviderManagerInterface $providerManager,
+  ) {
+    parent::__construct();
+  }
+
+  /**
+   * Rebuilds the graph projection for selected entity types.
+   *
+   * When --entity-types is omitted, the rebuild discovers every content entity
+   * type that has at least one entity supported by a registered provider, so
+   * enabling a new provider submodule and rerunning the command picks the new
+   * entity types up automatically.
+   *
+   * By default only the rows that belong to the rebuilt entity types are
+   * deleted before reindexing, so other entity types keep their existing rows.
+   * Pass --truncate to wipe every graph table before reindexing.
+   *
+   * @param array $options
+   *   Drush options. Supports entity-types as a comma-separated entity type
+   *   list, batch-size as the number of entity IDs to load at once, and
+   *   truncate as a flag that triggers a full graph wipe before reindex.
+   */
+  #[CLI\Command(name: 'content-graph:rebuild', aliases: ['cgr'])]
+  #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity types to index. Defaults to every supported content entity type.')]
+  #[CLI\Option(name: 'batch-size', description: 'Number of entities to load per batch.')]
+  #[CLI\Option(name: 'truncate', description: 'Wipe every graph table before reindex instead of clearing only the rebuilt entity types.')]
+  public function rebuild(array $options = ['entity-types' => '', 'batch-size' => 100, 'truncate' => FALSE]): void {
+    $entity_types = $this->resolveEntityTypes((string) $options['entity-types']);
+    $batch_size = max(1, (int) $options['batch-size']);
+
+    if ($entity_types === []) {
+      $this->io()->warning('No entity types resolved. Verify that provider submodules are enabled (try `drush cgp`) and run `drush cr`.');
+      return;
+    }
+
+    if ($options['truncate']) {
+      $this->database->truncate();
+    }
+    else {
+      foreach ($entity_types as $entity_type) {
+        $this->clearEntityType($entity_type);
+      }
+    }
+
+    $total = 0;
+    $failures = 0;
+    foreach ($entity_types as $entity_type) {
+      $storage = $this->entityTypeManager->getStorage($entity_type);
+      $query = $storage->getQuery()->accessCheck(FALSE);
+      if ($id_key = $storage->getEntityType()->getKey('id')) {
+        $query->sort($id_key);
+      }
+      $ids = $query->execute();
+      foreach (array_chunk($ids, $batch_size) as $chunk) {
+        foreach ($storage->loadMultiple($chunk) as $entity) {
+          try {
+            $total += $this->indexer->indexKnownRevisions($entity);
+          }
+          catch (\Throwable $exception) {
+            $failures++;
+            $this->logger()->error('Failed to index @type @id: @message', [
+              '@type' => $entity_type,
+              '@id' => $entity->id(),
+              '@message' => $exception->getMessage(),
+            ]);
+          }
+        }
+      }
+      $this->io()->writeln(sprintf('Indexed %s %s entities.', count($ids), $entity_type));
+    }
+
+    if ($failures > 0) {
+      $this->io()->warning(sprintf('Skipped %s entities due to errors. See logs for details.', $failures));
+    }
+    $this->io()->success(sprintf('Content graph rebuild complete. Indexed %s entities.', $total));
+  }
+
+  /**
+   * Lists every registered content graph provider plugin.
+   *
+   * Useful when missing dependencies appear in the preview: if the provider
+   * for the missing entity type is absent here, its submodule is either not
+   * enabled or the plugin cache is stale.
+   */
+  #[CLI\Command(name: 'content-graph:providers', aliases: ['cgp'])]
+  public function providers(): void {
+    $definitions = $this->providerManager->getSortedDefinitions();
+    if ($definitions === []) {
+      $this->io()->warning('No content graph providers are registered. Try `drush cr`.');
+      return;
+    }
+
+    $rows = [];
+    foreach ($definitions as $definition) {
+      $rows[] = [
+        (string) ($definition['id'] ?? ''),
+        (int) ($definition['priority'] ?? 0),
+        (string) ($definition['class'] ?? ''),
+        (string) ($definition['provider'] ?? ''),
+      ];
+    }
+    $this->io()->table(['ID', 'Priority', 'Class', 'Module'], $rows);
+  }
+
+  /**
+   * Diagnoses why entity types are or are not appearing in the content graph.
+   *
+   * Reports the registered provider plugins, then walks every content entity
+   * type and reports whether a sample entity is provider-supported and how
+   * many rows currently exist in content_graph_entity for that type.
+   */
+  #[CLI\Command(name: 'content-graph:debug', aliases: ['cgdbg'])]
+  public function debug(): void {
+    $this->io()->section('Registered providers');
+    $definitions = $this->providerManager->getSortedDefinitions();
+    if ($definitions === []) {
+      $this->io()->warning('No providers are registered. Run `drush cr` and confirm provider submodules are enabled.');
+    }
+    else {
+      $rows = [];
+      foreach ($definitions as $id => $definition) {
+        $rows[] = [
+          (string) $id,
+          (int) ($definition['priority'] ?? 0),
+          (string) ($definition['provider'] ?? ''),
+          (string) ($definition['class'] ?? ''),
+        ];
+      }
+      $this->io()->table(['ID', 'Priority', 'Module', 'Class'], $rows);
+    }
+
+    $this->io()->section('Entity type support probe');
+    $connection = $this->database->connection();
+    $rows = [];
+    foreach ($this->entityTypeManager->getDefinitions() as $entity_type_id => $definition) {
+      if (!$definition->entityClassImplements(ContentEntityInterface::class)) {
+        continue;
+      }
+      $storage = $this->entityTypeManager->getStorage($entity_type_id);
+      $ids = $storage->getQuery()->accessCheck(FALSE)->range(0, 1)->execute();
+      $sample_id = $ids !== [] ? (string) reset($ids) : '';
+      $sample = $sample_id !== '' ? $storage->load($sample_id) : NULL;
+      $supports = $sample instanceof EntityInterface ? $this->indexer->supports($sample) : FALSE;
+      $row_count = (int) $connection->select('content_graph_entity', 'e')
+        ->condition('entity_type', $entity_type_id)
+        ->countQuery()
+        ->execute()
+        ->fetchField();
+      $rows[] = [
+        $entity_type_id,
+        $sample_id !== '' ? $sample_id : '(none)',
+        $supports ? 'TRUE' : 'FALSE',
+        (string) $row_count,
+      ];
+    }
+    $this->io()->table(['Entity type', 'Sample ID', 'Supports', 'Indexed rows'], $rows);
+  }
+
+  /**
+   * Backfills one entity type by indexing every existing entity now.
+   *
+   * Use this when a provider submodule was enabled before its install hook
+   * shipped and its entities never made it into the graph projection.
+   *
+   * @param string $entity_type
+   *   The entity type ID to backfill.
+   */
+  #[CLI\Command(name: 'content-graph:backfill', aliases: ['cgbf'])]
+  #[CLI\Argument(name: 'entity_type', description: 'The Drupal entity type ID to backfill.')]
+  public function backfill(string $entity_type): void {
+    if (!$this->entityTypeManager->hasDefinition($entity_type)) {
+      throw new \InvalidArgumentException(sprintf('Unknown entity type %s.', $entity_type));
+    }
+    $this->providerManager->clearCachedDefinitions();
+    $storage = $this->entityTypeManager->getStorage($entity_type);
+    $ids = $storage->getQuery()->accessCheck(FALSE)->execute();
+    $count = 0;
+    foreach (array_chunk($ids, 100) as $chunk) {
+      foreach ($storage->loadMultiple($chunk) as $entity) {
+        $count += $this->indexer->indexKnownRevisions($entity);
+      }
+    }
+    $this->io()->success(sprintf('Backfilled %s %s entities.', $count, $entity_type));
+  }
+
+  /**
+   * Indexes one entity and all revisions discoverable through public APIs.
+   *
+   * @param string $entity_type
+   *   The entity type ID.
+   * @param string $id
+   *   The entity UUID or local entity ID.
+   */
+  #[CLI\Command(name: 'content-graph:index', aliases: ['cgi'])]
+  #[CLI\Argument(name: 'entity_type', description: 'The Drupal entity type ID.')]
+  #[CLI\Argument(name: 'id', description: 'An entity UUID or Drupal ID.')]
+  public function index(string $entity_type, string $id): void {
+    $entity = $this->loadEntity($entity_type, $id);
+    if (!$entity) {
+      throw new \InvalidArgumentException(sprintf('Unable to load %s %s.', $entity_type, $id));
+    }
+    $this->indexer->indexKnownRevisions($entity);
+    $this->io()->success(sprintf('Indexed %s:%s.', $entity_type, $entity->uuid()));
+  }
+
+  /**
+   * Prints the outgoing dependency closure for one entity.
+   *
+   * @param string $entity_type
+   *   The entity type ID.
+   * @param string $id
+   *   The entity UUID or local entity ID.
+   */
+  #[CLI\Command(name: 'content-graph:dependencies', aliases: ['cgd'])]
+  #[CLI\Argument(name: 'entity_type', description: 'The Drupal entity type ID.')]
+  #[CLI\Argument(name: 'id', description: 'An entity UUID or Drupal ID.')]
+  public function dependencies(string $entity_type, string $id): void {
+    $entity = $this->loadEntity($entity_type, $id);
+    if (!$entity) {
+      throw new \InvalidArgumentException(sprintf('Unable to load %s %s.', $entity_type, $id));
+    }
+    $closure = $this->traversal->dependencyClosure([['entity_type' => $entity_type, 'uuid' => $entity->uuid()]]);
+    $this->io()->writeln('Root: ' . $entity_type . ':' . $entity->uuid());
+    $this->io()->writeln('Entities:');
+    foreach ($closure['entities'] as $row) {
+      $this->io()->writeln('- ' . $row['entity_type'] . ':' . $row['uuid']);
+    }
+    $this->io()->writeln('Missing:');
+    foreach ($closure['missing'] as $row) {
+      $this->io()->writeln('- ' . $row['target_entity_type'] . ':' . ($row['target_uuid'] ?? $row['target_id'] ?? 'unknown'));
+    }
+    $this->io()->writeln('Cycles:');
+    foreach ($closure['cycles'] as $row) {
+      $this->io()->writeln('- ' . implode(' -> ', $row['path']));
+    }
+  }
+
+  /**
+   * Prints a deterministic JSON export preview for one entity.
+   *
+   * @param string $entity_type
+   *   The entity type ID.
+   * @param string $id
+   *   The entity UUID or local entity ID.
+   * @param array $options
+   *   Drush options. The format option is reserved for future output formats.
+   */
+  #[CLI\Command(name: 'content-graph:export-preview', aliases: ['cgep'])]
+  #[CLI\Argument(name: 'entity_type', description: 'The Drupal entity type ID.')]
+  #[CLI\Argument(name: 'id', description: 'An entity UUID or Drupal ID.')]
+  #[CLI\Option(name: 'format', description: 'Output format. Only json is currently supported.')]
+  public function exportPreview(string $entity_type, string $id, array $options = ['format' => 'json']): void {
+    $entity = $this->loadEntity($entity_type, $id);
+    if (!$entity) {
+      throw new \InvalidArgumentException(sprintf('Unable to load %s %s.', $entity_type, $id));
+    }
+    $closure = $this->traversal->dependencyClosure([['entity_type' => $entity_type, 'uuid' => $entity->uuid()]]);
+    $preview = [
+      'schema' => 'drupal-content-graph-preview/v1',
+      'roots' => [['entity_type' => $entity_type, 'uuid' => $entity->uuid()]],
+      'entities' => $closure['entities'],
+      'edges' => $closure['edges'],
+      'assets' => [],
+      'missing' => $closure['missing'],
+      'warnings' => [],
+    ];
+    $this->io()->writeln(json_encode($preview, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+  }
+
+  /**
+   * Loads an entity by UUID first, then by local entity ID.
+   *
+   * @param string $entity_type
+   *   The entity type ID.
+   * @param string $id
+   *   The entity UUID or local entity ID.
+   *
+   * @return \Drupal\Core\Entity\EntityInterface|null
+   *   The loaded entity, or NULL when no entity matches.
+   */
+  private function loadEntity(string $entity_type, string $id): ?EntityInterface {
+    $storage = $this->entityTypeManager->getStorage($entity_type);
+    $entities = $storage->loadByProperties(['uuid' => $id]);
+    if ($entity = reset($entities)) {
+      return $entity;
+    }
+    return $storage->load($id);
+  }
+
+  /**
+   * Resolves the entity types that the rebuild command should process.
+   *
+   * @param string $option_value
+   *   The raw --entity-types option value. An empty string triggers automatic
+   *   discovery of every content entity type with a supported sample entity.
+   *
+   * @return string[]
+   *   Entity type IDs to rebuild.
+   */
+  private function resolveEntityTypes(string $option_value): array {
+    if ($option_value !== '') {
+      return array_values(array_filter(array_map('trim', explode(',', $option_value))));
+    }
+
+    $types = [];
+    foreach ($this->entityTypeManager->getDefinitions() as $entity_type_id => $definition) {
+      if (!$definition->entityClassImplements(ContentEntityInterface::class)) {
+        continue;
+      }
+      if ($this->probeSupport($entity_type_id)) {
+        $types[] = $entity_type_id;
+      }
+    }
+    sort($types);
+    return $types;
+  }
+
+  /**
+   * Determines whether at least one entity of the type is provider-supported.
+   *
+   * @param string $entity_type_id
+   *   The entity type ID to probe.
+   *
+   * @return bool
+   *   TRUE if a sample entity is supported by a registered provider.
+   */
+  private function probeSupport(string $entity_type_id): bool {
+    $storage = $this->entityTypeManager->getStorage($entity_type_id);
+    $ids = $storage->getQuery()->accessCheck(FALSE)->range(0, 1)->execute();
+    if ($ids === []) {
+      return FALSE;
+    }
+    $sample = $storage->load((string) reset($ids));
+    return $sample instanceof EntityInterface && $this->indexer->supports($sample);
+  }
+
+  /**
+   * Removes existing graph rows that belong to one entity type.
+   *
+   * @param string $entity_type
+   *   The entity type ID whose graph rows should be cleared.
+   */
+  private function clearEntityType(string $entity_type): void {
+    $connection = $this->database->connection();
+    foreach (['content_graph_entity', 'content_graph_revision'] as $table) {
+      $connection->delete($table)
+        ->condition('entity_type', $entity_type)
+        ->execute();
+    }
+    $connection->delete('content_graph_edge')
+      ->condition('source_entity_type', $entity_type)
+      ->execute();
+    if ($entity_type === 'file') {
+      $connection->truncate('content_graph_asset')->execute();
+    }
+  }
+
+}

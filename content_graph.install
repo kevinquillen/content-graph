@@ -1,0 +1,219 @@
+<?php
+
+/**
+ * @file
+ * Install hooks for Content Graph.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Database\Database;
+use Drupal\Core\Database\ConnectionNotDefinedException;
+use Drupal\Core\Entity\EntityInterface;
+
+/**
+ * Indexes every entity of one type into the content graph synchronously.
+ *
+ * Provider submodules call this from their install hook so that enabling a
+ * submodule retroactively populates content_graph_entity, content_graph_edge,
+ * and related tables for entities that already exist in the database.
+ *
+ * @param string $entity_type
+ *   The entity type ID to backfill.
+ *
+ * @return int
+ *   The number of entities indexed.
+ */
+function _content_graph_backfill_entity_type(string $entity_type): int {
+  $entity_type_manager = \Drupal::entityTypeManager();
+  if (!$entity_type_manager->hasDefinition($entity_type)) {
+    return 0;
+  }
+
+  // Make sure the provider plugin manager picks up plugins shipped by the
+  // submodule that is being installed; without this the indexer's supports()
+  // check would still be answering from a pre-install cache.
+  \Drupal::service('plugin.manager.content_graph_provider')->clearCachedDefinitions();
+
+  $indexer = \Drupal::service('content_graph.indexer');
+  $storage = $entity_type_manager->getStorage($entity_type);
+  $ids = $storage->getQuery()->accessCheck(FALSE)->execute();
+  $count = 0;
+  foreach (array_chunk($ids, 100) as $chunk) {
+    foreach ($storage->loadMultiple($chunk) as $entity) {
+      if ($entity instanceof EntityInterface) {
+        $count += $indexer->indexKnownRevisions($entity);
+      }
+    }
+  }
+  if ($count > 0) {
+    \Drupal::messenger()->addStatus(t('Content Graph indexed @count @type entities.', [
+      '@count' => $count,
+      '@type' => $entity_type,
+    ]));
+  }
+  return $count;
+}
+
+/**
+ * Creates graph tables on the content_graph database connection.
+ */
+function content_graph_install(): void {
+  $schema = content_graph_schema();
+
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+
+  foreach ($schema as $table => $definition) {
+    if (!$connection->schema()->tableExists($table)) {
+      $connection->schema()->createTable($table, $definition);
+    }
+  }
+}
+
+/**
+ * Removes graph tables from the content_graph database connection.
+ */
+function content_graph_uninstall(): void {
+  $tables = array_keys(content_graph_schema());
+
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+
+  foreach ($tables as $table) {
+    if ($connection->schema()->tableExists($table)) {
+      $connection->schema()->dropTable($table);
+    }
+  }
+}
+
+/**
+ * Defines graph table schemas.
+ *
+ * @return array
+ *   Drupal schema API definitions for content graph tables.
+ */
+function content_graph_schema(): array {
+  $schema['content_graph_entity'] = [
+    'description' => 'Canonical current known content graph entities.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'bundle' => ['type' => 'varchar', 'length' => 128],
+      'uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'drupal_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'langcode' => ['type' => 'varchar', 'length' => 32],
+      'status' => ['type' => 'int', 'size' => 'tiny'],
+      'label' => ['type' => 'varchar', 'length' => 512],
+      'content_hash' => ['type' => 'char', 'length' => 64, 'not null' => TRUE],
+      'changed' => ['type' => 'int', 'unsigned' => TRUE],
+      'deleted' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
+      'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'updated_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => ['entity_uuid' => ['entity_type', 'uuid']],
+    'indexes' => [
+      'entity_lookup' => ['entity_type', 'bundle'],
+      'content_hash' => ['content_hash'],
+    ],
+  ];
+
+  $schema['content_graph_revision'] = [
+    'description' => 'Revision-aware content graph entity records.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'bundle' => ['type' => 'varchar', 'length' => 128],
+      'uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'drupal_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'revision_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'langcode' => ['type' => 'varchar', 'length' => 32],
+      'revision_hash' => ['type' => 'char', 'length' => 64, 'not null' => TRUE],
+      'default_revision' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 1],
+      'published' => ['type' => 'int', 'size' => 'tiny'],
+      'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => ['entity_revision' => ['entity_type', 'uuid', 'revision_id', 'langcode']],
+    'indexes' => ['revision_hash' => ['revision_hash']],
+  ];
+
+  $schema['content_graph_edge'] = [
+    'description' => 'Directed references between content graph entities.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'source_entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'source_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'source_revision_id' => ['type' => 'varchar', 'length' => 128],
+      'source_langcode' => ['type' => 'varchar', 'length' => 32],
+      'field_name' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'field_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'delta' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'target_entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'target_uuid' => ['type' => 'varchar', 'length' => 128],
+      'target_id' => ['type' => 'varchar', 'length' => 128],
+      'target_revision_id' => ['type' => 'varchar', 'length' => 128],
+      'edge_kind' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE],
+      'required' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 1],
+      'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'source_lookup' => ['source_entity_type', 'source_uuid'],
+      'target_lookup' => ['target_entity_type', 'target_uuid'],
+      'field_lookup' => ['field_name'],
+    ],
+  ];
+
+  $schema['content_graph_asset'] = [
+    'description' => 'File metadata for content graph assets.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'file_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'fid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'uri' => ['type' => 'text', 'not null' => TRUE],
+      'filename' => ['type' => 'varchar', 'length' => 512],
+      'mime' => ['type' => 'varchar', 'length' => 255],
+      'size' => ['type' => 'int', 'size' => 'big', 'unsigned' => TRUE],
+      'sha256' => ['type' => 'char', 'length' => 64],
+      'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'updated_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => ['file_uuid' => ['file_uuid']],
+    'indexes' => ['sha256' => ['sha256']],
+  ];
+
+  // The snapshot table is intentionally created in v1 even though no service
+  // reads or writes it yet. Phase 2 (package export, see
+  // .plan/content-graph-promotion.md) will record each created package here
+  // for audit and replay. Schema lives with v1 to avoid a later update hook
+  // shipping the table on every site.
+  $schema['content_graph_snapshot'] = [
+    'description' => 'Selected root export snapshots. Reserved for Phase 2 package export; not written by v1.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'snapshot_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'label' => ['type' => 'varchar', 'length' => 255],
+      'root_selector' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'entity_count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'edge_count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'snapshot_hash' => ['type' => 'char', 'length' => 64],
+      'created_by' => ['type' => 'int', 'unsigned' => TRUE],
+      'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => ['snapshot_uuid' => ['snapshot_uuid']],
+  ];
+
+  return $schema;
+}

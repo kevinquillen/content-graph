@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph\Plugin\ContentGraphProvider;
+
+use Drupal\content_graph\Attribute\ContentGraphProvider;
+use Drupal\Core\Config\Entity\ConfigEntityInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Plugin\PluginBase;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
+
+/**
+ * Provides graph stubs for config entities required by content.
+ */
+#[ContentGraphProvider(
+  id: 'config_entity',
+  label: new TranslatableMarkup('Config entity provider'),
+  priority: -200,
+)]
+final class ConfigEntityProvider extends PluginBase implements ContentGraphProviderInterface {
+
+  /**
+   * {@inheritdoc}
+   */
+  public function supports(EntityInterface $entity): bool {
+    return $entity instanceof ConfigEntityInterface;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function normalize(EntityInterface $entity): array {
+    return [
+      'config_name' => $entity instanceof ConfigEntityInterface ? $entity->getConfigDependencyName() : NULL,
+    ];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function discoverEdges(EntityInterface $entity): array {
+    return [];
+  }
+
+}

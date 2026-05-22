@@ -1,0 +1,3 @@
+content_graph.entity_tasks:
+  class: Drupal\Core\Menu\LocalTaskDefault
+  deriver: Drupal\content_graph\Plugin\Derivative\ContentGraphLocalTasks

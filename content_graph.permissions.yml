@@ -1,0 +1,8 @@
+view content graph:
+  title: 'View content graph'
+  description: 'View graph dependency previews for indexed content.'
+
+administer content graph:
+  title: 'Administer content graph'
+  description: 'Administer content graph indexing and previews.'
+  restrict access: true

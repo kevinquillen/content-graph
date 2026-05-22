@@ -1,0 +1,8 @@
+name: Content Graph User
+type: module
+description: Adds user entity support to Content Graph.
+package: Content
+core_version_requirement: ^11.3 || ^12
+dependencies:
+  - content_graph:content_graph
+  - drupal:user

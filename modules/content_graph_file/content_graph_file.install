@@ -1,0 +1,15 @@
+<?php
+
+/**
+ * @file
+ * Install hooks for Content Graph File.
+ */
+
+declare(strict_types=1);
+
+/**
+ * Backfills existing file entities into the content graph on enable.
+ */
+function content_graph_file_install(): void {
+  _content_graph_backfill_entity_type('file');
+}

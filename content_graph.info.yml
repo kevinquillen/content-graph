@@ -1,0 +1,7 @@
+name: Content Graph
+type: module
+description: Maintains a graph projection of Drupal content entities.
+package: Content
+core_version_requirement: ^11.3 || ^12
+dependencies:
+  - drupal:node

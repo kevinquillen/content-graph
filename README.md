@@ -1,0 +1,149 @@
+# Content Graph
+
+A sidecar graph projection of Drupal content entities. Drupal remains the
+source of truth; the projection is an indexed graph used for recursive
+dependency discovery, content packaging previews, and future
+import/export/snapshot workflows.
+
+The full design and roadmap live in `.plan/content-graph.md` and
+`.plan/content-graph-promotion.md` at the project root.
+
+## Architecture
+
+```
+Drupal entity storage
+  ↓ entity_insert / entity_update / entity_delete (OOP hooks)
+ContentGraphManager → queue: content_graph_index
+  ↓ ContentGraphQueueWorker
+GraphIndexer
+  ↓ writes to
+content_graph_entity / content_graph_revision / content_graph_edge / content_graph_asset
+  ↑ reads from
+GraphTraversal · GraphLiveIndexer · ContentGraphEntityPreviewController
+```
+
+The graph tables live on either the default Drupal database or a sidecar
+connection named `content_graph` if one is declared in `settings.php` — see
+`GraphDatabase::connection()`.
+
+### Providers
+
+Per-entity-type support is plugin-based. Each provider answers three
+questions for one entity type:
+
+- `supports()` — does this provider handle this entity?
+- `normalize()` — scalar payload contributed to the content hash
+- `discoverEdges()` — outgoing references this entity declares
+
+Providers ship in submodules so sites only pay for what they need:
+
+| Submodule                | Entity type    | Plugin ID    |
+|--------------------------|----------------|--------------|
+| `content_graph`          | `node` (built-in) | `default_entity` |
+| `content_graph_file`     | `file`         | `file_asset` |
+| `content_graph_media`    | `media`        | `media`      |
+| `content_graph_taxonomy` | `taxonomy_term`| `taxonomy`   |
+| `content_graph_user`     | `user`         | `user`       |
+
+Enabling a provider submodule on an existing site runs a backfill in its
+install hook (see `_content_graph_backfill_entity_type()`) so the projection
+is populated immediately.
+
+To add support for a new entity type, create a plugin class with the
+`#[ContentGraphProvider]` attribute and either implement
+`ContentGraphProviderInterface` directly or extend `DefaultEntityProvider`.
+
+### What is captured
+
+`DefaultEntityProvider::discoverEdges()` recognizes these field types:
+
+- `entity_reference`, `entity_reference_revisions`
+- `file`, `image`
+- `link` (only when `uri` starts with `entity:` — http/mailto/internal links
+  are not graph dependencies)
+
+Edges targeting **config entity types** (user roles, vocabularies, view
+modes, etc.) are intentionally dropped at insert time in
+`GraphIndexer::indexEntity()` — they belong to config deployment, not
+content packaging.
+
+## Commands
+
+All commands live under the `content-graph:` namespace. Aliases in
+parentheses.
+
+| Command                       | Alias    | Purpose |
+|-------------------------------|----------|---------|
+| `content-graph:rebuild`       | `cgr`    | Reindex by entity type. Auto-discovers supported types when `--entity-types` is omitted. Scoped clear by default; pass `--truncate` for a full wipe. |
+| `content-graph:index`         | `cgi`    | Index one entity by UUID or local ID. |
+| `content-graph:backfill`      | `cgbf`   | Force-index every entity of one type, bypassing auto-discovery. |
+| `content-graph:dependencies`  | `cgd`    | Print the dependency closure for one entity. |
+| `content-graph:export-preview`| `cgep`   | Deterministic JSON preview payload for one entity. |
+| `content-graph:providers`     | `cgp`    | List registered provider plugins. |
+| `content-graph:debug`         | `cgdbg`  | Show provider registry + supports() probe per entity type + current row counts. The fastest way to triage missing dependencies. |
+
+## UI
+
+Per-entity preview pages add a "Content graph" tab on supported entities:
+
+- `/node/{node}/content-graph`
+- `/media/{media}/content-graph`
+- `/user/{user}/content-graph`
+- `/taxonomy/term/{taxonomy_term}/content-graph`
+- `/file/{file}/content-graph`
+
+The preview controller renders the closure via Cytoscape (or an SVG
+fallback). Clicking a node fetches its JSON from
+`/admin/content/content-graph/entity/{entity_type}/{uuid}/json` and renders
+it in a side panel.
+
+A bulk preview form lives at `/admin/content/content-graph` for selecting
+arbitrary roots.
+
+## Live indexer vs queue worker
+
+Two paths write into the projection:
+
+1. **Queue worker** (`content_graph_index`) — entity lifecycle hooks queue
+   one item per upsert/delete. Runs on cron (60s/run). This is the steady
+   state.
+2. **Live indexer** (`GraphLiveIndexer::indexDependencyClosure`) — the
+   preview controller walks the live entity graph and indexes every
+   supported reference it encounters before reading the projection. This
+   self-heals stale or missing rows so previews stay accurate without
+   waiting on cron.
+
+Both code paths share `GraphIndexer::indexKnownRevisions()`. Non-revisionable
+entity types (file, user) are short-circuited to a single
+`indexEntity()` call so they don't get dropped during revision walking.
+
+## Error handling
+
+Both `cgr` and the queue worker catch `\Throwable` per entity, log to the
+`content_graph` channel, and continue. One bad entity will not stall a
+rebuild or wedge the queue. See logs at `/admin/reports/dblog?type=content_graph`.
+
+## Tests
+
+```
+vendor/bin/phpunit -c docroot/core/phpunit.xml.dist \
+  docroot/modules/custom/content_graph/tests/src/Kernel
+```
+
+Kernel coverage:
+
+- `ContentGraphEndToEndTest` — full lifecycle: index → edges → traversal →
+  revision-aware closure → delete → preview determinism
+- `ContentGraphLiveIndexerTest` — preview-time recursive indexing
+- `ContentGraphQueueWorkerTest` — entity hook → queue → worker → projection
+
+## What this is not (yet)
+
+Phase 2 (`.plan/content-graph-promotion.md`) adds the package
+export/import workflow: manifest, graph.json, assets by sha256, dry-run
+import planner, conflict reporter, and the matching admin UI. The
+`content_graph_snapshot` table is created in v1 so Phase 2 doesn't need a
+schema update.
+
+Phase 3A adds the Canvas provider. Phase 5 adds providers for Paragraphs,
+Layout Builder, Redirect, Pathauto, Menu Link Content, and Commerce.

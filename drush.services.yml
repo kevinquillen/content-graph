@@ -1,0 +1,11 @@
+services:
+  content_graph.commands:
+    class: Drupal\content_graph\Commands\ContentGraphCommands
+    arguments:
+      - '@content_graph.database'
+      - '@content_graph.indexer'
+      - '@content_graph.traversal'
+      - '@entity_type.manager'
+      - '@plugin.manager.content_graph_provider'
+    tags:
+      - { name: drush.command }

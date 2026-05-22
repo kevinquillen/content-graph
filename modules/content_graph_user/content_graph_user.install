@@ -1,0 +1,15 @@
+<?php
+
+/**
+ * @file
+ * Install hooks for Content Graph User.
+ */
+
+declare(strict_types=1);
+
+/**
+ * Backfills existing user entities into the content graph on enable.
+ */
+function content_graph_user_install(): void {
+  _content_graph_backfill_entity_type('user');
+}

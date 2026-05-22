@@ -1,0 +1,8 @@
+name: Content Graph Taxonomy
+type: module
+description: Adds taxonomy term support to Content Graph.
+package: Content
+core_version_requirement: ^11.3 || ^12
+dependencies:
+  - content_graph:content_graph
+  - drupal:taxonomy
