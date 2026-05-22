@@ -60,6 +60,20 @@
   border-radius: 50%;
 }
 
+.content-graph-preview__json-page {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid #d3d4d9;
+  border-radius: 4px;
+  background: #f7f8fa;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: auto;
+  max-height: 80vh;
+}
+
 .content-graph-preview__edges line {
   stroke: #8e929c;
   stroke-width: 1.5;

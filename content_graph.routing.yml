@@ -26,10 +26,12 @@ content_graph.entity_json:
   path: '/admin/content/content-graph/entity/{entity_type}/{uuid}/json'
   defaults:
     _controller: '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entityJson'
+    _format: 'json'
   requirements:
     _permission: 'view content graph'
     entity_type: '[a-z][a-z0-9_]*'
     uuid: '[0-9a-fA-F-]{8,36}'
+    _format: 'json'
   methods: [GET]
   options:
     no_cache: TRUE

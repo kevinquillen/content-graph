@@ -58,19 +58,24 @@
       ? {
           name: 'breadthfirst',
           animate: false,
-          padding: 60,
-          spacingFactor: 1.6,
+          padding: 80,
+          spacingFactor: 2.4,
           directed: true,
         }
       : {
           name: 'cose',
           animate: false,
-          padding: 60,
-          idealEdgeLength: 140,
-          nodeRepulsion: 16000,
-          nodeOverlap: 30,
-          gravity: 0.15,
-          numIter: 1200,
+          padding: 80,
+          // Aggressive spacing — connected nodes were previously bunched
+          // together at the layout's gravitational center. These values
+          // push neighbors apart and let leaf branches breathe.
+          idealEdgeLength: 220,
+          nodeRepulsion: 60000,
+          nodeOverlap: 50,
+          gravity: 0.05,
+          numIter: 2500,
+          edgeElasticity: 100,
+          nestingFactor: 1.2,
         };
 
     const cy = window.cytoscape({

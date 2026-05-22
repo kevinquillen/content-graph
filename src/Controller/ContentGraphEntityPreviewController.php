@@ -109,9 +109,20 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     if (!$this->entityTypeManager()->hasDefinition($entity_type)) {
       throw new NotFoundHttpException();
     }
-    $storage = $this->entityTypeManager()->getStorage($entity_type);
-    $entities = $storage->loadByProperties(['uuid' => $uuid]);
-    $entity = reset($entities);
+    try {
+      $entity = $this->loadEntityForPanel($entity_type, $uuid);
+    }
+    catch (\Throwable $e) {
+      // Surface the underlying error as JSON instead of letting Drupal
+      // render the HTML exception page; the panel only knows how to
+      // display JSON and otherwise gets stuck on "Loading...".
+      return new JsonResponse([
+        'error' => 'Failed to load entity.',
+        'detail' => $e->getMessage(),
+        'entity_type' => $entity_type,
+        'uuid' => $uuid,
+      ], 500);
+    }
 
     $row = $this->graphDatabase->rows('content_graph_entity', [
       'entity_type' => $entity_type,
@@ -122,9 +133,14 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       throw new NotFoundHttpException();
     }
 
-    $normalized = $entity instanceof EntityInterface
-      ? $this->redactor->redactNormalizedPayload($this->graphNormalizer->normalize($entity))
-      : NULL;
+    try {
+      $normalized = $entity instanceof EntityInterface
+        ? $this->redactor->redactNormalizedPayload($this->graphNormalizer->normalize($entity))
+        : NULL;
+    }
+    catch (\Throwable $e) {
+      $normalized = ['error' => $e->getMessage()];
+    }
 
     $payload = [
       'schema' => 'drupal-content-graph-entity/v1',
@@ -147,6 +163,32 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     $response = new JsonResponse($payload, 200, [], FALSE);
     $response->setEncodingOptions(JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     return $response;
+  }
+
+  /**
+   * Loads an entity for the panel, tolerating non-queryable uuid keys.
+   *
+   * Mirrors the resilience in ContentPackageBuilder::loadChunkByUuid:
+   * entity types whose uuid is not a queryable storage property throw
+   * QueryException from the SQL Tables joiner. Fall back to the
+   * EntityRepository's per-uuid loader in that case.
+   */
+  private function loadEntityForPanel(string $entity_type, string $uuid): ?EntityInterface {
+    $storage = $this->entityTypeManager()->getStorage($entity_type);
+    $uuidKey = $this->entityTypeManager()->getDefinition($entity_type)->getKey('uuid');
+    if ($uuidKey !== FALSE && $uuidKey !== '') {
+      try {
+        $entities = $storage->loadByProperties([$uuidKey => $uuid]);
+        $entity = reset($entities);
+        if ($entity instanceof EntityInterface) {
+          return $entity;
+        }
+      }
+      catch (\Throwable) {
+        // Fall through to the per-uuid loader.
+      }
+    }
+    return \Drupal::service('entity.repository')->loadEntityByUuid($entity_type, $uuid);
   }
 
   /**
@@ -263,15 +305,53 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
           'aria-label' => $this->t('Content dependency graph'),
         ],
       ],
-      'json' => [
-        '#type' => 'details',
-        '#title' => $this->t('Preview JSON'),
-        '#open' => FALSE,
-        'value' => [
-          '#type' => 'html_tag',
-          '#tag' => 'pre',
-          '#value' => json_encode($preview, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR),
-        ],
+    ];
+  }
+
+  /**
+   * Renders the closure as raw JSON in its own tab.
+   *
+   * Symmetric to entity() above. Lives on its own local task so the
+   * "Content graph" tab can stay focused on the visualization while
+   * the raw closure stays available for debugging or copy-paste.
+   *
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The current request.
+   * @param string $entity_type_id
+   *   The entity type ID, injected from the route defaults.
+   *
+   * @return array
+   *   A render array.
+   */
+  public function entityContentJson(Request $request, string $entity_type_id): array {
+    $entity = $request->attributes->get($entity_type_id);
+    if (!$entity instanceof EntityInterface) {
+      throw new NotFoundHttpException();
+    }
+    $this->graphLiveIndexer->indexDependencyClosure($entity);
+    $roots = [[
+      'entity_type' => $entity->getEntityTypeId(),
+      'uuid' => (string) $entity->uuid(),
+    ]];
+    $closure = $this->graphTraversal->dependencyClosure($roots);
+    $preview = [
+      'schema' => 'drupal-content-graph-preview/v1',
+      'roots' => $roots,
+      'entities' => $closure['entities'],
+      'edges' => $closure['edges'],
+      'assets' => [],
+      'missing' => $closure['missing'],
+      'warnings' => [],
+    ];
+    return [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['content-graph-preview']],
+      '#cache' => ['max-age' => 0],
+      'value' => [
+        '#type' => 'html_tag',
+        '#tag' => 'pre',
+        '#attributes' => ['class' => ['content-graph-preview__json-page']],
+        '#value' => json_encode($preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
       ],
     ];
   }

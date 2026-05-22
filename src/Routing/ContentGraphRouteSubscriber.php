@@ -42,7 +42,7 @@ final class ContentGraphRouteSubscriber extends RouteSubscriberBase {
         continue;
       }
       $canonical = $entity_type->getLinkTemplate('canonical');
-      $route = new Route(
+      $graphRoute = new Route(
         $canonical . '/content-graph',
         [
           '_controller' => '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entity',
@@ -63,7 +63,27 @@ final class ContentGraphRouteSubscriber extends RouteSubscriberBase {
           '_admin_route' => TRUE,
         ]
       );
-      $collection->add("entity.{$entity_type_id}.content_graph", $route);
+      $collection->add("entity.{$entity_type_id}.content_graph", $graphRoute);
+
+      $jsonRoute = new Route(
+        $canonical . '/content-json',
+        [
+          '_controller' => '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entityContentJson',
+          '_title' => 'Content JSON',
+          'entity_type_id' => $entity_type_id,
+        ],
+        [
+          '_entity_access' => $entity_type_id . '.view',
+          '_permission' => 'view content graph',
+        ],
+        [
+          'parameters' => [
+            $entity_type_id => ['type' => 'entity:' . $entity_type_id],
+          ],
+          '_admin_route' => TRUE,
+        ]
+      );
+      $collection->add("entity.{$entity_type_id}.content_json", $jsonRoute);
     }
   }
 

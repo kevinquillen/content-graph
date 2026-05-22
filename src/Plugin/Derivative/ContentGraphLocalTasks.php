@@ -51,11 +51,17 @@ final class ContentGraphLocalTasks extends DeriverBase implements ContainerDeriv
       if (!$entity_type->hasLinkTemplate('canonical')) {
         continue;
       }
-      $this->derivatives[$entity_type_id] = $base_plugin_definition + [
+      $this->derivatives[$entity_type_id . '.graph'] = $base_plugin_definition + [
         'title' => $this->t('Content graph'),
         'route_name' => "entity.{$entity_type_id}.content_graph",
         'base_route' => "entity.{$entity_type_id}.canonical",
         'weight' => 30,
+      ];
+      $this->derivatives[$entity_type_id . '.json'] = $base_plugin_definition + [
+        'title' => $this->t('Content JSON'),
+        'route_name' => "entity.{$entity_type_id}.content_json",
+        'base_route' => "entity.{$entity_type_id}.canonical",
+        'weight' => 31,
       ];
     }
     return $this->derivatives;
