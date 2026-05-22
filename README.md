@@ -220,6 +220,41 @@ For heavy exports or imports (thousands of entities), prefer Drush —
 the UI runs in one HTTP request and is bounded by the PHP execution
 time limit.
 
+## Headless API (content_graph_api submodule)
+
+Optional submodule exposing the graph to Next.js, mobile apps, and
+AI/RAG consumers. Enable on the site you want to query, then use:
+
+```bash
+# Closure of a root, access-filtered to what the caller can view
+curl -sS -u alice:secret -H 'Content-Type: application/json' \
+  -d '{"roots":[{"entity_type":"node","uuid":"…"}]}' \
+  https://site.example/api/content-graph/closure
+
+# Immediate neighbors of one entity
+curl -sS -u alice:secret \
+  https://site.example/api/content-graph/entity/node/{uuid}/relations
+```
+
+Per-entity access is enforced for every returned row; redacted rows
+are dropped entirely (no `{hidden:true}` markers — that would leak
+existence) and the response carries a `redacted_count`. ETag headers
+use the visible-entity content_hashes so `If-None-Match` enables
+cheap revalidation for Next.js ISR or CDN caching.
+
+Two permissions:
+
+- **`access content graph api`** — gates the endpoints; per-entity
+  view access still filters each row.
+- **`view all content graph entities`** — bypass per-entity access.
+  Reserved for trusted service accounts (vector-DB indexers, search
+  rebuilders) that need a full view of the projection.
+
+Future commits will add server-side response caching keyed on role
+hash + graph revision, CDN Surrogate-Key emission for tag-based
+purges, and a `/changed` feed for incremental sync. See
+`.plan/content-graph-headless-api.md` for the full design.
+
 ## Per-entity preview
 
 Per-entity preview pages add a "Content graph" tab on supported entities:
