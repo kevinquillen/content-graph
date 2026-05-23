@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_layout_builder\Kernel\Rehydrator;
 
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
+use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\block_content\Entity\BlockContent;
 use Drupal\block_content\Entity\BlockContentType;
 use Drupal\content_graph\Import\EntityMatcherInterface;
@@ -62,7 +65,7 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
   }
 
   /**
-   * inline_block components resolve block_uuid to the real block_content
+   * Inline_block components resolve block_uuid to the real block_content
    * entity's id + revision_id at rehydrate time.
    */
   public function testInlineBlockResolvesAgainstRealStorage(): void {
@@ -178,7 +181,7 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
     $node->set('layout_builder__layout', $rehydrated['values']);
     $node->save();
 
-    $provider = $this->container->get(\Drupal\content_graph\ContentGraphProviderManagerInterface::class)
+    $provider = $this->container->get(ContentGraphProviderManagerInterface::class)
       ->getProviderForEntity($node);
     $payload = $provider->serializeForPackage($node);
     $serializedSections = $payload['fields']['layout_builder__layout']['values'];
@@ -222,6 +225,9 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
     $this->assertNotEmpty($result['warnings']);
   }
 
+  /**
+   *
+   */
   private function createBlock(string $label): BlockContent {
     $block = BlockContent::create([
       'type' => 'hero',
@@ -232,6 +238,9 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
     return $block;
   }
 
+  /**
+   *
+   */
   private function createLandingNode(): Node {
     $author = User::create(['name' => 'rehydrate-' . bin2hex(random_bytes(3)), 'status' => 1]);
     $author->save();
@@ -245,14 +254,17 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
     return $node;
   }
 
+  /**
+   *
+   */
   private function ensureLayoutField(): void {
-    \Drupal\field\Entity\FieldStorageConfig::create([
+    FieldStorageConfig::create([
       'entity_type' => 'node',
       'field_name' => 'layout_builder__layout',
       'type' => 'layout_section',
       'cardinality' => -1,
     ])->save();
-    \Drupal\field\Entity\FieldConfig::create([
+    FieldConfig::create([
       'entity_type' => 'node',
       'bundle' => 'landing',
       'field_name' => 'layout_builder__layout',

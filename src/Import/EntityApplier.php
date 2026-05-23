@@ -315,7 +315,7 @@ final readonly class EntityApplier implements EntityApplierInterface {
   /**
    * Returns the field name used to store an entity type's bundle.
    *
-   * node → `type`, taxonomy_term → `vid`, media/paragraph → `bundle`,
+   * Node → `type`, taxonomy_term → `vid`, media/paragraph → `bundle`,
    * single-bundle types → NULL.
    */
   private function bundleKey(string $entityType): ?string {

@@ -39,6 +39,7 @@ interface ContentPackageBuilderInterface {
    * }
    *   A build report.
    */
+
   /**
    * Optional progress callback signature.
    *
@@ -70,7 +71,7 @@ interface ContentPackageBuilderInterface {
    * @param array{
    *   include_private?: bool,
    *   source_base_url?: string|null,
-   * } $options
+   *   } $options
    *
    * @return array{
    *   manifest: array,
@@ -80,7 +81,7 @@ interface ContentPackageBuilderInterface {
    *     warnings: list<string>,
    *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
    *   },
-   * }
+   *   }
    */
   public function preview(
     array $roots,
@@ -104,7 +105,7 @@ interface ContentPackageBuilderInterface {
    * @param array{
    *   include_private?: bool,
    *   source_base_url?: string|null,
-   * } $options
+   *   } $options
    *
    * @return array
    *   Build report, same shape as build().
@@ -158,7 +159,7 @@ interface ContentPackageBuilderInterface {
    * @param array{
    *   include_private?: bool,
    *   source_base_url?: string|null,
-   * } $options
+   *   } $options
    *
    * @return array{
    *   chunks: list<array{
@@ -169,7 +170,7 @@ interface ContentPackageBuilderInterface {
    *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
    *   }>,
    *   totals: array{entities: int, edges: int, assets: int, warnings: int, skipped: int},
-   * }
+   *   }
    */
   public function buildChunked(
     string $outputDir,

@@ -20,10 +20,16 @@ final readonly class EntityApplierResult {
   ) {
   }
 
+  /**
+   *
+   */
   public static function failure(string $errorMessage, array $warnings = []): self {
     return new self(success: FALSE, errorMessage: $errorMessage, warnings: $warnings);
   }
 
+  /**
+   *
+   */
   public static function success(?string $entityId, array $warnings = []): self {
     return new self(success: TRUE, entityId: $entityId, warnings: $warnings);
   }

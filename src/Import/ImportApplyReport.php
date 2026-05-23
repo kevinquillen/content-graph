@@ -44,6 +44,9 @@ final readonly class ImportApplyReport {
     return $counts;
   }
 
+  /**
+   *
+   */
   public function toArray(): array {
     return [
       'package_uuid' => $this->packageUuid,

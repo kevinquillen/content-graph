@@ -34,7 +34,7 @@ interface RemoteImportClientInterface {
    * @return array{
    *   http_status: int,
    *   report: array,
-   * }
+   *   }
    *   The HTTP status and the decoded ImportApplyReport.
    *
    * @throws \RuntimeException

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Import;
 
+use Drupal\content_graph\Import\ImportPlanItem;
 use Drupal\content_graph\Import\ImportLogInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
 use Drupal\content_graph\Import\PlanItemStatus;
@@ -25,7 +26,6 @@ final class ImportPlannerTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_user',
     'field',
     'filter',
     'node',
@@ -200,7 +200,7 @@ final class ImportPlannerTest extends KernelTestBase {
   /**
    * @param list<\Drupal\content_graph\Import\ImportPlanItem> $items
    */
-  private function findItem(array $items, string $entityType, string $uuid): ?\Drupal\content_graph\Import\ImportPlanItem {
+  private function findItem(array $items, string $entityType, string $uuid): ?ImportPlanItem {
     foreach ($items as $item) {
       if ($item->entityType === $entityType && $item->uuid === $uuid) {
         return $item;

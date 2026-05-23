@@ -39,7 +39,7 @@ interface ContentEntitySerializerInterface {
    *   fields: array<string, mixed>,
    *   translations: list<string>,
    *   warnings: list<string>,
-   * }
+   *   }
    *   Deterministic payload safe to JSON encode.
    */
   public function serialize(ContentEntityInterface $entity): array;

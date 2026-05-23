@@ -200,7 +200,8 @@ final class ZipPackageWriter implements PackageWriterInterface {
       if (!rename($this->tempPath, $this->outputPath)) {
         throw new \RuntimeException(sprintf('Failed to move package into place at %s.', $this->outputPath));
       }
-    } catch (\Throwable $e) {
+    }
+    catch (\Throwable $e) {
       $this->abort();
       throw $e;
     } finally {

@@ -21,7 +21,6 @@ final class ContentGraphQueueWorkerTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_user',
     'field',
     'filter',
     'node',

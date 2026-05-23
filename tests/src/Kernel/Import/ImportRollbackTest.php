@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Import;
 
-use Drupal\content_graph\Import\ApplyItemResult;
 use Drupal\content_graph\Import\EntityApplierInterface;
 use Drupal\content_graph\Import\EntityApplierResult;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlanItem;
-use Drupal\content_graph\Import\PlanItemStatus;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\KernelTests\KernelTestBase;
@@ -29,7 +27,6 @@ final class ImportRollbackTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_user',
     'field',
     'filter',
     'node',
@@ -135,6 +132,9 @@ final readonly class FailingEntityApplier implements EntityApplierInterface {
   ) {
   }
 
+  /**
+   *
+   */
   public function apply(ImportPlanItem $item, array $payload, ?EntityInterface $existing): EntityApplierResult {
     if ($item->entityType === $this->failOnEntityType) {
       return EntityApplierResult::failure('Forced failure for rollback test.');

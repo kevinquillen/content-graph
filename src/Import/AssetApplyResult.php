@@ -28,6 +28,9 @@ final readonly class AssetApplyResult {
     return new self(success: TRUE, targetUri: $targetUri, warnings: $warnings, bytesWritten: $bytesWritten);
   }
 
+  /**
+   *
+   */
   public static function failure(string $errorMessage, array $warnings = []): self {
     return new self(success: FALSE, errorMessage: $errorMessage, warnings: $warnings);
   }

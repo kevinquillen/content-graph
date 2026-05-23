@@ -358,7 +358,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
       'entity_type' => $item->entityType,
       'uuid' => $item->uuid,
       'bundle' => $item->bundle,
-      'label' => null,
+      'label' => NULL,
     ]);
   }
 

@@ -72,7 +72,8 @@ final class ZipPackageReader implements PackageReaderInterface {
       $this->assetsManifest = $this->readOptionalJson('assets.json');
       $this->assetsManifestLoaded = TRUE;
       $this->indexEntries();
-    } catch (\Throwable $e) {
+    }
+    catch (\Throwable $e) {
       $this->close();
       throw $e;
     }
@@ -254,6 +255,9 @@ final class ZipPackageReader implements PackageReaderInterface {
     $this->assetPaths = $assets;
   }
 
+  /**
+   *
+   */
   private function assertOpen(): void {
     if ($this->zip === NULL) {
       throw new \LogicException('Reader is not open; call open($path) first.');

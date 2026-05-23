@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Form;
 
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\ContentEntityInterface;
+use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -171,21 +175,21 @@ final class ContentGraphPromoteForm extends FormBase {
   /**
    * Build action: writes a temp zip and streams it as a download.
    */
-  public function submitBuild(array &$form, FormStateInterface $form_state): \Symfony\Component\HttpFoundation\Response {
+  public function submitBuild(array &$form, FormStateInterface $form_state): Response {
     try {
       [$roots, $entityTypes] = $this->resolveSelection($form_state);
     }
     catch (\InvalidArgumentException $e) {
       $this->messenger()->addError($e->getMessage());
       $form_state->setRebuild(TRUE);
-      return new \Symfony\Component\HttpFoundation\RedirectResponse('/admin/content/content-graph/promote');
+      return new RedirectResponse('/admin/content/content-graph/promote');
     }
 
     $tempPath = $this->fileSystem->tempnam('temporary://', 'cg-package-');
     $tempReal = $this->fileSystem->realpath($tempPath);
     if ($tempReal === FALSE) {
       $this->messenger()->addError($this->t('Failed to allocate temp file for the package.'));
-      return new \Symfony\Component\HttpFoundation\RedirectResponse('/admin/content/content-graph/promote');
+      return new RedirectResponse('/admin/content/content-graph/promote');
     }
 
     $opts = ['include_private' => (bool) $form_state->getValue('include_private')];
@@ -255,7 +259,7 @@ final class ContentGraphPromoteForm extends FormBase {
   private function indexableEntityTypeOptions(): array {
     $out = [];
     foreach ($this->entityTypeManager->getDefinitions() as $id => $definition) {
-      if ($definition->entityClassImplements(\Drupal\Core\Entity\ContentEntityInterface::class)) {
+      if ($definition->entityClassImplements(ContentEntityInterface::class)) {
         $out[$id] = $definition->getLabel() . ' (' . $id . ')';
       }
     }
@@ -289,8 +293,8 @@ final class ContentGraphPromoteForm extends FormBase {
     if (!empty($manifest['requires']['modules'])) {
       $build['requires_modules'] = [
         '#markup' => '<p><strong>' . $this->t('Required modules on target:') . '</strong> '
-          . htmlspecialchars(implode(', ', $manifest['requires']['modules']), ENT_QUOTES, 'UTF-8')
-          . '</p>',
+        . htmlspecialchars(implode(', ', $manifest['requires']['modules']), ENT_QUOTES, 'UTF-8')
+        . '</p>',
       ];
     }
     if (!empty($report['warnings'])) {
@@ -308,7 +312,7 @@ final class ContentGraphPromoteForm extends FormBase {
    */
   private function operatorUuid(): ?string {
     $account = $this->entityTypeManager->getStorage('user')->load($this->currentUser->id());
-    return $account instanceof \Drupal\Core\Entity\EntityInterface ? (string) $account->uuid() : NULL;
+    return $account instanceof EntityInterface ? (string) $account->uuid() : NULL;
   }
 
 }

@@ -202,7 +202,7 @@ final class EntityApplierTest extends KernelTestBase {
   }
 
   /**
-   * user_stub flag forces status=0 on the new user.
+   * User_stub flag forces status=0 on the new user.
    */
   public function testUserStubLandsBlocked(): void {
     $uuid = '44444444-4444-4444-8444-444444444444';

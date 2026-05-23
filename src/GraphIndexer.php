@@ -51,12 +51,12 @@ final class GraphIndexer implements GraphIndexerInterface {
    *   The file system service, used to resolve stream wrapper URIs.
    */
   public function __construct(
-    private readonly GraphDatabaseInterface               $database,
-    private readonly GraphNormalizer                      $normalizer,
-    private readonly EntityTypeManagerInterface           $entityTypeManager,
-    private readonly TimeInterface                        $time,
+    private readonly GraphDatabaseInterface $database,
+    private readonly GraphNormalizer $normalizer,
+    private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly TimeInterface $time,
     private readonly ContentGraphProviderManagerInterface $providerManager,
-    private readonly FileSystemInterface                  $fileSystem,
+    private readonly FileSystemInterface $fileSystem,
   ) {
   }
 

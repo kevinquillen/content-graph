@@ -29,7 +29,7 @@ interface StructuralDependencyCollectorInterface {
    *   modules: list<string>,
    *   bundles: list<array{entity_type: string, bundle: string}>,
    *   fields: list<array{entity_type: string, bundle: string, field: string, type: string}>,
-   * }
+   *   }
    *   Modules and tuples sorted deterministically for stable manifests.
    */
   public function collect(iterable $entities): array;
@@ -50,7 +50,7 @@ interface StructuralDependencyCollectorInterface {
    * + types), not the entity itself, so memory stays bounded by the source
    * site's schema regardless of entity count.
    */
-  public function addEntity(\Drupal\Core\Entity\ContentEntityInterface $entity): void;
+  public function addEntity(ContentEntityInterface $entity): void;
 
   /**
    * Finalizes the accumulation into a requires block.
@@ -62,7 +62,7 @@ interface StructuralDependencyCollectorInterface {
    *   modules: list<string>,
    *   bundles: list<array{entity_type: string, bundle: string}>,
    *   fields: list<array{entity_type: string, bundle: string, field: string, type: string}>,
-   * }
+   *   }
    */
   public function finalize(): array;
 

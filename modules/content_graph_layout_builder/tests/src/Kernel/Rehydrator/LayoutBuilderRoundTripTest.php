@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_layout_builder\Kernel\Rehydrator;
 
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\block_content\Entity\BlockContent;
 use Drupal\block_content\Entity\BlockContentType;
 use Drupal\content_graph\Import\ImportApplierInterface;
@@ -34,7 +36,6 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
     'block_content',
     'content_graph',
     'content_graph_layout_builder',
-    'content_graph_user',
     'field',
     'filter',
     'layout_builder',
@@ -391,11 +392,17 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
     }
   }
 
+  /**
+   *
+   */
   private function loadByUuid(string $entityType, string $uuid) {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
     return reset($matches);
   }
 
+  /**
+   *
+   */
   private function revisionIdsOf(string $entityType, string $uuid): array {
     $storage = $this->container->get('entity_type.manager')->getStorage($entityType);
     $ids = $storage->getQuery()
@@ -407,6 +414,9 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
     return array_map('intval', array_keys($ids));
   }
 
+  /**
+   *
+   */
   private function inlineComponent(string $uuid, BlockContent $block, string $region, int $weight): SectionComponent {
     $component = new SectionComponent($uuid, $region, [
       'id' => 'inline_block:' . $block->bundle(),
@@ -419,14 +429,17 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
     return $component;
   }
 
+  /**
+   *
+   */
   private function ensureLayoutField(): void {
-    \Drupal\field\Entity\FieldStorageConfig::create([
+    FieldStorageConfig::create([
       'entity_type' => 'node',
       'field_name' => 'layout_builder__layout',
       'type' => 'layout_section',
       'cardinality' => -1,
     ])->save();
-    \Drupal\field\Entity\FieldConfig::create([
+    FieldConfig::create([
       'entity_type' => 'node',
       'bundle' => 'landing',
       'field_name' => 'layout_builder__layout',

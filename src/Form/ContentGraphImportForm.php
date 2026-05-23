@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Form;
 
+use Drupal\content_graph\Import\ImportApplyReport;
+use Drupal\content_graph\Import\ImportPlan;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -96,10 +98,10 @@ final class ContentGraphImportForm extends FormBase {
       '#value' => $this->t('Apply package'),
       '#submit' => ['::submitApply'],
       // Disabled until a plan has been previewed and is apply-safe.
-      '#disabled' => !($plan instanceof \Drupal\content_graph\Import\ImportPlan && $plan->canApply()),
+      '#disabled' => !($plan instanceof ImportPlan && $plan->canApply()),
     ];
 
-    if ($plan instanceof \Drupal\content_graph\Import\ImportPlan) {
+    if ($plan instanceof ImportPlan) {
       $form['plan'] = $this->renderPlan($plan);
     }
     if ($report = $form_state->get('report')) {
@@ -161,7 +163,7 @@ final class ContentGraphImportForm extends FormBase {
       $this->messenger()->addError($this->t('Upload a package first.'));
       return NULL;
     }
-    $file = File::load($fid);
+    $file = $this->entityTypeManager->getStorage('file')->load($fid);
     if (!$file instanceof File) {
       $this->messenger()->addError($this->t('Uploaded file could not be loaded.'));
       return NULL;
@@ -177,7 +179,7 @@ final class ContentGraphImportForm extends FormBase {
   /**
    * Renders the plan summary.
    */
-  private function renderPlan(\Drupal\content_graph\Import\ImportPlan $plan): array {
+  private function renderPlan(ImportPlan $plan): array {
     $rows = [];
     foreach ($plan->countsByStatus() as $status => $count) {
       $rows[] = [$status, $count];
@@ -189,8 +191,8 @@ final class ContentGraphImportForm extends FormBase {
     ];
     $build['summary'] = [
       '#markup' => '<p><strong>'
-        . $this->t('Apply-safe: @s', ['@s' => $plan->canApply() ? 'yes' : 'no'])
-        . '</strong></p>',
+      . $this->t('Apply-safe: @s', ['@s' => $plan->canApply() ? 'yes' : 'no'])
+      . '</strong></p>',
     ];
     $build['counts'] = [
       '#type' => 'table',
@@ -218,7 +220,7 @@ final class ContentGraphImportForm extends FormBase {
   /**
    * Renders an apply report.
    */
-  private function renderReport(\Drupal\content_graph\Import\ImportApplyReport $report): array {
+  private function renderReport(ImportApplyReport $report): array {
     $counts = $report->countsBySuccess();
     $build = [
       '#type' => 'details',
@@ -241,8 +243,8 @@ final class ContentGraphImportForm extends FormBase {
     if ($report->abortReason !== NULL) {
       $build['abort'] = [
         '#markup' => '<p><strong>' . $this->t('Abort reason:') . '</strong> '
-          . htmlspecialchars($report->abortReason, ENT_QUOTES, 'UTF-8')
-          . '</p>',
+        . htmlspecialchars($report->abortReason, ENT_QUOTES, 'UTF-8')
+        . '</p>',
       ];
     }
     if ($report->warnings !== []) {

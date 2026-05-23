@@ -2,10 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_user\Plugin\ContentGraphProvider;
+namespace Drupal\content_graph\Plugin\ContentGraphProvider;
 
 use Drupal\content_graph\Attribute\ContentGraphProvider;
-use Drupal\content_graph\Plugin\ContentGraphProvider\DefaultEntityProvider;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 
@@ -19,6 +18,11 @@ use Drupal\Core\StringTranslation\TranslatableMarkup;
  * package cannot exfiltrate credentials or quietly grant privileges on
  * the target. The importer is responsible for landing stubs blocked
  * until an administrator activates them.
+ *
+ * Ships in the main module because user references appear on every
+ * content entity (uid, revision_uid) and the scrubbing must always
+ * apply — a disabled provider would let unredacted user payloads
+ * cross the wire.
  */
 #[ContentGraphProvider(
   id: 'user',

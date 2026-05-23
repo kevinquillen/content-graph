@@ -23,6 +23,9 @@ final readonly class ApplyItemResult {
   ) {
   }
 
+  /**
+   *
+   */
   public function toArray(): array {
     return [
       'entity_type' => $this->entityType,

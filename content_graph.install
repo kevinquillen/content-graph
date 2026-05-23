@@ -28,6 +28,16 @@ function content_graph_install(): void {
       $connection->schema()->createTable($table, $definition);
     }
   }
+
+  // The main module ships providers for every building-block entity
+  // type (node, file, user, media, taxonomy_term). Backfill is left
+  // to the operator rather than run synchronously here because on
+  // large sites it can pin the install request long enough to time
+  // out, and a failure mid-backfill leaves the projection half-
+  // populated.
+  \Drupal::messenger()->addStatus(t(
+    'Content Graph is installed. To index existing content run: <code>drush content-graph:rebuild</code>',
+  ));
 }
 
 /**

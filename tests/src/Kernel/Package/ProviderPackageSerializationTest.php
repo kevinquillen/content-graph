@@ -22,7 +22,6 @@ final class ProviderPackageSerializationTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_user',
     'field',
     'filter',
     'node',

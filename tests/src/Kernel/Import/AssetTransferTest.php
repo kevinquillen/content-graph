@@ -22,8 +22,6 @@ final class AssetTransferTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_file',
-    'content_graph_user',
     'field',
     'file',
     'filter',

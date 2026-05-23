@@ -21,7 +21,7 @@ use PHPUnit\Framework\Attributes\Group;
 final class LayoutSectionRehydratorTest extends UnitTestCase {
 
   /**
-   * supportsFieldType returns TRUE only for layout_section.
+   * SupportsFieldType returns TRUE only for layout_section.
    */
   public function testSupportsFieldType(): void {
     $rehydrator = $this->buildRehydrator();
@@ -37,7 +37,7 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
   // against real block_content storage.
 
   /**
-   * block_content:UUID components pass through unchanged.
+   * Block_content:UUID components pass through unchanged.
    */
   public function testBlockContentReusableComponentPassesThrough(): void {
     $matcher = $this->createMock(EntityMatcherInterface::class);
@@ -71,7 +71,7 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
   }
 
   /**
-   * field_block and views_block components pass through.
+   * Field_block and views_block components pass through.
    */
   public function testFieldBlockAndViewsBlockPassThrough(): void {
     $matcher = $this->createMock(EntityMatcherInterface::class);
@@ -221,6 +221,9 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
     $this->assertSame(2, $components['b']->getWeight());
   }
 
+  /**
+   *
+   */
   private function sectionPayload(string $layoutId, array $components, array $layoutSettings = []): array {
     return [
       'layout_id' => $layoutId,
@@ -229,6 +232,9 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
     ];
   }
 
+  /**
+   *
+   */
   private function inlineBlockComponent(string $uuid, string $blockUuid, array $extraConfig = []): array {
     return [
       'uuid' => $uuid,
@@ -243,6 +249,9 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
     ];
   }
 
+  /**
+   *
+   */
   private function buildRehydrator(): LayoutSectionRehydrator {
     return new LayoutSectionRehydrator($this->createMock(EntityMatcherInterface::class));
   }

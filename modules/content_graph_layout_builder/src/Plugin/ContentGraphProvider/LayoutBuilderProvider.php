@@ -87,7 +87,7 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
     $sourceRevisionId = method_exists($entity, 'getRevisionId') ? $entity->getRevisionId() : NULL;
     $delta = 0;
     foreach ($this->layoutFields($entity) as $fieldName => $sections) {
-      foreach ($sections as $sectionDelta => $section) {
+      foreach ($sections as $section) {
         foreach ($section->getComponents() as $component) {
           $edge = $this->edgeForComponent(
             entity: $entity,

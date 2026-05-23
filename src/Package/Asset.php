@@ -46,7 +46,7 @@ final readonly class Asset {
    *   mime: string,
    *   filename: string,
    *   uri: string,
-   * }
+   *   }
    */
   public function toManifestRow(): array {
     return [

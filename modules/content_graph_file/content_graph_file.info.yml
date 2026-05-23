@@ -1,8 +1,0 @@
-name: Content Graph File
-type: module
-description: Adds file entity support to Content Graph.
-package: Content
-core_version_requirement: ^10.2 || ^11 || ^12
-dependencies:
-  - content_graph:content_graph
-  - drupal:file

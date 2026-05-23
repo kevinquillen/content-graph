@@ -26,7 +26,7 @@ interface AssetCollectorInterface {
    * @return array{
    *   assets: list<\Drupal\content_graph\Package\Asset>,
    *   warnings: list<string>,
-   * }
+   *   }
    */
   public function collect(iterable $files, bool $includePrivate = FALSE): array;
 
