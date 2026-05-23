@@ -223,8 +223,13 @@ function content_graph_update_9001(): void {
 
 /**
  * Adds the content_graph_layout_cache table.
+ *
+ * First update under the Drupal 10+ numbering convention
+ * (XYYZZ — X=core major, YY=schema revision, ZZ=sequence). The
+ * earlier 9001 update predates this convention; new updates from
+ * here on use 1xxxx.
  */
-function content_graph_update_9002(): void {
+function content_graph_update_10001(): void {
   try {
     $connection = Database::getConnection('default', 'content_graph');
   }
