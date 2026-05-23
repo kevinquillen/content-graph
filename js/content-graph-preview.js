@@ -159,12 +159,17 @@
 
     const cachedPositions = graph.cachedPositions || null;
     const layoutHash = graph.layoutHash || null;
+    // Padding here is the gap (in pixels) between the outermost nodes
+    // and the canvas edge after fit(). Kept small so the graph fills
+    // the viewport instead of sitting in the middle with empty
+    // margins, but big enough that node labels don't clip.
+    const fitPadding = 30;
     const useBreadthFirst = elements.filter((el) => !el.data.source).length > 30;
     const computedLayout = useBreadthFirst
       ? {
           name: 'breadthfirst',
           animate: false,
-          padding: 100,
+          padding: fitPadding,
           spacingFactor: 3.2,
           directed: true,
           fit: true,
@@ -172,7 +177,7 @@
       : {
           name: 'cose',
           animate: false,
-          padding: 100,
+          padding: fitPadding,
           // Pushed hard to keep connected nodes visibly apart. Combined
           // with cy.fit() after layoutstop, the result fills the canvas
           // and labels are readable without zooming.
@@ -195,7 +200,7 @@
           name: 'preset',
           positions: (node) => cachedPositions[node.id()] || { x: 0, y: 0 },
           fit: true,
-          padding: 100,
+          padding: fitPadding,
         }
       : computedLayout;
 
@@ -303,8 +308,21 @@
       layoutConfig: computedLayout,
       layoutHash,
       cachedPositions,
+      fitPadding,
     };
     graphStates.set(element, state);
+
+    // Re-fit whenever the container changes size (browser resize, the
+    // user dragging the resize handle on the graph wrapper, etc.).
+    // Without this the graph stays at the zoom level chosen at first
+    // paint and ends up with empty margins or clipping after a resize.
+    const onResize = () => {
+      if (state.cy && !state.cy.destroyed()) {
+        state.cy.fit(undefined, state.fitPadding);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    state.onResize = onResize;
 
     // First-paint only: when the layout was computed (not preset from
     // cache), persist the positions for the next visitor so the same
@@ -600,6 +618,11 @@
     state.visibleNodeIds = next;
 
     next.forEach((id) => refreshHiddenAffordance(state, id));
+
+    // After the node/edge set changes, the bounding box of the graph
+    // is different — re-fit so the new content fills the canvas
+    // instead of inheriting the prior zoom level.
+    state.cy.fit(undefined, state.fitPadding);
   }
 
   /**
