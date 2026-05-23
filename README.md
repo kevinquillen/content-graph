@@ -37,13 +37,14 @@ questions for one entity type:
 
 Providers ship in submodules so sites only pay for what they need:
 
-| Submodule                | Entity type    | Plugin ID    |
-|--------------------------|----------------|--------------|
-| `content_graph`          | `node` (built-in) | `default_entity` |
-| `content_graph_file`     | `file`         | `file_asset` |
-| `content_graph_media`    | `media`        | `media`      |
-| `content_graph_taxonomy` | `taxonomy_term`| `taxonomy`   |
-| `content_graph_user`     | `user`         | `user`       |
+| Submodule                       | Entity type       | Plugin ID         | Notes |
+|---------------------------------|-------------------|-------------------|-------|
+| `content_graph`                 | `node` (built-in) | `default_entity`  | Default fallback for any unclaimed entity type. |
+| `content_graph_file`            | `file`            | `file_asset`      | |
+| `content_graph_media`           | `media`           | `media`           | |
+| `content_graph_taxonomy`        | `taxonomy_term`   | `taxonomy`        | |
+| `content_graph_user`            | `user`            | `user`            | Strips secrets on serialize; lands blocked on import. |
+| `content_graph_layout_builder`  | (cross-cutting)   | `layout_builder`  | Indexes inline blocks + block_content references inside `layout_section` fields. Ships a matching field rehydrator — see below. |
 
 Enabling a provider submodule on an existing site runs a backfill in its
 install hook (see `_content_graph_backfill_entity_type()`) so the projection
@@ -66,6 +67,41 @@ Edges targeting **config entity types** (user roles, vocabularies, view
 modes, etc.) are intentionally dropped at insert time in
 `GraphIndexer::indexEntity()` — they belong to config deployment, not
 content packaging.
+
+`GraphLiveIndexer::walk()` follows whatever edges the matched provider
+returns from `discoverEdges()`. New field types (layout_section,
+eventually paragraphs, canvas) get indexed at preview time automatically
+as soon as their provider plugin is registered — no changes to the live
+indexer or queue worker are required.
+
+### Field rehydrators (import side)
+
+Providers handle the export side: traversal, normalization, and
+package serialization. The import side has a symmetric extension point
+keyed by **field type** rather than entity type: a single
+`layout_section` rehydrator handles layouts on nodes, media, or any
+custom entity, and a future paragraphs rehydrator will handle
+`entity_reference_revisions` everywhere it appears.
+
+```php
+interface FieldRehydratorInterface {
+  public function supportsFieldType(string $fieldType): bool;
+  /** @return array{values: array, warnings: list<string>} */
+  public function rehydrate(string $fieldName, array $packagedValues): array;
+}
+```
+
+Register tagged services with `content_graph.field_rehydrator`. The
+`EntityApplier` consults the `FieldRehydratorRegistry` before falling
+through to the generic reference/scalar logic, so each rehydrator only
+sees the field types it claims.
+
+The Layout Builder submodule ships `LayoutSectionRehydrator` as the
+reference implementation. It walks packaged sections back into
+`Section` + `SectionComponent` value objects, resolves inline-block
+`block_uuid` → local `block_id`/`block_revision_id` via the
+`EntityMatcher`, and degrades gracefully on missing or unknown block
+plugin ids.
 
 ## Commands
 
@@ -197,11 +233,11 @@ extracts them through three safety nets:
    on a target with no private wrapper rather than landing in an
    unexpected scheme.
 
-**Known V1 limitations:**
-
-- No automatic rollback on partial failure: a failed apply leaves
-  earlier successes in place. Re-running after fixing the cause picks
-  up where it stopped via `skip_identical`.
+The applier wraps the entire closure in a database transaction.
+A failure mid-apply automatically rolls back every entity write
+**and** restores any asset bytes touched up to that point — partial
+state is never persisted. Pass `--no-rollback` to keep partial state
+when debugging.
 
 ## Admin UI
 
@@ -265,10 +301,38 @@ Per-entity preview pages add a "Content graph" tab on supported entities:
 - `/taxonomy/term/{taxonomy_term}/content-graph`
 - `/file/{file}/content-graph`
 
-The preview controller renders the closure via Cytoscape (or an SVG
-fallback). Clicking a node fetches its JSON from
-`/admin/content/content-graph/entity/{entity_type}/{uuid}/json` and renders
-it in a side panel.
+The preview page renders a small HTML shell; the closure JSON is fetched
+asynchronously (`GET /admin/content/content-graph/closure/{entity_type}/{uuid}/graph.json`)
+so the page itself stays tiny and the browser can revalidate via ETag.
+
+Rendering uses Cytoscape (or an SVG fallback when cytoscape.js is
+unavailable). The graph renderer applies three optimizations for large
+closures:
+
+- **Depth-bounded initial render.** Only the root + 1 hop draws on
+  first paint. Nodes with hidden downstream neighbors carry a
+  `(+N)` label and a doubled border; the JSON panel grows an "Expand
+  connections" button that reveals the next hop in place, and a
+  matching "Collapse connections" button when the node is expanded.
+  Adjacency is **directed (outgoing only)** so expanding a hub
+  entity (e.g. an author referenced by every page on the site)
+  surfaces only its outgoing dependencies — not everything that
+  points at it.
+- **Persistent layout cache.** Computed node positions are stored in
+  `content_graph_layout_cache` keyed by the closure's content_hash
+  digest. On a cache hit the renderer uses cytoscape's `preset`
+  layout and skips the force-directed pass entirely. Any entity
+  mutation invalidates the cache for free because the hash changes.
+- **Lazy JSON panel.** Clicking a node fetches its JSON from
+  `/admin/content/content-graph/entity/{entity_type}/{uuid}/json`.
+  An `AbortController` cancels in-flight requests when the user
+  clicks a different node, so a slow earlier fetch can never
+  overwrite a later click's panel.
+
+Inline (non-reusable) `block_content` entities deliberately have
+no "View graph from here" link — Drupal core's access handler
+denies view access on their canonical route, so following would
+land on a 403. The panel hides the affordance instead.
 
 A bulk preview form lives at `/admin/content/content-graph` for selecting
 arbitrary roots.
@@ -303,20 +367,37 @@ vendor/bin/phpunit -c docroot/core/phpunit.xml.dist \
   docroot/modules/custom/content_graph/tests/src/Kernel
 ```
 
-Kernel coverage:
+Kernel coverage (selection — full list under `tests/src/Kernel/`):
 
 - `ContentGraphEndToEndTest` — full lifecycle: index → edges → traversal →
   revision-aware closure → delete → preview determinism
-- `ContentGraphLiveIndexerTest` — preview-time recursive indexing
+- `ContentGraphLiveIndexerTest` — preview-time recursive indexing via
+  provider edges
 - `ContentGraphQueueWorkerTest` — entity hook → queue → worker → projection
+- `Import/EntityApplierTest` — create / create_revision / skip_identical
+- `Import/ImportApplierTest` — full apply pipeline, revision-on-existing
+  target, idempotent reapply
+- `Import/ImportRollbackTest` — automatic rollback on partial failure
+- Submodule kernel suites under
+  `modules/content_graph_layout_builder/tests/` cover the LB provider
+  + rehydrator + full round-trip (export → wipe → import → assert layout).
 
-## What this is not (yet)
+## Roadmap
 
-Phase 2 (`.plan/content-graph-promotion.md`) adds the package
-export/import workflow: manifest, graph.json, assets by sha256, dry-run
-import planner, conflict reporter, and the matching admin UI. The
-`content_graph_snapshot` table is created in v1 so Phase 2 doesn't need a
-schema update.
+Designs for the next slices of work live in `.plan/` at the project
+root:
 
-Phase 3A adds the Canvas provider. Phase 5 adds providers for Paragraphs,
-Layout Builder, Redirect, Pathauto, Menu Link Content, and Commerce.
+- `content-graph-async-import.md` — async + queue-based remote imports
+  with status polling. Motivates the "Send to Staging" Views bulk
+  action; introduces a typed-message + dispatcher/consumer glue layer
+  for eventual Symfony Messenger migration.
+- `content-graph-neo4j-sync.md` — `content_graph_neo4j` submodule that
+  mirrors the projection to Neo4j via the `laudis/neo4j-php-client`
+  PHP client (not a Drupal database driver). Unlocks Cypher analytics
+  and a cross-CMS migration bridge.
+- `content-graph-headless-api.md` — server-side response caching,
+  CDN Surrogate-Key emission, and a `/changed` feed for the headless
+  API submodule.
+
+Upcoming provider work (not yet planned, follow the LB pattern):
+Paragraphs, Canvas, Menu Link Content, Redirect, Pathauto, Commerce.
