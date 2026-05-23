@@ -52,7 +52,7 @@ final class GraphAccessWrapper {
    *   missing: list<array>,
    *   cycles: list<array>,
    *   redacted_count: int,
-   * }
+   *   }
    */
   public function filterClosure(array $closure, AccountInterface $account): array {
     if ($this->hasBypass($account)) {

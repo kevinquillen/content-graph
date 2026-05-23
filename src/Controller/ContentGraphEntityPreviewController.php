@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Controller;
 
+use Drupal\Core\Url;
+use Drupal\layout_builder\Section;
+use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphNormalizer;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\content_graph\LayoutPositionCache;
 use Drupal\content_graph\SensitiveFieldRedactor;
+use Drupal\Core\Entity\EntityRepositoryInterface;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -45,6 +49,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     private readonly GraphNormalizer $graphNormalizer,
     private readonly SensitiveFieldRedactor $redactor,
     private readonly LayoutPositionCache $layoutCache,
+    private readonly EntityRepositoryInterface $entityRepository,
   ) {
   }
 
@@ -65,6 +70,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       $container->get('content_graph.normalizer'),
       $container->get('content_graph.sensitive_field_redactor'),
       $container->get('content_graph.layout_position_cache'),
+      $container->get('entity.repository'),
     );
   }
 
@@ -192,7 +198,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         // Fall through to the per-uuid loader.
       }
     }
-    return \Drupal::service('entity.repository')->loadEntityByUuid($entity_type, $uuid);
+    return $this->entityRepository->loadEntityByUuid($entity_type, $uuid);
   }
 
   /**
@@ -270,15 +276,15 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
    *
    * @return list<array<string, mixed>>
    */
-  private function readableLayoutSection(\Drupal\Core\Field\FieldItemListInterface $items): array {
-    if (!class_exists(\Drupal\layout_builder\Section::class)) {
+  private function readableLayoutSection(FieldItemListInterface $items): array {
+    if (!class_exists(Section::class)) {
       return [];
     }
     $sections = [];
     foreach ($items as $item) {
       $value = $item->getValue();
       $section = $value['section'] ?? NULL;
-      if (!$section instanceof \Drupal\layout_builder\Section) {
+      if (!$section instanceof Section) {
         continue;
       }
       $components = [];
@@ -315,7 +321,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     // site) is fetched lazily by the JS so the page itself stays small
     // and the live-indexer walk happens against the JSON endpoint
     // where the browser ETag short-circuits subsequent loads.
-    $closureUrl = \Drupal\Core\Url::fromRoute(
+    $closureUrl = Url::fromRoute(
       'content_graph.entity_closure_graph_json',
       [
         'entity_type' => $entity->getEntityTypeId(),
@@ -377,7 +383,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       throw new NotFoundHttpException();
     }
     // Lazy-load the same way the graph tab does: empty <pre> + URL.
-    $closureUrl = \Drupal\Core\Url::fromRoute(
+    $closureUrl = Url::fromRoute(
       'content_graph.entity_closure_raw_json',
       [
         'entity_type' => $entity->getEntityTypeId(),
@@ -464,7 +470,8 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     $roots = [[
       'entity_type' => $entity->getEntityTypeId(),
       'uuid' => (string) $entity->uuid(),
-    ]];
+    ],
+    ];
     $closure = $this->graphTraversal->dependencyClosure($roots);
     $preview = [
       'schema' => 'drupal-content-graph-preview/v1',
@@ -661,7 +668,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       return NULL;
     }
     try {
-      return \Drupal\Core\Url::fromRoute(
+      return Url::fromRoute(
         "entity.{$entityType}.content_graph",
         [$entityType => $drupalId],
       )->toString();

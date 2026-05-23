@@ -272,6 +272,9 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
       : NULL;
   }
 
+  /**
+   *
+   */
   private function revisionLog(ContentEntityInterface $entity): ?string {
     if (!$entity->hasField('revision_log_message') && !$entity->hasField('revision_log')) {
       return NULL;
@@ -307,6 +310,9 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
     return is_string($value) && $value !== '' ? $value : NULL;
   }
 
+  /**
+   *
+   */
   private function timestamp(ContentEntityInterface $entity, string $field): ?int {
     if (!$entity->hasField($field)) {
       return NULL;

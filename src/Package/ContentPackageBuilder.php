@@ -19,7 +19,7 @@ use Drupal\file\FileInterface;
 /**
  * Default orchestrator for promotion package creation.
  *
- * build() streams entities through the writer one at a time: each closure
+ * Build() streams entities through the writer one at a time: each closure
  * row is loaded, serialized via its provider, written to the zip, and
  * discarded before the next iteration. Peak memory holds one payload at a
  * time plus the closure metadata, not every payload simultaneously.
@@ -358,7 +358,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    *   skipped: array{entity_type: string, uuid: string, reason: string}|null,
    *   warnings: list<string>,
    *   file: \Drupal\file\FileInterface|null,
-   * }
+   *   }
    */
   private function processLoadedEntityForPreview(array $row, ?EntityInterface $entity): array {
     $entityType = (string) $row['entity_type'];
@@ -505,7 +505,8 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
       );
       $this->writer->writeManifest($manifest);
       $this->writer->close();
-    } catch (\Throwable $e) {
+    }
+    catch (\Throwable $e) {
       $this->writer->abort();
       throw $e;
     }
@@ -620,7 +621,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    *   skipped: array{entity_type: string, uuid: string, reason: string}|null,
    *   warnings: list<string>,
    *   file: \Drupal\file\FileInterface|null,
-   * }
+   *   }
    */
   private function processLoadedEntity(array $row, ?EntityInterface $entity): array {
     $entityType = (string) $row['entity_type'];
@@ -675,7 +676,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    *     warnings: list<string>,
    *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
    *   },
-   * }
+   *   }
    */
   private function assembleForPreview(array $roots, ?string $operatorUuid, array $options): array {
     $packageUuid = $this->uuidGenerator->generate();

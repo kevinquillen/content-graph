@@ -17,7 +17,7 @@ use PHPUnit\Framework\Attributes\Group;
 final class ImportPlanTest extends UnitTestCase {
 
   /**
-   * canApply() requires valid package, passing preflight, and no blocking items.
+   * CanApply() requires valid package, passing preflight, and no blocking items.
    */
   public function testCanApplyRequiresAllInputsClean(): void {
     $okValidation = ['valid' => TRUE, 'errors' => [], 'warnings' => []];
@@ -48,7 +48,7 @@ final class ImportPlanTest extends UnitTestCase {
   }
 
   /**
-   * countsByStatus returns sorted, accurate counts per status value.
+   * CountsByStatus returns sorted, accurate counts per status value.
    */
   public function testCountsByStatusAggregatesItems(): void {
     $plan = new ImportPlan('pkg', [

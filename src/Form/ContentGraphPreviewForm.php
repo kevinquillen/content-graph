@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Form;
 
+use Drupal\Core\Url;
 use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -318,7 +319,7 @@ final class ContentGraphPreviewForm extends FormBase {
       return NULL;
     }
     try {
-      return \Drupal\Core\Url::fromRoute(
+      return Url::fromRoute(
         "entity.{$entityType}.content_graph",
         [$entityType => $drupalId],
       )->toString();

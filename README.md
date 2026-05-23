@@ -35,24 +35,36 @@ questions for one entity type:
 - `normalize()` — scalar payload contributed to the content hash
 - `discoverEdges()` — outgoing references this entity declares
 
-Providers ship in submodules so sites only pay for what they need:
+The main module ships providers for every building-block entity type
+so a fresh install can package and import content without enabling
+anything else. Submodules exist only for specialized domain field
+types that bring their own module dependencies or layered behavior.
 
-| Submodule                       | Entity type       | Plugin ID         | Notes |
-|---------------------------------|-------------------|-------------------|-------|
-| `content_graph`                 | `node` (built-in) | `default_entity`  | Default fallback for any unclaimed entity type. |
-| `content_graph_file`            | `file`            | `file_asset`      | |
-| `content_graph_media`           | `media`           | `media`           | |
-| `content_graph_taxonomy`        | `taxonomy_term`   | `taxonomy`        | |
-| `content_graph_user`            | `user`            | `user`            | Strips secrets on serialize; lands blocked on import. |
-| `content_graph_layout_builder`  | (cross-cutting)   | `layout_builder`  | Indexes inline blocks + block_content references inside `layout_section` fields. Ships a matching field rehydrator — see below. |
+**Built-in providers (main module):**
 
-Enabling a provider submodule on an existing site runs a backfill in its
-install hook (see `_content_graph_backfill_entity_type()`) so the projection
-is populated immediately.
+| Plugin ID         | Entity type     | Notes |
+|-------------------|-----------------|-------|
+| `default_entity`  | (catch-all)     | Fallback for any unclaimed content entity, priority `-100`. |
+| `file_asset`      | `file`          | Asset byte handling via the package builder. |
+| `user`            | `user`          | Strips passwords/roles/login data; lands as blocked stub on import. |
+| `media`           | `media`         | Dormant when core media isn't installed. |
+| `taxonomy`        | `taxonomy_term` | Dormant when core taxonomy isn't installed. |
+
+**Opt-in submodules:**
+
+| Submodule                       | Plugin ID         | Notes |
+|---------------------------------|-------------------|-------|
+| `content_graph_layout_builder`  | `layout_builder`  | Indexes inline blocks + `block_content` references inside `layout_section` fields. Ships a matching field rehydrator — see below. |
+
+Future opt-in submodules planned for the same pattern: Paragraphs,
+Canvas, Menu Link Content, Redirect, Pathauto, Commerce.
 
 To add support for a new entity type, create a plugin class with the
 `#[ContentGraphProvider]` attribute and either implement
 `ContentGraphProviderInterface` directly or extend `DefaultEntityProvider`.
+Bundle it inside an opt-in submodule when the entity type comes from
+an outside contrib module; ship it inside the main module only for
+core building blocks.
 
 ### What is captured
 

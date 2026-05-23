@@ -24,7 +24,6 @@ final class PackageValidatorTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_user',
     'field',
     'filter',
     'node',
@@ -149,7 +148,7 @@ final class PackageValidatorTest extends KernelTestBase {
       $bad = json_encode([
         'entity_type' => 'node',
         'uuid' => 'abc',
-        // bundle deliberately omitted
+        // Bundle deliberately omitted.
       ]);
       $zip->deleteName($target);
       $zip->addFromString($target, $bad);

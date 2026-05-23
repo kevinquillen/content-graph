@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Package;
 
+use Drupal\content_graph\Package\Asset;
+use Drupal\content_graph\Package\PackageWriterInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\KernelTests\KernelTestBase;
@@ -23,7 +25,6 @@ final class ZipPackageReaderTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_user',
     'field',
     'filter',
     'node',
@@ -127,7 +128,7 @@ final class ZipPackageReaderTest extends KernelTestBase {
    * Reader extracts asset bytes to disk.
    */
   public function testExtractsAssetBytesToDisk(): void {
-    $writer = $this->container->get(\Drupal\content_graph\Package\PackageWriterInterface::class);
+    $writer = $this->container->get(PackageWriterInterface::class);
     $output = tempnam(sys_get_temp_dir(), 'cg-asset-read-') . '.zip';
     if (file_exists($output)) {
       unlink($output);
@@ -136,7 +137,7 @@ final class ZipPackageReaderTest extends KernelTestBase {
     $bytes = 'asset bytes for reader test';
     file_put_contents($assetSrc, $bytes);
     $assetHash = hash('sha256', $bytes);
-    $asset = new \Drupal\content_graph\Package\Asset(
+    $asset = new Asset(
       fileUuid: 'file-uuid-1',
       sha256: $assetHash,
       size: strlen($bytes),
@@ -176,7 +177,7 @@ final class ZipPackageReaderTest extends KernelTestBase {
   }
 
   /**
-   * open() on a nonexistent file fails loudly.
+   * Open() on a nonexistent file fails loudly.
    */
   public function testOpenMissingFileThrows(): void {
     $reader = $this->container->get(PackageReaderInterface::class);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Package;
 
+use Drupal\language\Entity\ConfigurableLanguage;
 use Drupal\content_graph\Package\ContentEntitySerializer;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\SensitiveFieldRedactor;
@@ -135,7 +136,7 @@ final class ContentEntitySerializerTest extends KernelTestBase {
     // a translation on the node.
     \Drupal::service('language_manager');
     $this->container->get('module_installer')->install(['language']);
-    \Drupal\language\Entity\ConfigurableLanguage::createFromLangcode('fr')->save();
+    ConfigurableLanguage::createFromLangcode('fr')->save();
     $node = Node::load($node->id());
     if (!$node->hasTranslation('fr')) {
       $node->addTranslation('fr', ['title' => 'titre français'])->save();

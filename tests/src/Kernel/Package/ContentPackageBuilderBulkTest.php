@@ -24,8 +24,6 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_taxonomy',
-    'content_graph_user',
     'field',
     'filter',
     'node',
@@ -114,7 +112,7 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
     $output = $this->tempZip();
 
     try {
-      $report = $builder->buildBulk(outputPath: $output, entityTypes: ['node']);
+      $builder->buildBulk(outputPath: $output, entityTypes: ['node']);
 
       $zip = new \ZipArchive();
       $this->assertTrue($zip->open($output) === TRUE);
@@ -139,6 +137,9 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
     }
   }
 
+  /**
+   *
+   */
   private function tempZip(): string {
     $path = tempnam(sys_get_temp_dir(), 'cg-bulk-') . '.zip';
     if (file_exists($path)) {

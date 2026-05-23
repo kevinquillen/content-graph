@@ -27,8 +27,6 @@ final class ImportApplierTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_taxonomy',
-    'content_graph_user',
     'field',
     'filter',
     'node',
@@ -247,11 +245,17 @@ final class ImportApplierTest extends KernelTestBase {
     return $uuids;
   }
 
+  /**
+   *
+   */
   private function assertEntityExistsByUuid(string $entityType, string $uuid): void {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
     $this->assertNotEmpty($matches, sprintf('Expected %s with uuid %s to exist on target.', $entityType, $uuid));
   }
 
+  /**
+   *
+   */
   private function loadByUuid(string $entityType, string $uuid) {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
     return reset($matches);

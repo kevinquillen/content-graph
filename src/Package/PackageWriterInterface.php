@@ -48,7 +48,7 @@ interface PackageWriterInterface {
    * @param array{
    *   schema: string,
    *   assets: list<array{file_uuid: string, sha256: string, size: int, mime: string, filename: string, uri: string}>,
-   * } $assetsManifest
+   *   } $assetsManifest
    */
   public function writeAssetsManifest(array $assetsManifest): void;
 

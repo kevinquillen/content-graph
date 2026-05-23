@@ -37,7 +37,7 @@ interface FieldRehydratorInterface {
    * @return array{
    *   values: array,
    *   warnings: list<string>,
-   * }
+   *   }
    *   `values` is what to pass to $entity->set(); `warnings` is a list of
    *   non-fatal notes the orchestrator should surface to the operator.
    */

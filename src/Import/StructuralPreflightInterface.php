@@ -24,7 +24,7 @@ interface StructuralPreflightInterface {
    * @return array{
    *   passed: bool,
    *   findings: list<array{code: string, message: string}>,
-   * }
+   *   }
    *   `passed` is FALSE if any finding has a blocking code
    *   (missing_module, missing_bundle, missing_field, field_type_mismatch).
    */

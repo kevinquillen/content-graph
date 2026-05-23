@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_layout_builder\Kernel;
 
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\block_content\Entity\BlockContent;
 use Drupal\block_content\Entity\BlockContentType;
 use Drupal\content_graph\ContentGraphProviderManagerInterface;
-use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\layout_builder\Section;
 use Drupal\layout_builder\SectionComponent;
@@ -162,7 +163,6 @@ final class LayoutBuilderProviderTest extends KernelTestBase {
       ]),
     ]);
 
-    $serializer = $this->container->get(ContentEntitySerializerInterface::class);
     // The provider's serializeForPackage wraps the default serializer
     // and overrides the layout field — fetch it via the provider so we
     // exercise the wired plugin.
@@ -217,13 +217,13 @@ final class LayoutBuilderProviderTest extends KernelTestBase {
     if ($storage !== NULL) {
       return;
     }
-    \Drupal\field\Entity\FieldStorageConfig::create([
+    FieldStorageConfig::create([
       'entity_type' => 'node',
       'field_name' => 'layout_builder__layout',
       'type' => 'layout_section',
       'cardinality' => -1,
     ])->save();
-    \Drupal\field\Entity\FieldConfig::create([
+    FieldConfig::create([
       'entity_type' => 'node',
       'bundle' => 'landing',
       'field_name' => 'layout_builder__layout',

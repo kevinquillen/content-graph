@@ -29,7 +29,7 @@ interface PackageValidatorInterface {
    *   valid: bool,
    *   errors: list<string>,
    *   warnings: list<string>,
-   * }
+   *   }
    *   `valid` is FALSE iff any error was recorded. Warnings do not
    *   invalidate the package but are surfaced for operator review.
    */

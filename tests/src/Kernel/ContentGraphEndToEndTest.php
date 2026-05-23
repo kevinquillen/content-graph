@@ -30,10 +30,6 @@ final class ContentGraphEndToEndTest extends KernelTestBase {
    */
   protected static $modules = [
     'content_graph',
-    'content_graph_file',
-    'content_graph_media',
-    'content_graph_taxonomy',
-    'content_graph_user',
     'field',
     'file',
     'filter',

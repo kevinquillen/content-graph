@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Commands;
 
+use Drupal\content_graph\Import\ImportApplyReport;
+use Drupal\content_graph\Import\ImportPlan;
 use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
@@ -537,7 +539,7 @@ final class ContentGraphCommands extends DrushCommands {
   /**
    * Renders a plan as a human-readable summary.
    */
-  private function renderPlanTable(\Drupal\content_graph\Import\ImportPlan $plan): void {
+  private function renderPlanTable(ImportPlan $plan): void {
     $this->io()->writeln(sprintf('Package: %s', $plan->packageUuid ?: '(unknown)'));
     $this->io()->writeln(sprintf('Apply-safe: %s', $plan->canApply() ? 'yes' : 'no'));
 
@@ -684,7 +686,7 @@ final class ContentGraphCommands extends DrushCommands {
   /**
    * Renders an apply report and returns the appropriate exit code.
    */
-  private function renderApplyReport(\Drupal\content_graph\Import\ImportApplyReport $report): int {
+  private function renderApplyReport(ImportApplyReport $report): int {
     if (!$report->started) {
       $this->io()->error(sprintf('Apply refused: %s', $report->abortReason ?? 'unknown reason'));
       return 1;

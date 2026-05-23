@@ -100,7 +100,7 @@ final class ZipPackageWriterTest extends KernelTestBase {
   }
 
   /**
-   * abort() removes the partial file and leaves the destination clean.
+   * Abort() removes the partial file and leaves the destination clean.
    */
   public function testAbortRemovesPartialFile(): void {
     $writer = $this->container->get(PackageWriterInterface::class);
@@ -132,6 +132,9 @@ final class ZipPackageWriterTest extends KernelTestBase {
     }
   }
 
+  /**
+   *
+   */
   private function tempZipPath(): string {
     $path = tempnam(sys_get_temp_dir(), 'cg-pkg-') . '.zip';
     if (file_exists($path)) {
@@ -154,6 +157,9 @@ final class ZipPackageWriterTest extends KernelTestBase {
     return $names;
   }
 
+  /**
+   *
+   */
   private function readArchiveJson(string $path, string $name): array {
     $zip = new \ZipArchive();
     $this->assertTrue($zip->open($path) === TRUE);
@@ -169,6 +175,9 @@ final class ZipPackageWriterTest extends KernelTestBase {
     return glob($output . '.partial-*') ?: [];
   }
 
+  /**
+   *
+   */
   private function cleanup(array $paths): void {
     foreach ($paths as $path) {
       if (is_string($path) && file_exists($path)) {
