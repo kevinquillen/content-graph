@@ -1,0 +1,7 @@
+services:
+  content_graph_layout_builder.rehydrator.layout_section:
+    class: Drupal\content_graph_layout_builder\Rehydrator\LayoutSectionRehydrator
+    arguments:
+      - '@content_graph.import.entity_matcher'
+    tags:
+      - { name: content_graph.field_rehydrator }
