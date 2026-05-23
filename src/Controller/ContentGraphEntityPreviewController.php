@@ -510,21 +510,34 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
    *   Nodes and edges formatted for JavaScript rendering.
    */
   private function visualizationData(array $preview): array {
+    // Inline (non-reusable) block_content entities have no
+    // independently-accessible canonical page: Drupal core's
+    // BlockContentAccessControlHandler denies view access on
+    // non-reusable blocks, so the entity.block_content.content_graph
+    // local task returns 403. Compute the exclusion set once so
+    // graphUrlForEntity can skip those rows without an N+1 load.
+    $inlineBlockIds = $this->nonReusableBlockIds($preview['entities']);
     $nodes = [];
     foreach ($preview['entities'] as $entity) {
       $key = $entity['entity_type'] . ':' . $entity['uuid'];
+      $drupalId = $entity['drupal_id'] ?? NULL;
+      $isInlineBlock = $entity['entity_type'] === 'block_content'
+        && $drupalId !== NULL
+        && isset($inlineBlockIds[(string) $drupalId]);
       $nodes[$key] = [
         'id' => $key,
         'label' => $entity['label'] ?: $key,
         'type' => $entity['entity_type'],
         // drupal_id powers the click-to-follow navigation; without it
         // there is no canonical URL to navigate to.
-        'drupalId' => isset($entity['drupal_id']) ? (string) $entity['drupal_id'] : NULL,
+        'drupalId' => $drupalId === NULL ? NULL : (string) $drupalId,
         // graphUrl is built via Drupal's URL generator so entity types
         // with quirky link templates (e.g. media's /media/{media}/edit)
         // resolve correctly. The JS uses this verbatim and never
-        // constructs paths from drupalId itself.
-        'graphUrl' => $this->graphUrlForEntity($entity['entity_type'], $entity['drupal_id'] ?? NULL),
+        // constructs paths from drupalId itself. Inline blocks get
+        // NULL so the panel hides "View graph from here" instead of
+        // linking to a 403.
+        'graphUrl' => $isInlineBlock ? NULL : $this->graphUrlForEntity($entity['entity_type'], $drupalId),
         'missing' => FALSE,
       ];
     }
@@ -586,6 +599,52 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       $labels[$type] = $def === NULL ? $type : (string) $def->getLabel();
     }
     return $labels;
+  }
+
+  /**
+   * Returns a map of block_content drupal ids that are NOT reusable.
+   *
+   * Loads every block_content row in the closure in one shot and
+   * returns the ones whose `reusable` field is FALSE. Cheaper than
+   * loading them lazily inside graphUrlForEntity, which would do
+   * one DB roundtrip per inline block.
+   *
+   * @param array $entities
+   *   The entities array from the closure preview.
+   *
+   * @return array<string, true>
+   *   Keys are non-reusable block_content drupal ids (as strings).
+   */
+  private function nonReusableBlockIds(array $entities): array {
+    $ids = [];
+    foreach ($entities as $entity) {
+      if (($entity['entity_type'] ?? '') !== 'block_content') {
+        continue;
+      }
+      $drupalId = $entity['drupal_id'] ?? NULL;
+      if ($drupalId !== NULL && $drupalId !== '') {
+        $ids[] = $drupalId;
+      }
+    }
+    if ($ids === []) {
+      return [];
+    }
+    try {
+      $blocks = $this->entityTypeManager()->getStorage('block_content')->loadMultiple($ids);
+    }
+    catch (\Throwable) {
+      return [];
+    }
+    $nonReusable = [];
+    foreach ($blocks as $block) {
+      if (!$block instanceof ContentEntityInterface || !$block->hasField('reusable')) {
+        continue;
+      }
+      if (!(bool) $block->get('reusable')->value) {
+        $nonReusable[(string) $block->id()] = TRUE;
+      }
+    }
+    return $nonReusable;
   }
 
   /**
