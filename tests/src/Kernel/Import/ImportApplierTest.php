@@ -154,6 +154,81 @@ final class ImportApplierTest extends KernelTestBase {
   }
 
   /**
+   * Applying a divergent package against an existing entity cuts a revision.
+   *
+   * The applier should preserve the existing revision history and add a
+   * new revision carrying the packaged field values, with that new
+   * revision becoming the default.
+   */
+  public function testApplyAgainstDivergentTargetCutsNewRevision(): void {
+    $author = User::create(['name' => 'rev author', 'status' => 1]);
+    $author->save();
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'packaged title',
+      'uid' => $author->id(),
+      'status' => 1,
+    ]);
+    $node->save();
+    $nodeUuid = (string) $node->uuid();
+
+    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+    [$path] = $this->exportAndCaptureUuids($node, $author);
+
+    try {
+      // Simulate the target diverging from the package after export by
+      // mutating the local entity and re-indexing. The planner will see
+      // package_hash != target_hash and plan CreateRevision.
+      $node->setTitle('locally diverged title');
+      $node->save();
+      $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+
+      $beforeRevisions = $this->revisionIdsOf($nodeUuid);
+      $beforeCount = count($beforeRevisions);
+      $this->assertGreaterThan(0, $beforeCount, 'Setup expects at least one prior revision.');
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($path);
+      $this->assertTrue($report->completed, sprintf('Apply must complete. Abort: %s', $report->abortReason ?? '(none)'));
+
+      $counts = $report->countsBySuccess();
+      $this->assertSame(1, $counts['revised'], 'Divergent node must be revised exactly once.');
+      $this->assertSame(0, $counts['failed']);
+
+      $afterRevisions = $this->revisionIdsOf($nodeUuid);
+      $this->assertCount($beforeCount + 1, $afterRevisions, 'Exactly one new revision must be added on apply.');
+
+      $reloaded = $this->loadByUuid('node', $nodeUuid);
+      $this->assertSame('packaged title', (string) $reloaded->getTitle());
+      $this->assertSame(max($afterRevisions), (int) $reloaded->getRevisionId(), 'New revision must be the default.');
+
+      foreach ($beforeRevisions as $rid) {
+        $previous = $this->container->get('entity_type.manager')
+          ->getStorage('node')
+          ->loadRevision($rid);
+        $this->assertNotNull($previous, sprintf('Old revision %d must remain loadable after apply.', $rid));
+      }
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * Returns all revision ids for a node identified by UUID, oldest first.
+   */
+  private function revisionIdsOf(string $nodeUuid): array {
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+    $ids = $storage->getQuery()
+      ->accessCheck(FALSE)
+      ->allRevisions()
+      ->condition('uuid', $nodeUuid)
+      ->sort('vid', 'ASC')
+      ->execute();
+    return array_map('intval', array_keys($ids));
+  }
+
+  /**
    * Exports a package and returns [path, ...uuids in arg order].
    */
   private function exportAndCaptureUuids(Node $node, User $author, ?Term $term = NULL): array {

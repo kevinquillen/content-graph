@@ -288,6 +288,125 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
     }
   }
 
+  /**
+   * Applying a divergent layout against an existing node cuts a new revision.
+   *
+   * The prior revision must keep its layout intact, the new revision
+   * must become default with the packaged layout, and a different
+   * inline-block UUID in the package must land as a new local block.
+   */
+  public function testDivergentLayoutAppliesAsNewRevision(): void {
+    $author = User::create(['name' => 'rev-lb author', 'status' => 1]);
+    $author->save();
+
+    $blockPackaged = BlockContent::create([
+      'type' => 'hero',
+      'info' => 'Packaged Hero',
+      'reusable' => FALSE,
+    ]);
+    $blockPackaged->save();
+
+    $packagedSection = new Section('layout_onecol', ['label' => 'packaged'], [
+      'packaged-comp' => $this->inlineComponent('packaged-comp', $blockPackaged, 'content', 0),
+    ]);
+    $node = Node::create([
+      'type' => 'landing',
+      'title' => 'rev-lb node',
+      'uid' => $author->id(),
+      'status' => 1,
+      'layout_builder__layout' => [['section' => $packagedSection]],
+    ]);
+    $node->save();
+    $nodeUuid = (string) $node->uuid();
+    $packagedBlockUuid = (string) $blockPackaged->uuid();
+
+    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+
+    $output = tempnam(sys_get_temp_dir(), 'cg-lb-rev-') . '.zip';
+    if (file_exists($output)) {
+      unlink($output);
+    }
+
+    try {
+      $this->container->get(ContentPackageBuilderInterface::class)->build(
+        roots: [['entity_type' => 'node', 'uuid' => $nodeUuid]],
+        outputPath: $output,
+      );
+
+      // Diverge the target after export: swap the inline block for a new
+      // local one and re-index so the planner sees package_hash != target_hash.
+      $blockDiverged = BlockContent::create([
+        'type' => 'cta',
+        'info' => 'Diverged CTA',
+        'reusable' => FALSE,
+      ]);
+      $blockDiverged->save();
+      $divergedSection = new Section('layout_twocol', ['label' => 'diverged'], [
+        'diverged-comp' => $this->inlineComponent('diverged-comp', $blockDiverged, 'first', 0),
+      ]);
+      $node->set('layout_builder__layout', [['section' => $divergedSection]]);
+      $node->setTitle('locally diverged rev-lb node');
+      $node->save();
+      $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+
+      $beforeRevisions = $this->revisionIdsOf('node', $nodeUuid);
+      $beforeCount = count($beforeRevisions);
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($output);
+      $this->assertTrue($report->completed, sprintf('Apply must complete. Abort: %s', $report->abortReason ?? '(none)'));
+      $this->assertGreaterThanOrEqual(1, $report->countsBySuccess()['revised']);
+
+      $afterRevisions = $this->revisionIdsOf('node', $nodeUuid);
+      $this->assertCount($beforeCount + 1, $afterRevisions, 'Exactly one new node revision must be cut.');
+
+      $storage = $this->container->get('entity_type.manager')->getStorage('node');
+      $reloaded = $this->loadByUuid('node', $nodeUuid);
+      $this->assertSame('rev-lb node', (string) $reloaded->getTitle());
+      $this->assertSame(max($afterRevisions), (int) $reloaded->getRevisionId(), 'New revision is the default.');
+
+      $currentLayout = $reloaded->get('layout_builder__layout');
+      $this->assertCount(1, $currentLayout);
+      $currentSection = $currentLayout->get(0)->getValue()['section'];
+      $this->assertSame('layout_onecol', $currentSection->getLayoutId(), 'Default revision reflects the packaged layout.');
+      $this->assertSame(['label' => 'packaged'], $currentSection->getLayoutSettings());
+      $this->assertArrayHasKey('packaged-comp', $currentSection->getComponents());
+
+      // The prior revision keeps the diverged layout intact.
+      $priorRevisionId = (int) max($beforeRevisions);
+      $prior = $storage->loadRevision($priorRevisionId);
+      $this->assertNotNull($prior, 'Prior revision must remain loadable.');
+      $priorSection = $prior->get('layout_builder__layout')->get(0)->getValue()['section'];
+      $this->assertSame('layout_twocol', $priorSection->getLayoutId(), 'Prior revision keeps its diverged layout.');
+      $this->assertArrayHasKey('diverged-comp', $priorSection->getComponents());
+
+      // The packaged block_content is restored as a local entity.
+      $packagedBlockMatches = $this->container->get('entity_type.manager')
+        ->getStorage('block_content')
+        ->loadByProperties(['uuid' => $packagedBlockUuid]);
+      $this->assertNotEmpty($packagedBlockMatches, 'Packaged inline block must exist locally.');
+    } finally {
+      if (file_exists($output)) {
+        unlink($output);
+      }
+    }
+  }
+
+  private function loadByUuid(string $entityType, string $uuid) {
+    $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
+    return reset($matches);
+  }
+
+  private function revisionIdsOf(string $entityType, string $uuid): array {
+    $storage = $this->container->get('entity_type.manager')->getStorage($entityType);
+    $ids = $storage->getQuery()
+      ->accessCheck(FALSE)
+      ->allRevisions()
+      ->condition('uuid', $uuid)
+      ->sort('vid', 'ASC')
+      ->execute();
+    return array_map('intval', array_keys($ids));
+  }
+
   private function inlineComponent(string $uuid, BlockContent $block, string $region, int $weight): SectionComponent {
     $component = new SectionComponent($uuid, $region, [
       'id' => 'inline_block:' . $block->bundle(),
