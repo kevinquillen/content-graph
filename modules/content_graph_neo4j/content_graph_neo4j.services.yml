@@ -1,0 +1,17 @@
+services:
+  content_graph_neo4j.client:
+    class: Laudis\Neo4j\Contracts\ClientInterface
+    factory: ['Drupal\content_graph_neo4j\Neo4jClientFactory', 'fromSettings']
+    arguments: ['@settings']
+
+  logger.channel.content_graph_neo4j:
+    parent: logger.channel_base
+    arguments: ['content_graph_neo4j']
+
+  content_graph_neo4j.sync:
+    class: Drupal\content_graph_neo4j\Neo4jSync
+    arguments:
+      - '@content_graph_neo4j.client'
+      - '@content_graph.database'
+      - '@logger.channel.content_graph_neo4j'
+  Drupal\content_graph_neo4j\Neo4jSyncInterface: '@content_graph_neo4j.sync'

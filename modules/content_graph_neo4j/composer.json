@@ -1,0 +1,10 @@
+{
+  "name": "drupal/content_graph_neo4j",
+  "description": "Mirrors the content_graph projection to Neo4j.",
+  "type": "drupal-module",
+  "license": "GPL-2.0-or-later",
+  "require": {
+    "drupal/core": "^10.2 || ^11 || ^12",
+    "laudis/neo4j-php-client": "^3.0"
+  }
+}

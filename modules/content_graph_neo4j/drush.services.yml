@@ -1,0 +1,8 @@
+services:
+  content_graph_neo4j.commands:
+    class: Drupal\content_graph_neo4j\Commands\Neo4jCommands
+    arguments:
+      - '@content_graph_neo4j.sync'
+      - '@content_graph_neo4j.client'
+    tags:
+      - { name: drush.command }

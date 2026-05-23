@@ -1,0 +1,7 @@
+name: Content Graph Neo4j
+type: module
+description: Mirrors the content_graph projection to a Neo4j database for Cypher analytics and cross-CMS migration bridging.
+package: Content
+core_version_requirement: ^10.2 || ^11 || ^12
+dependencies:
+  - content_graph:content_graph
