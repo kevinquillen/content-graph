@@ -287,6 +287,12 @@
       nodeIndex,
       edges: graph.edges,
       adjacency,
+      // Pinned = the always-on baseline that no collapse can remove
+      // (root + INITIAL_VISIBLE_DEPTH). expandedNodes tracks every
+      // node the operator has actively expanded; the live visible
+      // set is derived from these two.
+      pinnedNodeIds: new Set(visibleNodeIds),
+      expandedNodes: new Set(),
       visibleNodeIds,
       visibleEdgeIndexes: new Set(
         graph.edges
@@ -355,9 +361,13 @@
   }
 
   /**
-   * Builds an undirected adjacency map for the closure. The walker
-   * treats every edge as bidirectional so expanding from any node
-   * surfaces both its outgoing and incoming graph neighbors.
+   * Builds a directed adjacency map for the closure (outgoing only).
+   *
+   * Each node's neighbors are the things *it* depends on, not the
+   * things that depend on it. Without this directional bias, expanding
+   * a hub node like an author (referenced as uid by every node in the
+   * site) would flood the canvas with unrelated content that just
+   * happens to share the same author.
    */
   function buildAdjacency(graph) {
     const adjacency = new Map();
@@ -366,19 +376,16 @@
       if (!adjacency.has(edge.source)) {
         adjacency.set(edge.source, new Set());
       }
-      if (!adjacency.has(edge.target)) {
-        adjacency.set(edge.target, new Set());
-      }
       adjacency.get(edge.source).add(edge.target);
-      adjacency.get(edge.target).add(edge.source);
     });
     return adjacency;
   }
 
   /**
    * Returns the set of node ids reachable from the root within
-   * `maxDepth` hops. When the root is unknown the entire graph is
-   * returned so the renderer falls back to the previous behavior.
+   * `maxDepth` hops along directed edges. These are the nodes that
+   * remain visible even when every expansion is collapsed; the
+   * collapse logic uses this as the "always-on" pinned set.
    */
   function initialVisibleSet(rootId, adjacency, maxDepth) {
     if (!rootId || !adjacency.has(rootId)) {
@@ -397,6 +404,40 @@
         });
       });
       frontier = next;
+    }
+    return visible;
+  }
+
+  /**
+   * Derives the currently visible node set from the pinned baseline
+   * plus a BFS continuation through every node the operator has
+   * explicitly expanded. Collapse is the inverse of expand and is
+   * implemented by simply removing the node from `expandedNodes`
+   * and re-deriving; whatever was only reachable through that
+   * expansion automatically disappears.
+   */
+  function deriveVisibleSet(state) {
+    const visible = new Set(state.pinnedNodeIds);
+    const queue = [];
+    state.expandedNodes.forEach((id) => {
+      if (visible.has(id)) {
+        queue.push(id);
+      }
+    });
+    while (queue.length > 0) {
+      const node = queue.shift();
+      const neighbors = state.adjacency.get(node);
+      if (!neighbors) {
+        continue;
+      }
+      neighbors.forEach((neighbor) => {
+        if (!visible.has(neighbor)) {
+          visible.add(neighbor);
+          if (state.expandedNodes.has(neighbor)) {
+            queue.push(neighbor);
+          }
+        }
+      });
     }
     return visible;
   }
@@ -462,44 +503,67 @@
   }
 
   /**
-   * Reveals every hidden neighbor of a node, attaches edges, and
-   * recomputes the +N affordance on the affected nodes. Returns the
-   * number of nodes newly added.
+   * Toggles the expanded state of a node and re-syncs the canvas.
+   *
+   * Expanding adds the node to `state.expandedNodes` and reveals every
+   * downstream node reachable through it. Collapsing removes the node
+   * from the set; anything that became visible only through this
+   * expansion is removed in the same pass.
    */
-  function expandNeighbors(graphElement, nodeId) {
+  function setNodeExpanded(graphElement, nodeId, expanded) {
     const state = graphStates.get(graphElement);
     if (!state) {
-      return 0;
+      return;
     }
-    const neighbors = state.adjacency.get(nodeId);
-    if (!neighbors || neighbors.size === 0) {
-      return 0;
+    if (expanded) {
+      state.expandedNodes.add(nodeId);
     }
-    const newlyVisible = [];
-    neighbors.forEach((id) => {
-      if (!state.visibleNodeIds.has(id)) {
-        state.visibleNodeIds.add(id);
-        newlyVisible.push(id);
+    else {
+      state.expandedNodes.delete(nodeId);
+    }
+    syncVisibilityToCanvas(state, nodeId);
+  }
+
+  /**
+   * Brings the cytoscape canvas in line with `deriveVisibleSet`.
+   * Adds nodes that became visible, removes nodes that became hidden,
+   * adds/removes the relevant edges, then refreshes the +N affordance
+   * on every node still on the canvas.
+   */
+  function syncVisibilityToCanvas(state, anchorNodeId) {
+    const next = deriveVisibleSet(state);
+    const prev = state.visibleNodeIds;
+
+    // Remove nodes that are no longer visible. cy.remove() also drops
+    // their incident edges so we don't need to enumerate those.
+    prev.forEach((id) => {
+      if (!next.has(id)) {
+        const element = state.cy.getElementById(id);
+        if (!element.empty()) {
+          element.remove();
+        }
       }
     });
-    if (newlyVisible.length === 0) {
-      return 0;
-    }
 
-    const parent = state.cy.getElementById(nodeId);
-    const parentPos = parent.position();
+    // Add newly visible nodes. When we have cached positions, use them
+    // to keep the layout stable. Otherwise fall back to a ring around
+    // the anchor (the node the user just expanded).
+    const anchor = anchorNodeId ? state.cy.getElementById(anchorNodeId) : null;
+    const anchorPos = anchor && !anchor.empty() ? anchor.position() : { x: 0, y: 0 };
     const radius = 220;
-    const angleStep = (Math.PI * 2) / newlyVisible.length;
-    newlyVisible.forEach((id, i) => {
+    const newcomers = [];
+    next.forEach((id) => {
+      if (!prev.has(id)) {
+        newcomers.push(id);
+      }
+    });
+    const angleStep = newcomers.length > 0 ? (Math.PI * 2) / newcomers.length : 0;
+    newcomers.forEach((id, i) => {
       const node = state.nodeIndex.get(id);
       if (!node) {
         return;
       }
-      const element = buildCytoscapeNode(node, state.rootId, hiddenNeighborCount(id, state.adjacency, state.visibleNodeIds));
-      // Prefer the cached position so the layout stays stable across
-      // expansions; otherwise drop the new node in a ring around its
-      // parent so it lands somewhere sensible without re-running the
-      // whole layout.
+      const element = buildCytoscapeNode(node, state.rootId, hiddenNeighborCount(id, state.adjacency, next));
       const cached = state.cachedPositions && state.cachedPositions[id];
       if (cached) {
         element.position = { x: cached.x, y: cached.y };
@@ -507,27 +571,35 @@
       else {
         const angle = i * angleStep - Math.PI / 2;
         element.position = {
-          x: parentPos.x + Math.cos(angle) * radius,
-          y: parentPos.y + Math.sin(angle) * radius,
+          x: anchorPos.x + Math.cos(angle) * radius,
+          y: anchorPos.y + Math.sin(angle) * radius,
         };
       }
       state.cy.add(element);
     });
 
+    // Reconcile edges: ensure every edge between two visible nodes
+    // exists on the canvas, and drop any edge whose endpoints are now
+    // hidden.
+    const newVisibleEdges = new Set();
     state.edges.forEach((edge, idx) => {
-      if (state.visibleEdgeIndexes.has(idx)) {
-        return;
+      if (next.has(edge.source) && next.has(edge.target)) {
+        newVisibleEdges.add(idx);
+        if (state.cy.getElementById(`edge-${idx}`).empty()) {
+          state.cy.add(buildCytoscapeEdge(edge, idx));
+        }
       }
-      if (!state.visibleNodeIds.has(edge.source) || !state.visibleNodeIds.has(edge.target)) {
-        return;
+      else if (state.visibleEdgeIndexes.has(idx)) {
+        const element = state.cy.getElementById(`edge-${idx}`);
+        if (!element.empty()) {
+          element.remove();
+        }
       }
-      state.cy.add(buildCytoscapeEdge(edge, idx));
-      state.visibleEdgeIndexes.add(idx);
     });
+    state.visibleEdgeIndexes = newVisibleEdges;
+    state.visibleNodeIds = next;
 
-    refreshHiddenAffordance(state, nodeId);
-    newlyVisible.forEach((id) => refreshHiddenAffordance(state, id));
-    return newlyVisible.length;
+    next.forEach((id) => refreshHiddenAffordance(state, id));
   }
 
   /**
@@ -864,10 +936,15 @@
   }
 
   /**
-   * Wires the "Expand connections" button to the graph state for the
-   * clicked node. The button is hidden when the selected node has no
-   * hidden neighbors (already fully expanded, or the entire closure
-   * fit under the initial depth bound).
+   * Wires the panel's expand/collapse button to the graph state.
+   *
+   * Three states it has to handle:
+   *  - selected node was expanded by the operator → offer "Collapse"
+   *  - selected node has hidden outgoing neighbors → offer "Expand (+N)"
+   *  - neither → hide the button
+   *
+   * Missing nodes (red placeholders) never get a button because there
+   * is no closure data to reveal underneath them.
    */
   function updateExpandControl(panel, graphElement, nodeId, nodeData) {
     const button = panel.querySelector('.content-graph-preview__json-panel__expand');
@@ -875,8 +952,22 @@
       return;
     }
     const state = graphStates.get(graphElement);
-    const hidden = state ? hiddenNeighborCount(nodeId, state.adjacency, state.visibleNodeIds) : 0;
-    if (!state || hidden === 0 || (nodeData && nodeData.missing)) {
+    if (!state || (nodeData && nodeData.missing)) {
+      button.hidden = true;
+      button.onclick = null;
+      return;
+    }
+    if (state.expandedNodes.has(nodeId)) {
+      button.textContent = Drupal.t('Collapse connections');
+      button.hidden = false;
+      button.onclick = () => {
+        setNodeExpanded(graphElement, nodeId, false);
+        updateExpandControl(panel, graphElement, nodeId, nodeData);
+      };
+      return;
+    }
+    const hidden = hiddenNeighborCount(nodeId, state.adjacency, state.visibleNodeIds);
+    if (hidden === 0) {
       button.hidden = true;
       button.onclick = null;
       return;
@@ -884,7 +975,7 @@
     button.textContent = Drupal.t('Expand connections (+@n)', { '@n': hidden });
     button.hidden = false;
     button.onclick = () => {
-      expandNeighbors(graphElement, nodeId);
+      setNodeExpanded(graphElement, nodeId, true);
       updateExpandControl(panel, graphElement, nodeId, nodeData);
     };
   }
