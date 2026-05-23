@@ -557,7 +557,35 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       'root' => $root === NULL ? NULL : [
         'id' => $root['entity_type'] . ':' . $root['uuid'],
       ],
+      'entityTypeLabels' => $this->entityTypeLabels($nodes),
     ];
+  }
+
+  /**
+   * Builds a machine-name → human label map for the entity types in
+   * the closure. The legend renders the human labels; machine names
+   * remain in node.type for CSS/var lookups.
+   */
+  private function entityTypeLabels(array $nodes): array {
+    $seen = [];
+    foreach ($nodes as $node) {
+      $type = $node['type'] ?? '';
+      if ($type === '' || isset($seen[$type])) {
+        continue;
+      }
+      $seen[$type] = TRUE;
+    }
+    $labels = [];
+    foreach (array_keys($seen) as $type) {
+      try {
+        $def = $this->entityTypeManager()->getDefinition($type, FALSE);
+      }
+      catch (\Throwable) {
+        $def = NULL;
+      }
+      $labels[$type] = $def === NULL ? $type : (string) $def->getLabel();
+    }
+    return $labels;
   }
 
   /**
