@@ -1,0 +1,7 @@
+content_graph_neo4j.settings:
+  path: '/admin/config/services/content-graph-neo4j'
+  defaults:
+    _form: '\Drupal\content_graph_neo4j\Form\Neo4jSettingsForm'
+    _title: 'Content Graph Neo4j'
+  requirements:
+    _permission: 'administer content graph neo4j'

@@ -1,0 +1,4 @@
+administer content graph neo4j:
+  title: 'Administer Content Graph Neo4j'
+  description: 'Configure the Neo4j connection, sync mode, and entity-type allowlist. Holders can change which entities are mirrored to Neo4j.'
+  restrict access: true
