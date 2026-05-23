@@ -1,0 +1,23 @@
+content_graph_neo4j.settings:
+  type: config_object
+  label: 'Content Graph Neo4j settings'
+  mapping:
+    sync_mode:
+      type: string
+      label: 'Sync mode'
+      constraints:
+        Choice:
+          - incremental
+          - queued
+          - disabled
+    entity_types:
+      type: sequence
+      label: 'Entity types to mirror'
+      sequence:
+        type: string
+    batch_size:
+      type: integer
+      label: 'Bulk sync batch size'
+    purge_on_uninstall:
+      type: boolean
+      label: 'Drop the :Entity / :File subgraph on uninstall'

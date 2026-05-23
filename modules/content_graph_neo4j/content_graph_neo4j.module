@@ -1,0 +1,87 @@
+<?php
+
+/**
+ * @file
+ * Drupal entity hooks that propagate changes to the Neo4j mirror.
+ *
+ * Three sync modes (configurable via content_graph_neo4j.settings):
+ *
+ * - `incremental` — call Neo4jSync inline on entity save/delete. Lowest
+ *   latency, but the save request pays the Neo4j RTT and any sync error
+ *   surfaces to the operator. Best for dev or small sites.
+ * - `queued` — enqueue a sync job per change; Drupal's queue runner
+ *   (cron or `drush queue:run`) processes asynchronously. Saves are
+ *   cheap; Neo4j drift can lag by the runner cadence. Default mode.
+ * - `disabled` — hooks are no-ops; operators reconcile manually via
+ *   `drush content-graph:neo4j-sync`. Useful for staged rollouts.
+ *
+ * Each entity_types allowlist filter (when non-empty) further restricts
+ * which entity types the hooks act on.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Entity\EntityInterface;
+
+/**
+ * Implements hook_entity_insert().
+ */
+function content_graph_neo4j_entity_insert(EntityInterface $entity): void {
+  _content_graph_neo4j_dispatch('sync', $entity);
+}
+
+/**
+ * Implements hook_entity_update().
+ */
+function content_graph_neo4j_entity_update(EntityInterface $entity): void {
+  _content_graph_neo4j_dispatch('sync', $entity);
+}
+
+/**
+ * Implements hook_entity_delete().
+ */
+function content_graph_neo4j_entity_delete(EntityInterface $entity): void {
+  _content_graph_neo4j_dispatch('delete', $entity);
+}
+
+/**
+ * Routes one entity event to Neo4j sync (inline or via queue).
+ *
+ * Failures are swallowed and logged: an unreachable Neo4j must never
+ * block a Drupal save. Drift is recoverable via bulk reconcile.
+ */
+function _content_graph_neo4j_dispatch(string $op, EntityInterface $entity): void {
+  $config = \Drupal::config('content_graph_neo4j.settings');
+  $mode = (string) $config->get('sync_mode');
+  if ($mode === 'disabled') {
+    return;
+  }
+  $allowlist = (array) ($config->get('entity_types') ?? []);
+  $entityType = $entity->getEntityTypeId();
+  if ($allowlist !== [] && !in_array($entityType, $allowlist, TRUE)) {
+    return;
+  }
+  $uuid = (string) $entity->uuid();
+  if ($uuid === '') {
+    return;
+  }
+  if ($mode === 'incremental') {
+    try {
+      $sync = \Drupal::service('content_graph_neo4j.sync');
+      $op === 'sync' ? $sync->syncEntity($entityType, $uuid) : $sync->deleteEntity($entityType, $uuid);
+    }
+    catch (\Throwable $e) {
+      \Drupal::logger('content_graph_neo4j')->error(
+        'Inline Neo4j sync failed for @type:@uuid — @msg',
+        ['@type' => $entityType, '@uuid' => $uuid, '@msg' => $e->getMessage()],
+      );
+    }
+    return;
+  }
+  // queued (default).
+  \Drupal::queue('content_graph_neo4j_sync')->createItem([
+    'op' => $op,
+    'entity_type' => $entityType,
+    'uuid' => $uuid,
+  ]);
+}
