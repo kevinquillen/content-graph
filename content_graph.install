@@ -170,6 +170,18 @@ function content_graph_schema(): array {
     'unique keys' => ['snapshot_uuid' => ['snapshot_uuid']],
   ];
 
+  $schema['content_graph_layout_cache'] = [
+    'description' => 'Caches computed cytoscape node positions keyed by closure hash so revisits paint instantly with the same layout.',
+    'fields' => [
+      'layout_hash' => ['type' => 'char', 'length' => 64, 'not null' => TRUE],
+      'positions' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
+      'created' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'accessed' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['layout_hash'],
+    'indexes' => ['accessed' => ['accessed']],
+  ];
+
   $schema['content_graph_import_log'] = [
     'description' => 'Records every entity an import package wrote to the target. Drives conflict detection on subsequent imports.',
     'fields' => [
@@ -206,5 +218,21 @@ function content_graph_update_9001(): void {
   $schema = content_graph_schema();
   if (!$connection->schema()->tableExists('content_graph_import_log')) {
     $connection->schema()->createTable('content_graph_import_log', $schema['content_graph_import_log']);
+  }
+}
+
+/**
+ * Adds the content_graph_layout_cache table.
+ */
+function content_graph_update_9002(): void {
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+  $schema = content_graph_schema();
+  if (!$connection->schema()->tableExists('content_graph_layout_cache')) {
+    $connection->schema()->createTable('content_graph_layout_cache', $schema['content_graph_layout_cache']);
   }
 }

@@ -8,6 +8,7 @@ use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphNormalizer;
 use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\content_graph\LayoutPositionCache;
 use Drupal\content_graph\SensitiveFieldRedactor;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Entity\ContentEntityInterface;
@@ -43,6 +44,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly GraphNormalizer $graphNormalizer,
     private readonly SensitiveFieldRedactor $redactor,
+    private readonly LayoutPositionCache $layoutCache,
   ) {
   }
 
@@ -62,6 +64,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       $container->get('content_graph.database'),
       $container->get('content_graph.normalizer'),
       $container->get('content_graph.sensitive_field_redactor'),
+      $container->get('content_graph.layout_position_cache'),
     );
   }
 
@@ -418,7 +421,17 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
    */
   public function entityClosureGraphJson(Request $request, string $entity_type, string $uuid): Response {
     [$preview, $etag] = $this->computeClosureForEndpoint($entity_type, $uuid);
-    return $this->jsonWithEtag($request, $etag, $this->visualizationData($preview));
+    $payload = $this->visualizationData($preview);
+    // The hash inside $etag is wrapped in quotes ("…"); strip them so
+    // the client gets a plain 64-char SHA-256 it can use as the layout
+    // cache key without having to parse the ETag header itself.
+    $hash = trim($etag, '"');
+    $payload['layoutHash'] = $hash;
+    $cached = $this->layoutCache->get($hash);
+    if ($cached !== NULL) {
+      $payload['cachedPositions'] = $cached;
+    }
+    return $this->jsonWithEtag($request, $etag, $payload);
   }
 
   /**

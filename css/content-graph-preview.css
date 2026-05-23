@@ -211,6 +211,24 @@
   text-decoration: underline;
 }
 
+.content-graph-preview__json-panel__expand {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--cg-panel-border);
+  border-radius: 4px;
+  background: var(--cg-panel-bg);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  color: var(--cg-panel-fg);
+  cursor: pointer;
+}
+
+.content-graph-preview__json-panel__expand:hover,
+.content-graph-preview__json-panel__expand:focus-visible {
+  border-color: var(--cg-panel-fg);
+}
+
 .content-graph-preview__json-panel__close {
   flex: 0 0 auto;
   width: 1.75rem;

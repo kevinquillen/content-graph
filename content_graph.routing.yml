@@ -63,3 +63,27 @@ content_graph.entity_json:
   methods: [GET]
   options:
     no_cache: TRUE
+
+content_graph.layout_cache_read:
+  path: '/admin/content/content-graph/layout-cache/{hash}'
+  defaults:
+    _controller: '\Drupal\content_graph\Controller\LayoutPositionCacheController::read'
+    _format: 'json'
+  requirements:
+    _permission: 'view content graph'
+    hash: '[0-9a-f]{64}'
+    _format: 'json'
+  methods: [GET]
+  options:
+    no_cache: TRUE
+
+content_graph.layout_cache_write:
+  path: '/admin/content/content-graph/layout-cache/{hash}'
+  defaults:
+    _controller: '\Drupal\content_graph\Controller\LayoutPositionCacheController::write'
+  requirements:
+    _permission: 'view content graph'
+    hash: '[0-9a-f]{64}'
+  methods: [PUT]
+  options:
+    no_cache: TRUE

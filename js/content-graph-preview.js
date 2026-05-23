@@ -1,4 +1,19 @@
 (function (Drupal, drupalSettings, once) {
+  // Tracks the latest panel fetch so rapid clicks can abort prior
+  // requests and so a slow response from an earlier click can't
+  // overwrite the panel after a later click already filled it.
+  let panelInflightController = null;
+  let panelLatestRequestId = 0;
+
+  // Per-graph runtime state keyed by the container element. Holds the
+  // cytoscape instance plus the full closure so the JSON panel can
+  // ask the graph to reveal a node's hidden neighbors on demand.
+  const graphStates = new WeakMap();
+
+  // Depth-bounded rendering: only the root and its immediate hops are
+  // visible on first paint. The user expands further from the panel.
+  const INITIAL_VISIBLE_DEPTH = 1;
+
   Drupal.behaviors.contentGraphPreview = {
     attach(context) {
       const previews = drupalSettings.contentGraphPreview || {};
@@ -110,39 +125,28 @@
 
   function renderCytoscape(element, graph) {
     element.innerHTML = '';
-    const elements = [];
-    const typesPresent = new Set();
     const rootId = graph.root && graph.root.id ? graph.root.id : null;
-    graph.nodes.forEach((node) => {
-      typesPresent.add(node.type);
-      elements.push({
-        data: {
-          id: node.id,
-          label: node.label,
-          type: node.type,
-          drupalId: node.drupalId || null,
-          graphUrl: node.graphUrl || null,
-          missing: node.missing,
-          isRoot: node.id === rootId,
-          // Followable iff the server gave us a routable URL for this
-          // entity and the node isn't the current root.
-          followable: !node.missing && !!node.graphUrl && node.id !== rootId,
-        },
-        classes: [
-          node.missing ? 'missing' : '',
-          node.id === rootId ? 'is-root' : '',
-        ].filter(Boolean).join(' '),
-      });
+    const typesPresent = new Set();
+    graph.nodes.forEach((node) => typesPresent.add(node.type));
+
+    const nodeIndex = new Map();
+    graph.nodes.forEach((node) => nodeIndex.set(node.id, node));
+    const adjacency = buildAdjacency(graph);
+    const visibleNodeIds = initialVisibleSet(rootId, adjacency, INITIAL_VISIBLE_DEPTH);
+
+    const elements = [];
+    visibleNodeIds.forEach((id) => {
+      const node = nodeIndex.get(id);
+      if (!node) {
+        return;
+      }
+      elements.push(buildCytoscapeNode(node, rootId, hiddenNeighborCount(id, adjacency, visibleNodeIds)));
     });
     graph.edges.forEach((edge, index) => {
-      elements.push({
-        data: {
-          id: `edge-${index}`,
-          source: edge.source,
-          target: edge.target,
-          label: edge.label,
-        },
-      });
+      if (!visibleNodeIds.has(edge.source) || !visibleNodeIds.has(edge.target)) {
+        return;
+      }
+      elements.push(buildCytoscapeEdge(edge, index));
     });
 
     const perTypeStyles = Array.from(typesPresent).map((type) => ({
@@ -153,8 +157,10 @@
       },
     }));
 
-    const useBreadthFirst = graph.nodes.length > 30;
-    const layout = useBreadthFirst
+    const cachedPositions = graph.cachedPositions || null;
+    const layoutHash = graph.layoutHash || null;
+    const useBreadthFirst = elements.filter((el) => !el.data.source).length > 30;
+    const computedLayout = useBreadthFirst
       ? {
           name: 'breadthfirst',
           animate: false,
@@ -179,6 +185,19 @@
           nestingFactor: 1.4,
           fit: true,
         };
+    // Use cached positions when every visible node has one. Otherwise
+    // fall back to the computed layout — partial cache hits would
+    // leave nodes overlapping at (0,0).
+    const haveAllCached = cachedPositions
+      && elements.every((el) => el.data.source || cachedPositions[el.data.id]);
+    const layout = haveAllCached
+      ? {
+          name: 'preset',
+          positions: (node) => cachedPositions[node.id()] || { x: 0, y: 0 },
+          fit: true,
+          padding: 100,
+        }
+      : computedLayout;
 
     const cy = window.cytoscape({
       container: element,
@@ -192,11 +211,11 @@
             'border-color': '#2f6fed',
             'border-width': 2.5,
             color: '#232429',
-            content: 'data(label)',
+            content: 'data(displayLabel)',
             'font-size': 12,
             'font-weight': 500,
             'height': 56,
-            'label': 'data(label)',
+            'label': 'data(displayLabel)',
             'text-max-width': 160,
             'text-valign': 'bottom',
             'text-margin-y': 4,
@@ -231,6 +250,17 @@
           },
         },
         {
+          // Visual hint for nodes that still have hidden neighbors in
+          // the closure but haven't been expanded yet. Combined with
+          // the "(+N)" suffix on the label, the user can see at a
+          // glance where more graph is available.
+          selector: 'node.has-hidden',
+          style: {
+            'border-style': 'double',
+            'border-width': 4,
+          },
+        },
+        {
           selector: 'edge',
           style: {
             'curve-style': 'bezier',
@@ -251,6 +281,33 @@
       wheelSensitivity: 0.25,
     });
 
+    const state = {
+      cy,
+      rootId,
+      nodeIndex,
+      edges: graph.edges,
+      adjacency,
+      visibleNodeIds,
+      visibleEdgeIndexes: new Set(
+        graph.edges
+          .map((edge, idx) => ({ edge, idx }))
+          .filter(({ edge }) => visibleNodeIds.has(edge.source) && visibleNodeIds.has(edge.target))
+          .map(({ idx }) => idx),
+      ),
+      layoutConfig: computedLayout,
+      layoutHash,
+      cachedPositions,
+    };
+    graphStates.set(element, state);
+
+    // First-paint only: when the layout was computed (not preset from
+    // cache), persist the positions for the next visitor so the same
+    // closure paints instantly. Skip if the server didn't give us a
+    // hash to key the cache by.
+    if (!haveAllCached && layoutHash) {
+      cy.one('layoutstop', () => persistLayoutPositions(cy, layoutHash, state));
+    }
+
     cy.on('tap', 'node', (event) => {
       const data = event.target.data();
       // Cmd/Ctrl + click follows immediately for power users.
@@ -269,7 +326,229 @@
       }
     });
 
-    renderLegend(element, typesPresent);
+    renderLegend(element, typesPresent, graph.entityTypeLabels || {});
+  }
+
+  /**
+   * Sends current node positions to the server-side cache. Best-effort:
+   * failures are swallowed so a missing cache endpoint doesn't break
+   * the graph view. The hash is the closure's content_hash digest,
+   * so any entity mutation invalidates the cache for free.
+   */
+  function persistLayoutPositions(cy, hash, state) {
+    const positions = {};
+    cy.nodes().forEach((node) => {
+      const pos = node.position();
+      positions[node.id()] = { x: pos.x, y: pos.y };
+    });
+    // Mirror into client-side state so a follow-up expansion can place
+    // newly-revealed nodes at their cached positions instead of in a
+    // ring around the parent.
+    state.cachedPositions = positions;
+    const basePath = (drupalSettings.path && drupalSettings.path.baseUrl) || '/';
+    fetch(`${basePath}admin/content/content-graph/layout-cache/${encodeURIComponent(hash)}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(positions),
+    }).catch(() => { /* best-effort cache; non-fatal */ });
+  }
+
+  /**
+   * Builds an undirected adjacency map for the closure. The walker
+   * treats every edge as bidirectional so expanding from any node
+   * surfaces both its outgoing and incoming graph neighbors.
+   */
+  function buildAdjacency(graph) {
+    const adjacency = new Map();
+    graph.nodes.forEach((node) => adjacency.set(node.id, new Set()));
+    graph.edges.forEach((edge) => {
+      if (!adjacency.has(edge.source)) {
+        adjacency.set(edge.source, new Set());
+      }
+      if (!adjacency.has(edge.target)) {
+        adjacency.set(edge.target, new Set());
+      }
+      adjacency.get(edge.source).add(edge.target);
+      adjacency.get(edge.target).add(edge.source);
+    });
+    return adjacency;
+  }
+
+  /**
+   * Returns the set of node ids reachable from the root within
+   * `maxDepth` hops. When the root is unknown the entire graph is
+   * returned so the renderer falls back to the previous behavior.
+   */
+  function initialVisibleSet(rootId, adjacency, maxDepth) {
+    if (!rootId || !adjacency.has(rootId)) {
+      return new Set(adjacency.keys());
+    }
+    const visible = new Set([rootId]);
+    let frontier = [rootId];
+    for (let depth = 0; depth < maxDepth && frontier.length > 0; depth += 1) {
+      const next = [];
+      frontier.forEach((id) => {
+        adjacency.get(id).forEach((neighbor) => {
+          if (!visible.has(neighbor)) {
+            visible.add(neighbor);
+            next.push(neighbor);
+          }
+        });
+      });
+      frontier = next;
+    }
+    return visible;
+  }
+
+  /**
+   * Counts how many of a node's neighbors are not currently visible.
+   * Used to drive the +N label and the panel's expand button.
+   */
+  function hiddenNeighborCount(nodeId, adjacency, visibleNodeIds) {
+    const neighbors = adjacency.get(nodeId);
+    if (!neighbors) {
+      return 0;
+    }
+    let count = 0;
+    neighbors.forEach((id) => {
+      if (!visibleNodeIds.has(id)) {
+        count += 1;
+      }
+    });
+    return count;
+  }
+
+  /**
+   * Builds the cytoscape data + classes payload for one node.
+   */
+  function buildCytoscapeNode(node, rootId, hidden) {
+    return {
+      data: {
+        id: node.id,
+        label: node.label,
+        displayLabel: displayLabel(node.label, hidden),
+        type: node.type,
+        drupalId: node.drupalId || null,
+        graphUrl: node.graphUrl || null,
+        missing: node.missing,
+        isRoot: node.id === rootId,
+        hiddenNeighbors: hidden,
+        // Followable iff the server gave us a routable URL for this
+        // entity and the node isn't the current root.
+        followable: !node.missing && !!node.graphUrl && node.id !== rootId,
+      },
+      classes: [
+        node.missing ? 'missing' : '',
+        node.id === rootId ? 'is-root' : '',
+        hidden > 0 ? 'has-hidden' : '',
+      ].filter(Boolean).join(' '),
+    };
+  }
+
+  function buildCytoscapeEdge(edge, index) {
+    return {
+      data: {
+        id: `edge-${index}`,
+        source: edge.source,
+        target: edge.target,
+        label: edge.label,
+      },
+    };
+  }
+
+  function displayLabel(label, hidden) {
+    return hidden > 0 ? `${label} (+${hidden})` : label;
+  }
+
+  /**
+   * Reveals every hidden neighbor of a node, attaches edges, and
+   * recomputes the +N affordance on the affected nodes. Returns the
+   * number of nodes newly added.
+   */
+  function expandNeighbors(graphElement, nodeId) {
+    const state = graphStates.get(graphElement);
+    if (!state) {
+      return 0;
+    }
+    const neighbors = state.adjacency.get(nodeId);
+    if (!neighbors || neighbors.size === 0) {
+      return 0;
+    }
+    const newlyVisible = [];
+    neighbors.forEach((id) => {
+      if (!state.visibleNodeIds.has(id)) {
+        state.visibleNodeIds.add(id);
+        newlyVisible.push(id);
+      }
+    });
+    if (newlyVisible.length === 0) {
+      return 0;
+    }
+
+    const parent = state.cy.getElementById(nodeId);
+    const parentPos = parent.position();
+    const radius = 220;
+    const angleStep = (Math.PI * 2) / newlyVisible.length;
+    newlyVisible.forEach((id, i) => {
+      const node = state.nodeIndex.get(id);
+      if (!node) {
+        return;
+      }
+      const element = buildCytoscapeNode(node, state.rootId, hiddenNeighborCount(id, state.adjacency, state.visibleNodeIds));
+      // Prefer the cached position so the layout stays stable across
+      // expansions; otherwise drop the new node in a ring around its
+      // parent so it lands somewhere sensible without re-running the
+      // whole layout.
+      const cached = state.cachedPositions && state.cachedPositions[id];
+      if (cached) {
+        element.position = { x: cached.x, y: cached.y };
+      }
+      else {
+        const angle = i * angleStep - Math.PI / 2;
+        element.position = {
+          x: parentPos.x + Math.cos(angle) * radius,
+          y: parentPos.y + Math.sin(angle) * radius,
+        };
+      }
+      state.cy.add(element);
+    });
+
+    state.edges.forEach((edge, idx) => {
+      if (state.visibleEdgeIndexes.has(idx)) {
+        return;
+      }
+      if (!state.visibleNodeIds.has(edge.source) || !state.visibleNodeIds.has(edge.target)) {
+        return;
+      }
+      state.cy.add(buildCytoscapeEdge(edge, idx));
+      state.visibleEdgeIndexes.add(idx);
+    });
+
+    refreshHiddenAffordance(state, nodeId);
+    newlyVisible.forEach((id) => refreshHiddenAffordance(state, id));
+    return newlyVisible.length;
+  }
+
+  /**
+   * Recomputes the +N label and `has-hidden` class for one node so the
+   * UI mirrors the current visibility state after expansion.
+   */
+  function refreshHiddenAffordance(state, nodeId) {
+    const element = state.cy.getElementById(nodeId);
+    if (element.empty()) {
+      return;
+    }
+    const hidden = hiddenNeighborCount(nodeId, state.adjacency, state.visibleNodeIds);
+    const label = element.data('label');
+    element.data('hiddenNeighbors', hidden);
+    element.data('displayLabel', displayLabel(label, hidden));
+    if (hidden > 0) {
+      element.addClass('has-hidden');
+    }
+    else {
+      element.removeClass('has-hidden');
+    }
   }
 
   /**
@@ -345,7 +624,7 @@
     return String(value).replace(/(["\\])/g, '\\$1');
   }
 
-  function renderLegend(graphElement, typesPresent) {
+  function renderLegend(graphElement, typesPresent, entityTypeLabels) {
     const existing = graphElement.parentNode.querySelector('.content-graph-preview__legend');
     if (existing) {
       existing.remove();
@@ -353,22 +632,27 @@
     if (typesPresent.size === 0) {
       return;
     }
+    const labels = entityTypeLabels || {};
     const legend = document.createElement('div');
     legend.className = 'content-graph-preview__legend';
     legend.setAttribute('aria-label', Drupal.t('Legend: node color by entity type'));
-    Array.from(typesPresent).sort().forEach((type) => {
-      const item = document.createElement('span');
-      item.className = 'content-graph-preview__legend-item';
-      const swatch = document.createElement('span');
-      swatch.className = 'content-graph-preview__legend-swatch';
-      swatch.style.background = fillForType(type);
-      swatch.style.borderColor = strokeForType(type);
-      const label = document.createElement('span');
-      label.textContent = type;
-      item.appendChild(swatch);
-      item.appendChild(label);
-      legend.appendChild(item);
-    });
+    // Sort by display label so the legend reads naturally ("Content"
+    // before "Media" before "User") rather than by machine name.
+    Array.from(typesPresent)
+      .sort((a, b) => (labels[a] || a).localeCompare(labels[b] || b))
+      .forEach((type) => {
+        const item = document.createElement('span');
+        item.className = 'content-graph-preview__legend-item';
+        const swatch = document.createElement('span');
+        swatch.className = 'content-graph-preview__legend-swatch';
+        swatch.style.background = fillForType(type);
+        swatch.style.borderColor = strokeForType(type);
+        const label = document.createElement('span');
+        label.textContent = labels[type] || type;
+        item.appendChild(swatch);
+        item.appendChild(label);
+        legend.appendChild(item);
+      });
     graphElement.parentNode.insertBefore(legend, graphElement);
   }
 
@@ -495,7 +779,7 @@
       group.appendChild(label);
     });
 
-    renderLegend(element, typesPresent);
+    renderLegend(element, typesPresent, graph.entityTypeLabels || {});
   }
 
   function showEntityJson(graphElement, id, label, missing, nodeData) {
@@ -505,7 +789,21 @@
     panel.querySelector('.content-graph-preview__json-panel__subtitle').textContent = `${entityType} · ${uuid || '(unknown uuid)'}`;
 
     updateFollowLink(panel, nodeData);
+    updateExpandControl(panel, graphElement, id, nodeData);
     const body = panel.querySelector('.content-graph-preview__json-panel__body');
+
+    // Cancel any in-flight fetch from a prior click. Without this a
+    // slow response can land after a newer click already populated
+    // the panel, leaving the user looking at the wrong entity's JSON
+    // under the new entity's title — or worse, the panel appears
+    // stuck on "Loading…" because the visible state belongs to a
+    // request that was overwritten.
+    if (panelInflightController) {
+      panelInflightController.abort();
+    }
+    const controller = new AbortController();
+    panelInflightController = controller;
+    const requestId = ++panelLatestRequestId;
 
     if (!entityType || !uuid || missing) {
       body.textContent = JSON.stringify(
@@ -519,7 +817,11 @@
     body.textContent = Drupal.t('Loading…');
     const basePath = (drupalSettings.path && drupalSettings.path.baseUrl) || '/';
     const url = `${basePath}admin/content/content-graph/entity/${encodeURIComponent(entityType)}/${encodeURIComponent(uuid)}/json`;
-    fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    fetch(url, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
       .then((response) => {
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
@@ -527,9 +829,15 @@
         return response.json();
       })
       .then((data) => {
+        if (requestId !== panelLatestRequestId) {
+          return;
+        }
         body.textContent = JSON.stringify(data, null, 2);
       })
       .catch((error) => {
+        if (error.name === 'AbortError' || requestId !== panelLatestRequestId) {
+          return;
+        }
         body.textContent = JSON.stringify({ error: error.message }, null, 2);
       });
   }
@@ -553,6 +861,32 @@
       link.removeAttribute('href');
       link.hidden = true;
     }
+  }
+
+  /**
+   * Wires the "Expand connections" button to the graph state for the
+   * clicked node. The button is hidden when the selected node has no
+   * hidden neighbors (already fully expanded, or the entire closure
+   * fit under the initial depth bound).
+   */
+  function updateExpandControl(panel, graphElement, nodeId, nodeData) {
+    const button = panel.querySelector('.content-graph-preview__json-panel__expand');
+    if (!button) {
+      return;
+    }
+    const state = graphStates.get(graphElement);
+    const hidden = state ? hiddenNeighborCount(nodeId, state.adjacency, state.visibleNodeIds) : 0;
+    if (!state || hidden === 0 || (nodeData && nodeData.missing)) {
+      button.hidden = true;
+      button.onclick = null;
+      return;
+    }
+    button.textContent = Drupal.t('Expand connections (+@n)', { '@n': hidden });
+    button.hidden = false;
+    button.onclick = () => {
+      expandNeighbors(graphElement, nodeId);
+      updateExpandControl(panel, graphElement, nodeId, nodeData);
+    };
   }
 
   function ensurePanel() {
@@ -598,9 +932,19 @@
     follow.hidden = true;
     follow.setAttribute('aria-label', Drupal.t('Open this entity\'s content graph'));
 
+    // Expand control reveals this node's hidden 1-hop neighbors in the
+    // current canvas without navigating away. Shown only when the
+    // selected node still has hidden neighbors in the closure.
+    const expand = document.createElement('button');
+    expand.type = 'button';
+    expand.className = 'content-graph-preview__json-panel__expand';
+    expand.textContent = Drupal.t('Expand connections');
+    expand.hidden = true;
+
     header.appendChild(title);
     header.appendChild(subtitle);
     header.appendChild(follow);
+    header.appendChild(expand);
     header.appendChild(close);
 
     const body = document.createElement('pre');
