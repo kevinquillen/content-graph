@@ -6,21 +6,25 @@ namespace Drupal\content_graph;
 
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableInterface;
 
 /**
  * Hydrates the graph by walking live Entity API references.
+ *
+ * The walker delegates target discovery to provider plugins via their
+ * discoverEdges() output. That keeps the live walker in lock-step with
+ * the indexer: anything a provider records as an edge in the projection
+ * is also followed at live-indexing time. New field types
+ * (layout_section, paragraphs, canvas) only need a provider plugin —
+ * no changes here.
  */
 final readonly class GraphLiveIndexer implements GraphLiveIndexerInterface {
 
-  /**
-   * Constructs a live graph indexer.
-   *
-   * @param \Drupal\content_graph\GraphIndexerInterface $graphIndexer
-   *   The graph indexer.
-   */
   public function __construct(
     private GraphIndexerInterface $graphIndexer,
+    private ContentGraphProviderManagerInterface $providerManager,
+    private EntityTypeManagerInterface $entityTypeManager,
   ) {
   }
 
@@ -58,75 +62,39 @@ final readonly class GraphLiveIndexer implements GraphLiveIndexerInterface {
     }
     $visited[$key] = TRUE;
 
-    if ($this->graphIndexer->supports($entity)) {
-      $counts['indexed'] += $this->graphIndexer->indexKnownRevisions($entity);
-    }
-    else {
+    if (!$this->graphIndexer->supports($entity)) {
       $counts['skipped']++;
       return;
     }
+    $counts['indexed'] += $this->graphIndexer->indexKnownRevisions($entity);
 
     if (!$entity instanceof ContentEntityInterface || $depth === $maxDepth) {
       return;
     }
 
-    foreach ($entity->getFieldDefinitions() as $field_name => $definition) {
-      if (!$entity->hasField($field_name) || $definition->isComputed()) {
-        continue;
-      }
-      $field_type = $definition->getType();
-      if (in_array($field_type, ['entity_reference', 'entity_reference_revisions', 'file', 'image'], TRUE)) {
-        foreach ($entity->get($field_name) as $item) {
-          $target = $item->entity ?? NULL;
-          if ($target instanceof EntityInterface) {
-            $this->walk($target, $depth + 1, $maxDepth, $visited, $counts);
-          }
-        }
-        continue;
-      }
-      if ($field_type === 'link') {
-        foreach ($entity->get($field_name) as $item) {
-          $target = $this->resolveLinkTarget($item->uri ?? NULL);
-          if ($target instanceof EntityInterface) {
-            $this->walk($target, $depth + 1, $maxDepth, $visited, $counts);
-          }
-        }
+    $provider = $this->providerManager->getProviderForEntity($entity);
+    if ($provider === NULL) {
+      return;
+    }
+    foreach ($provider->discoverEdges($entity) as $edge) {
+      $target = $this->loadEdgeTarget($edge);
+      if ($target instanceof EntityInterface) {
+        $this->walk($target, $depth + 1, $maxDepth, $visited, $counts);
       }
     }
   }
 
   /**
-   * Resolves a link field URI to the target content entity when applicable.
-   *
-   * Link items containing entity URIs (`entity:type/id`) are graph
-   * dependencies. Anything else (http://, mailto:, internal:) is ignored.
-   *
-   * @param mixed $uri
-   *   The link item URI value.
-   *
-   * @return \Drupal\Core\Entity\EntityInterface|null
-   *   The referenced entity, or NULL when the URI does not resolve.
+   * Loads the target entity referenced by an edge row.
    */
-  private function resolveLinkTarget(mixed $uri): ?EntityInterface {
-    if (!is_string($uri) || !str_starts_with($uri, 'entity:')) {
+  private function loadEdgeTarget(array $edge): ?EntityInterface {
+    $targetType = (string) ($edge['target_entity_type'] ?? '');
+    $targetId = (string) ($edge['target_id'] ?? '');
+    if ($targetType === '' || $targetId === '' || !$this->entityTypeManager->hasDefinition($targetType)) {
       return NULL;
     }
-    $rest = substr($uri, strlen('entity:'));
-    $slash = strpos($rest, '/');
-    if ($slash === FALSE) {
-      return NULL;
-    }
-    $target_type = substr($rest, 0, $slash);
-    $target_id = strtok(substr($rest, $slash + 1), '?#');
-    if ($target_type === '' || $target_id === '' || $target_id === FALSE) {
-      return NULL;
-    }
-    $entity_type_manager = \Drupal::entityTypeManager();
-    if (!$entity_type_manager->hasDefinition($target_type)) {
-      return NULL;
-    }
-    $target = $entity_type_manager->getStorage($target_type)->load($target_id);
-    return $target instanceof EntityInterface ? $target : NULL;
+    $entity = $this->entityTypeManager->getStorage($targetType)->load($targetId);
+    return $entity instanceof EntityInterface ? $entity : NULL;
   }
 
   /**

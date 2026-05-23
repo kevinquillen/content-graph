@@ -80,7 +80,8 @@ final class ContentGraphLiveIndexerTest extends KernelTestBase {
 
     $author = User::create(['name' => 'live author', 'status' => 1]);
     $author->save();
-    $term = Term::create(['vid' => 'tags', 'name' => 'live tag'])->setNewRevision(FALSE);
+    $term = Term::create(['vid' => 'tags', 'name' => 'live tag']);
+    $term->setNewRevision(FALSE);
     $term->save();
     $file = File::create([
       'uri' => 'public://live-indexer.txt',

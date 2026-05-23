@@ -176,6 +176,8 @@ services:
     class: Drupal\content_graph\GraphLiveIndexer
     arguments:
       - '@content_graph.indexer'
+      - '@plugin.manager.content_graph_provider'
+      - '@entity_type.manager'
   Drupal\content_graph\GraphLiveIndexerInterface: '@content_graph.live_indexer'
 
   content_graph.traversal:
