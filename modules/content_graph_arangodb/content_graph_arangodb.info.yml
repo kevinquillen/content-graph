@@ -1,0 +1,7 @@
+name: Content Graph ArangoDB
+type: module
+description: 'Mirrors the content_graph projection AND entity JSON payloads to ArangoDB. Multi-model store — graph traversal via AQL plus document queries (and ArangoSearch full-text) against the same content.'
+package: Content
+core_version_requirement: ^10.2 || ^11 || ^12
+dependencies:
+  - content_graph:content_graph

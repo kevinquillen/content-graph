@@ -1,0 +1,26 @@
+services:
+  content_graph_arangodb.client:
+    class: ArangoDBClient\Connection
+    factory: ['Drupal\content_graph_arangodb\ArangoDbClientFactory', 'fromSettings']
+    arguments: ['@settings']
+
+  logger.channel.content_graph_arangodb:
+    parent: logger.channel_base
+    arguments: ['content_graph_arangodb']
+
+  content_graph_arangodb.payload_provider:
+    class: Drupal\content_graph_arangodb\DefaultEntityPayloadProvider
+    arguments:
+      - '@content_graph.normalizer'
+      - '@content_graph.sensitive_field_redactor'
+  Drupal\content_graph_arangodb\EntityPayloadProviderInterface: '@content_graph_arangodb.payload_provider'
+
+  content_graph_arangodb.sync:
+    class: Drupal\content_graph_arangodb\ArangoDbSync
+    arguments:
+      - '@content_graph_arangodb.client'
+      - '@content_graph.database'
+      - '@entity.repository'
+      - '@content_graph_arangodb.payload_provider'
+      - '@logger.channel.content_graph_arangodb'
+  Drupal\content_graph_arangodb\ArangoDbSyncInterface: '@content_graph_arangodb.sync'

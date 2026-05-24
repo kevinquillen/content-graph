@@ -1,0 +1,44 @@
+<?php
+
+/**
+ * @file
+ * Install hooks for Content Graph ArangoDB.
+ */
+
+declare(strict_types=1);
+
+/**
+ * Reminds operators to configure $settings and backfill.
+ */
+function content_graph_arangodb_install(): void {
+  \Drupal::messenger()->addStatus(t(
+    'Content Graph ArangoDB is installed. Configure $settings["content_graph_arangodb"] '
+    . 'in settings.php, then run <code>drush content-graph:arangodb-status</code> to '
+    . 'verify the connection and <code>drush content-graph:arangodb-sync</code> to '
+    . 'reconcile the existing SQL projection into ArangoDB.',
+  ));
+}
+
+/**
+ * Optionally purges ArangoDB on uninstall.
+ *
+ * Drops the module-owned collections + named graph only when
+ * content_graph_arangodb.settings has purge_on_uninstall set TRUE
+ * (the default). Failures are swallowed so a broken ArangoDB
+ * connection doesn't block uninstall.
+ */
+function content_graph_arangodb_uninstall(): void {
+  $config = \Drupal::config('content_graph_arangodb.settings');
+  if (!(bool) $config->get('purge_on_uninstall')) {
+    return;
+  }
+  try {
+    \Drupal::service('content_graph_arangodb.sync')->purge();
+  }
+  catch (\Throwable $e) {
+    \Drupal::logger('content_graph_arangodb')->warning(
+      'ArangoDB purge on uninstall failed (mirror left as-is): @msg',
+      ['@msg' => $e->getMessage()],
+    );
+  }
+}

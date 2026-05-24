@@ -1,0 +1,4 @@
+administer content graph arangodb:
+  title: 'Administer Content Graph ArangoDB'
+  description: 'Configure the ArangoDB connection, sync mode, and entity-type allowlist. Holders can change which entities are mirrored.'
+  restrict access: true
