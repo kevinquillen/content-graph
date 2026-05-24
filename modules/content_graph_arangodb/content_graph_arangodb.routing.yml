@@ -1,0 +1,7 @@
+content_graph_arangodb.settings:
+  path: '/admin/config/services/content-graph-arangodb'
+  defaults:
+    _form: '\Drupal\content_graph_arangodb\Form\ArangoDbSettingsForm'
+    _title: 'Content Graph ArangoDB'
+  requirements:
+    _permission: 'administer content graph arangodb'

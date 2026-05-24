@@ -1,0 +1,8 @@
+services:
+  content_graph_arangodb.commands:
+    class: Drupal\content_graph_arangodb\Commands\ArangoDbCommands
+    arguments:
+      - '@content_graph_arangodb.sync'
+      - '@content_graph_arangodb.client'
+    tags:
+      - { name: drush.command }

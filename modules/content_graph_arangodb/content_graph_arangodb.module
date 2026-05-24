@@ -1,0 +1,86 @@
+<?php
+
+/**
+ * @file
+ * Entity hooks that propagate changes to the ArangoDB mirror.
+ *
+ * Three sync modes (configurable via content_graph_arangodb.settings):
+ *
+ * - `incremental` — inline sync on save/delete. Lowest latency,
+ *   error surfaces to the editor.
+ * - `queued` (default) — enqueue a job per change; queue worker
+ *   processes asynchronously.
+ * - `disabled` — hooks are no-ops; reconcile manually via
+ *   `drush content-graph:arangodb-sync`.
+ *
+ * Same shape as the Neo4j submodule's hooks. Both submodules can
+ * be enabled simultaneously and will mirror to their respective
+ * backends independently.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Entity\EntityInterface;
+
+/**
+ * Implements hook_entity_insert().
+ */
+function content_graph_arangodb_entity_insert(EntityInterface $entity): void {
+  _content_graph_arangodb_dispatch('sync', $entity);
+}
+
+/**
+ * Implements hook_entity_update().
+ */
+function content_graph_arangodb_entity_update(EntityInterface $entity): void {
+  _content_graph_arangodb_dispatch('sync', $entity);
+}
+
+/**
+ * Implements hook_entity_delete().
+ */
+function content_graph_arangodb_entity_delete(EntityInterface $entity): void {
+  _content_graph_arangodb_dispatch('delete', $entity);
+}
+
+/**
+ * Routes one entity event to ArangoDB sync (inline or via queue).
+ *
+ * Failures are swallowed and logged: an unreachable ArangoDB must
+ * never block a Drupal save. Drift is recoverable via bulk reconcile.
+ */
+function _content_graph_arangodb_dispatch(string $op, EntityInterface $entity): void {
+  $config = \Drupal::config('content_graph_arangodb.settings');
+  $mode = (string) $config->get('sync_mode');
+  if ($mode === 'disabled') {
+    return;
+  }
+  $allowlist = (array) ($config->get('entity_types') ?? []);
+  $entityType = $entity->getEntityTypeId();
+  if ($allowlist !== [] && !in_array($entityType, $allowlist, TRUE)) {
+    return;
+  }
+  $uuid = (string) $entity->uuid();
+  if ($uuid === '') {
+    return;
+  }
+  if ($mode === 'incremental') {
+    try {
+      $sync = \Drupal::service('content_graph_arangodb.sync');
+      $op === 'sync' ? $sync->syncEntity($entityType, $uuid) : $sync->deleteEntity($entityType, $uuid);
+    }
+    catch (\Throwable $e) {
+      \Drupal::logger('content_graph_arangodb')->error(
+        'Inline ArangoDB sync failed for @type:@uuid — @msg',
+        ['@type' => $entityType, '@uuid' => $uuid, '@msg' => $e->getMessage()],
+      );
+    }
+    return;
+  }
+  // queued (default).
+  \Drupal::queue('content_graph_arangodb_sync')->createItem([
+    'op' => $op,
+    'entity_type' => $entityType,
+    'uuid' => $uuid,
+  ]);
+}

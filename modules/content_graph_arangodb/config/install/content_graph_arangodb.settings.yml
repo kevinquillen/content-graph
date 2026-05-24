@@ -1,0 +1,4 @@
+sync_mode: queued
+entity_types: []
+batch_size: 500
+purge_on_uninstall: true
