@@ -26,6 +26,55 @@ The graph tables live on either the default Drupal database or a sidecar
 connection named `content_graph` if one is declared in `settings.php` — see
 `GraphDatabase::connection()`.
 
+### Per-entity JSON document
+
+`content_graph_entity` also stores each entity's normalized + redacted
+payload as JSON in the `document` column. Same shape as the
+[ArangoDB submodule](modules/content_graph_arangodb/README.md)'s
+`cg_entities` document body, so parsing code that targets either
+backend works against both:
+
+```json
+{
+  "entityType": "node",
+  "uuid": "0b6af32e-…",
+  "drupalId": "42",
+  "bundle": "article",
+  "label": "Hello world",
+  "langcode": "en",
+  "contentHash": "f4c1…",
+  "fields": {
+    "title":      { "type": "string",    "values": [{ "value": "Hello world" }] },
+    "field_body": { "type": "text_long", "values": [{ "value": "…" }] }
+  }
+}
+```
+
+Stored as `text` size `big` (`longtext` on MySQL, `text` on PostgreSQL/SQLite)
+for portability. Sites that want JSON path indexing on MySQL can run
+`ALTER TABLE content_graph_entity MODIFY document JSON;` post-install —
+the payload format doesn't change. On PostgreSQL, `ALTER COLUMN
+document TYPE jsonb USING document::jsonb;` gives you `jsonb` semantics
+with the same trick.
+
+Read pattern:
+
+```php
+$rows = \Drupal::service('content_graph.database')
+  ->rows('content_graph_entity', ['entity_type' => 'node', 'uuid' => $uuid]);
+$document = json_decode($rows[0]['document'] ?? '', TRUE);
+// $document['fields']['title']['values'][0]['value'] === 'Hello world'
+```
+
+Sensitive fields (passwords, etc.) are stripped by `SensitiveFieldRedactor`
+before the JSON is stored, so the documents are safe to expose to
+read-only consumers (the headless API submodule, downstream sync to
+Neo4j/ArangoDB, third-party adapters).
+
+On existing sites, run `drush updb` to add the column
+(`content_graph_update_10002`), then `drush content-graph:rebuild` to
+backfill it for rows that haven't changed since the update.
+
 ### Providers
 
 Per-entity-type support is plugin-based. Each provider answers three

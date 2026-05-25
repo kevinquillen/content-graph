@@ -83,6 +83,15 @@ function content_graph_schema(): array {
       'deleted' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
       'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
       'updated_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      // The full normalized + redacted entity payload as JSON. Lets
+      // consumers fetch the entity body from the projection without
+      // round-tripping through Drupal's entity API. Stored as text
+      // (size: 'big' → longtext on MySQL, text on PostgreSQL/SQLite)
+      // for portability across every database Drupal supports.
+      // Sites that want JSON path indexing can ALTER the column to
+      // MySQL's native JSON type (or PostgreSQL jsonb) post-install
+      // — the stored payload is valid JSON either way.
+      'document' => ['type' => 'text', 'size' => 'big'],
     ],
     'primary key' => ['id'],
     'unique keys' => ['entity_uuid' => ['entity_type', 'uuid']],
@@ -250,4 +259,37 @@ function content_graph_update_10001(): void {
   if (!$connection->schema()->tableExists('content_graph_layout_cache')) {
     $connection->schema()->createTable('content_graph_layout_cache', $schema['content_graph_layout_cache']);
   }
+}
+
+/**
+ * Adds the `document` JSON column to content_graph_entity.
+ *
+ * Stores the normalized + redacted entity payload alongside the
+ * existing metadata so consumers can fetch entity bodies straight
+ * from the projection table. The column is nullable on existing
+ * rows; the next reindex (or queued entity update) populates it.
+ *
+ * Run `drush content-graph:rebuild` afterwards to backfill the
+ * column for entities that haven't changed since the update.
+ */
+function content_graph_update_10002(): void {
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+  $schemaApi = $connection->schema();
+  if ($schemaApi->tableExists('content_graph_entity') && !$schemaApi->fieldExists('content_graph_entity', 'document')) {
+    $schemaApi->addField('content_graph_entity', 'document', [
+      'type' => 'text',
+      'size' => 'big',
+      'description' => 'Normalized + redacted entity payload as JSON.',
+    ]);
+  }
+  \Drupal::messenger()->addStatus(t(
+    'Added the document column to content_graph_entity. Run '
+    . '<code>drush content-graph:rebuild</code> to backfill it for '
+    . 'existing rows.',
+  ));
 }
