@@ -14,6 +14,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Entity\RevisionableStorageInterface;
 use Drupal\Core\File\FileSystemInterface;
+use Drupal\content_graph\SensitiveFieldRedactor;
 
 /**
  * Writes entity, revision, edge, and asset rows into the graph projection.
@@ -57,6 +58,7 @@ final class GraphIndexer implements GraphIndexerInterface {
     private readonly TimeInterface $time,
     private readonly ContentGraphProviderManagerInterface $providerManager,
     private readonly FileSystemInterface $fileSystem,
+    private readonly SensitiveFieldRedactor $redactor,
   ) {
   }
 
@@ -102,6 +104,7 @@ final class GraphIndexer implements GraphIndexerInterface {
             'deleted' => 0,
             'created_at' => $now,
             'updated_at' => $now,
+            'document' => $this->buildDocumentJson($entity, $normalized, $content_hash, $langcode),
           ]
       );
 
@@ -439,6 +442,35 @@ final class GraphIndexer implements GraphIndexerInterface {
     }
     $query->condition('revision_id', $revision_id, '<>');
     $query->execute();
+  }
+
+  /**
+   * Builds the JSON document payload stored on content_graph_entity.
+   *
+   * Same shape as the ArangoDB submodule's cg_entities document so
+   * downstream consumers can hit either backend with the same
+   * parsing code. The `fields` block goes through the same
+   * SensitiveFieldRedactor the package builder uses, so passwords
+   * and other secrets never land in the projection table.
+   */
+  private function buildDocumentJson(
+    EntityInterface $entity,
+    array $normalized,
+    string $contentHash,
+    ?string $langcode,
+  ): string {
+    $redacted = $this->redactor->redactNormalizedPayload($normalized);
+    $document = [
+      'entityType' => $entity->getEntityTypeId(),
+      'uuid' => (string) $entity->uuid(),
+      'drupalId' => (string) $entity->id(),
+      'bundle' => $entity instanceof ContentEntityInterface ? $entity->bundle() : NULL,
+      'label' => mb_substr((string) $entity->label(), 0, 512),
+      'langcode' => $langcode,
+      'contentHash' => $contentHash,
+      'fields' => $redacted['fields'] ?? [],
+    ];
+    return (string) json_encode($document, JSON_UNESCAPED_SLASHES);
   }
 
 }
