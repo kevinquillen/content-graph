@@ -12,6 +12,6 @@ namespace Drupal\content_graph\Query;
  * collision, etc.). Runtime database errors surface as the underlying
  * connection's exceptions and aren't wrapped here.
  */
-final class RecursiveCommonTableExpressionQueryException extends \RuntimeException {
+final class CommonTableExpressionQueryException extends \RuntimeException {
 
 }

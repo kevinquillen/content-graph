@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph;
 
-use Drupal\content_graph\Query\RecursiveCommonTableExpressionQuery;
+use Drupal\content_graph\Query\CommonTableExpressionQuery;
 
 /**
  * Traverses graph edges from root entities to outgoing dependencies.
@@ -115,7 +115,7 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
     $anchorBindings = $bindings;
     unset($anchorBindings[':max_depth']);
 
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('reachable')
       ->columns('entity_type', 'uuid', 'depth')
