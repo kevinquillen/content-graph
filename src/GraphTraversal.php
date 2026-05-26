@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph;
 
+use Drupal\content_graph\Query\RecursiveCommonTableExpressionQuery;
+
 /**
  * Traverses graph edges from root entities to outgoing dependencies.
  */
@@ -77,6 +79,86 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
       'missing' => $missing,
       'cycles' => $cycles,
     ];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function reachableEntities(array $roots, int $maxDepth = 50): array {
+    if ($roots === []) {
+      return [];
+    }
+    // Build OR-of-equality clauses for the anchor. Each root needs a
+    // pair of bind variables; numeric suffixing keeps the placeholder
+    // names unique without leaking caller-supplied identifiers into
+    // the SQL string.
+    $bindings = [':max_depth' => $maxDepth];
+    $clauses = [];
+    foreach (array_values($roots) as $index => $root) {
+      if (!isset($root['entity_type'], $root['uuid'])) {
+        continue;
+      }
+      $typeKey = sprintf(':root_type_%d', $index);
+      $uuidKey = sprintf(':root_uuid_%d', $index);
+      $clauses[] = sprintf('(entity_type = %s AND uuid = %s)', $typeKey, $uuidKey);
+      $bindings[$typeKey] = (string) $root['entity_type'];
+      $bindings[$uuidKey] = (string) $root['uuid'];
+    }
+    if ($clauses === []) {
+      return [];
+    }
+    $anchorWhere = implode(' OR ', $clauses);
+    // Split anchor bindings from recursive bindings: the wrapper's
+    // collision detector treats identical key/value pairs across
+    // CTEs as idempotent, so passing :max_depth in both wouldn't
+    // throw — but keeping the split clean documents intent.
+    $anchorBindings = $bindings;
+    unset($anchorBindings[':max_depth']);
+
+    $query = new RecursiveCommonTableExpressionQuery();
+    $query
+      ->commonTableExpression('reachable')
+      ->columns('entity_type', 'uuid', 'depth')
+      ->anchor(
+        sprintf(
+          'SELECT entity_type, uuid, 0 AS depth FROM {content_graph_entity} WHERE deleted = 0 AND (%s)',
+          $anchorWhere,
+        ),
+        $anchorBindings,
+      )
+      ->recursive(
+        'SELECT child.entity_type, child.uuid, parent.depth + 1
+         FROM {content_graph_edge} edge
+         INNER JOIN {content_graph_entity} child
+           ON edge.target_entity_type = child.entity_type
+          AND edge.target_uuid = child.uuid
+         INNER JOIN reachable parent
+           ON edge.source_entity_type = parent.entity_type
+          AND edge.source_uuid = parent.uuid
+         WHERE child.deleted = 0
+           AND edge.target_uuid IS NOT NULL
+           AND parent.depth < :max_depth',
+        [':max_depth' => $maxDepth],
+      );
+    // Outer SELECT dedupes (entity_type, uuid) to MIN(depth) — UNION
+    // ALL inside the recursion produces duplicates when an entity is
+    // reachable via multiple paths.
+    $query->select(
+      'SELECT entity_type, uuid, MIN(depth) AS depth
+       FROM reachable
+       GROUP BY entity_type, uuid
+       ORDER BY MIN(depth), entity_type, uuid',
+    );
+
+    $rows = $query->execute($this->database->connection());
+    return array_values(array_map(
+      static fn (array $row): array => [
+        'entity_type' => (string) $row['entity_type'],
+        'uuid' => (string) $row['uuid'],
+        'depth' => (int) $row['depth'],
+      ],
+      $rows,
+    ));
   }
 
   /**
