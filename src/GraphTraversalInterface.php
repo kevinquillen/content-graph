@@ -51,4 +51,20 @@ interface GraphTraversalInterface {
    */
   public function reachableEntities(array $roots, int $maxDepth = 50): array;
 
+  /**
+   * Returns the outgoing-closure cluster rooted at one entity.
+   *
+   * The cluster is the root plus every entity reachable from it
+   * via outgoing edges, up to `maxDepth`. Used by the cluster-aware
+   * chunker to group entities that must travel together in an
+   * export package — clusters are the unit the packer schedules.
+   *
+   * Thin wrapper over reachableEntities() with a single-root
+   * selector; preserved as a named method to document intent at
+   * the call site.
+   *
+   * @return list<array{entity_type: string, uuid: string, depth: int}>
+   */
+  public function clusterFor(string $entityType, string $uuid, int $maxDepth = 50): array;
+
 }

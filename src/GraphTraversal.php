@@ -162,6 +162,16 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
   }
 
   /**
+   * {@inheritdoc}
+   */
+  public function clusterFor(string $entityType, string $uuid, int $maxDepth = 50): array {
+    return $this->reachableEntities(
+      [['entity_type' => $entityType, 'uuid' => $uuid]],
+      $maxDepth,
+    );
+  }
+
+  /**
    * Walks outgoing edges from one entity revision.
    *
    * @param string $entity_type
