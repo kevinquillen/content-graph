@@ -74,9 +74,23 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    * To exclude an entity type from indexing, register a provider with
    * higher priority whose discoverEdges() returns [] and use the
    * --entity-types option on `drush cgr` to keep it out of bulk rebuilds.
+   *
+   * Returns FALSE for any entity that doesn't expose a UUID. Some contrib
+   * entity types (votingapi's vote_result, history entries, log records)
+   * declare a `uuid` key in their annotation but override
+   * `baseFieldDefinitions()` without calling `parent::baseFieldDefinitions()`
+   * — so the inherited uuid base field is dropped and `$entity->uuid()`
+   * returns NULL. Without a stable UUID we can't write a unique row to
+   * `content_graph_entity` (every such entity would collide on the
+   * `(entity_type, uuid)` unique key), so the right call is to skip the
+   * type entirely.
    */
   public function supports(EntityInterface $entity): bool {
-    return $entity instanceof ContentEntityInterface;
+    if (!$entity instanceof ContentEntityInterface) {
+      return FALSE;
+    }
+    $uuid = $entity->uuid();
+    return $uuid !== NULL && $uuid !== '';
   }
 
   /**

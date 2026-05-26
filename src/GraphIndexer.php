@@ -76,6 +76,15 @@ final class GraphIndexer implements GraphIndexerInterface {
     if (!$this->supports($entity)) {
       return;
     }
+    // Defense in depth: even if a provider's supports() lets an
+    // entity through without a UUID, the projection's unique key on
+    // (entity_type, uuid) would reject an empty-uuid row. Bail
+    // explicitly so the failure is observable (not an obscure SQL
+    // constraint violation) and the rest of the bulk run continues.
+    $uuid = (string) $entity->uuid();
+    if ($uuid === '') {
+      return;
+    }
 
     $now = $this->time->getRequestTime();
     $provider = $this->provider($entity);
