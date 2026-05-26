@@ -227,16 +227,61 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
       throw new \InvalidArgumentException(sprintf('Output directory %s is missing or not writable.', $outputDir));
     }
     [$allClosureRows, $allEdges] = $this->loadBulkClosure($entityTypes);
+    if ($allClosureRows === []) {
+      return ['chunks' => [], 'totals' => ['entities' => 0, 'edges' => 0, 'assets' => 0, 'warnings' => 0, 'skipped' => 0, 'oversized' => 0]];
+    }
+
+    // Cluster-aware chunking: compute each candidate's outgoing
+    // closure in-memory (we already have every edge loaded), then
+    // pack clusters into chunks via ChunkPacker. Self-contained
+    // chunks — every entity an entry references rides in the same
+    // chunk — eliminates the cross-chunk-reference footgun the
+    // old sequential-id chunker had.
+    $rowsByKey = [];
+    foreach ($allClosureRows as $row) {
+      $rowsByKey[$row['entity_type'] . ':' . $row['uuid']] = $row;
+    }
+    $adjacency = $this->buildAdjacencyMap($allEdges, $rowsByKey);
+    $rootClusters = $this->selectRootClusters($rowsByKey, $adjacency);
+    $chunks = (new ChunkPacker())->pack($rootClusters, $chunkSize);
 
     $reports = [];
-    $totals = ['entities' => 0, 'edges' => 0, 'assets' => 0, 'warnings' => 0, 'skipped' => 0];
+    $totals = [
+      'entities' => 0,
+      'edges' => 0,
+      'assets' => 0,
+      'warnings' => 0,
+      'skipped' => 0,
+      'oversized' => 0,
+    ];
     $chunkIndex = 1;
 
-    foreach (array_chunk($allClosureRows, $chunkSize) as $chunkRows) {
-      $chunkUuids = $this->collectUuids($chunkRows);
-      $chunkEdges = $this->filterEdgesForChunk($allEdges, $chunkUuids);
-      $outputPath = sprintf('%s/pkg-%04d.zip', rtrim($outputDir, '/'), $chunkIndex);
+    foreach ($chunks as $chunk) {
+      $chunkSet = array_flip($chunk->entityKeys);
+      $chunkRows = [];
+      foreach ($chunk->entityKeys as $key) {
+        if (isset($rowsByKey[$key])) {
+          $chunkRows[] = $rowsByKey[$key];
+        }
+      }
+      // Every chunk is self-contained, so every edge whose source
+      // is in the chunk also has its target in the chunk. We still
+      // filter on both endpoints so a stale edge to a deleted
+      // target (uuid NULL or unknown) doesn't sneak in.
+      $chunkEdges = [];
+      foreach ($allEdges as $edge) {
+        $srcKey = $edge['source_entity_type'] . ':' . $edge['source_uuid'];
+        $tgtUuid = $edge['target_uuid'] ?? '';
+        if ($tgtUuid === '') {
+          continue;
+        }
+        $tgtKey = $edge['target_entity_type'] . ':' . $tgtUuid;
+        if (isset($chunkSet[$srcKey], $chunkSet[$tgtKey])) {
+          $chunkEdges[] = $edge;
+        }
+      }
 
+      $outputPath = sprintf('%s/pkg-%04d.zip', rtrim($outputDir, '/'), $chunkIndex);
       if (file_exists($outputPath)) {
         throw new \RuntimeException(sprintf(
           'Refusing to overwrite existing chunk at %s. Remove existing pkg-*.zip files before rerunning.',
@@ -248,10 +293,12 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
         closureRows: $chunkRows,
         graph: [
           'schema' => 'drupal-content-graph-package-graph/v1',
-          'mode' => 'bulk_chunk',
+          'mode' => 'cluster_chunk',
+          'cluster_only' => TRUE,
+          'chunk_oversized' => $chunk->oversized,
           'chunk_index' => $chunkIndex,
           'entity_types' => $entityTypes ?? [],
-          'roots' => [],
+          'roots' => $chunk->rootSelectors,
           'entities' => $chunkRows,
           'edges' => $chunkEdges,
           'missing' => [],
@@ -260,12 +307,25 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
         edgeCount: count($chunkEdges),
         missing: [],
         cycles: [],
-        roots: [],
+        // Pass the chunk's cluster roots through to the manifest so
+        // each chunk's manifest.json carries the entities that drove
+        // its contents. Diagnostic only; the applier doesn't read it.
+        roots: $chunk->rootSelectors,
         outputPath: $outputPath,
         operatorUuid: $operatorUuid,
         options: $options,
         progress: $progress,
       );
+
+      if ($chunk->oversized) {
+        $report['warnings'][] = sprintf(
+          'Chunk pkg-%04d.zip exceeds the configured chunk-size of %d entities (%d entities) because a single cluster was larger than the cap. Shipped intact to preserve data fidelity.',
+          $chunkIndex,
+          $chunkSize,
+          $chunk->size(),
+        );
+        $totals['oversized']++;
+      }
 
       $reports[] = $report;
       $totals['entities'] += $report['counts']['entities'];
@@ -283,37 +343,107 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
   }
 
   /**
-   * @return array<string, true>
+   * Builds an outgoing-edge adjacency map over the loaded edges,
+   * filtered to keys that exist in the projection rows.
+   *
+   * Edges with no target_uuid (unresolved references) and edges to
+   * entities not in the bulk scope are excluded so a cluster never
+   * pulls in an entity we won't actually package.
+   *
+   * @param list<array> $edges
+   * @param array<string, array> $rowsByKey
+   *
+   * @return array<string, list<string>>
    */
-  private function collectUuids(array $rows): array {
-    $map = [];
-    foreach ($rows as $row) {
-      $map[(string) $row['entity_type'] . ':' . (string) $row['uuid']] = TRUE;
+  private function buildAdjacencyMap(array $edges, array $rowsByKey): array {
+    $adjacency = [];
+    foreach ($edges as $edge) {
+      $tgtUuid = $edge['target_uuid'] ?? '';
+      if ($tgtUuid === '') {
+        continue;
+      }
+      $srcKey = $edge['source_entity_type'] . ':' . $edge['source_uuid'];
+      $tgtKey = $edge['target_entity_type'] . ':' . $tgtUuid;
+      if (!isset($rowsByKey[$srcKey]) || !isset($rowsByKey[$tgtKey])) {
+        continue;
+      }
+      $adjacency[$srcKey][] = $tgtKey;
     }
-    return $map;
+    return $adjacency;
   }
 
   /**
-   * Keeps edges whose source AND target both fall inside this chunk.
+   * Selects root clusters from the projection rows.
    *
-   * Cross-chunk edges are intentionally dropped from the chunk's graph.json
-   * because each chunk must be independently meaningful. The importer
-   * relies on entity payloads' own reference fields to reconnect across
-   * chunks at import time; chunk-local graph.json is only a navigation
-   * aid for the entities physically in that chunk.
+   * Walks the rows in descending outdegree order so host-like
+   * entities (many outgoing references) become roots first and
+   * absorb their downstream leaves. Leaves only become roots
+   * themselves when nothing already-rooted reached them.
    *
-   * @param array<string, true> $chunkUuids
+   * @param array<string, array> $rowsByKey
+   * @param array<string, list<string>> $adjacency
+   *
+   * @return list<RootCluster>
    */
-  private function filterEdgesForChunk(array $allEdges, array $chunkUuids): array {
-    $filtered = [];
-    foreach ($allEdges as $edge) {
-      $sourceKey = $edge['source_entity_type'] . ':' . $edge['source_uuid'];
-      $targetKey = ($edge['target_entity_type'] ?? '') . ':' . ($edge['target_uuid'] ?? '');
-      if (isset($chunkUuids[$sourceKey]) && isset($chunkUuids[$targetKey])) {
-        $filtered[] = $edge;
-      }
+  private function selectRootClusters(array $rowsByKey, array $adjacency): array {
+    $outdegree = [];
+    foreach ($rowsByKey as $key => $_row) {
+      $outdegree[$key] = count($adjacency[$key] ?? []);
     }
-    return $filtered;
+    $candidates = array_keys($rowsByKey);
+    usort($candidates, static function (string $a, string $b) use ($outdegree): int {
+      $diff = $outdegree[$b] - $outdegree[$a];
+      // Stable tiebreaker by key so the packer's output is deterministic.
+      return $diff !== 0 ? $diff : strcmp($a, $b);
+    });
+
+    $covered = [];
+    $clusters = [];
+    foreach ($candidates as $key) {
+      if (isset($covered[$key])) {
+        continue;
+      }
+      $clusterKeys = $this->walkCluster($key, $adjacency);
+      foreach ($clusterKeys as $clusterKey) {
+        $covered[$clusterKey] = TRUE;
+      }
+      [$type, $uuid] = explode(':', $key, 2);
+      $clusters[] = new RootCluster(
+        ['entity_type' => $type, 'uuid' => $uuid],
+        $clusterKeys,
+      );
+    }
+    return $clusters;
+  }
+
+  /**
+   * BFS-walks the outgoing closure from one root.
+   *
+   * @param array<string, list<string>> $adjacency
+   *
+   * @return list<string>
+   *   Visited entity keys in BFS order (root first, then breadth-first
+   *   descendants). The order is deterministic so the packer can
+   *   produce reproducible output.
+   */
+  private function walkCluster(string $root, array $adjacency): array {
+    $visitedSet = [$root => TRUE];
+    $visitedOrdered = [$root];
+    $frontier = [$root];
+    while ($frontier !== []) {
+      $next = [];
+      foreach ($frontier as $node) {
+        foreach ($adjacency[$node] ?? [] as $neighbor) {
+          if (!isset($visitedSet[$neighbor])) {
+            $visitedSet[$neighbor] = TRUE;
+            $visitedOrdered[] = $neighbor;
+            $next[] = $neighbor;
+          }
+        }
+      }
+      $frontier = $next;
+    }
+    return $visitedOrdered;
   }
 
   /**

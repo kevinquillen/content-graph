@@ -87,6 +87,7 @@ final class ContentPackageBuilderChunkedTest extends KernelTestBase {
 
       $this->assertGreaterThanOrEqual(3, count($result['chunks']), '5 entities at chunkSize=2 must yield at least 3 chunks.');
       $this->assertSame(5, $result['totals']['entities']);
+      $this->assertSame(0, $result['totals']['oversized']);
 
       foreach ($result['chunks'] as $idx => $report) {
         $expected = sprintf('%s/pkg-%04d.zip', $outputDir, $idx + 1);
@@ -96,9 +97,17 @@ final class ContentPackageBuilderChunkedTest extends KernelTestBase {
         $zip = new \ZipArchive();
         $this->assertTrue($zip->open($expected) === TRUE);
         $manifest = json_decode($zip->getFromName('manifest.json'), TRUE);
-        $this->assertSame([], $manifest['roots'], 'Chunk manifests carry no operator-selected roots.');
+        // Cluster-aware chunker: each chunk's manifest records the
+        // cluster roots that drove its contents. Diagnostic-only;
+        // applier doesn't read it.
+        $this->assertNotEmpty(
+          $manifest['roots'],
+          'Chunk manifest carries the cluster roots that drove its contents.',
+        );
         $graph = json_decode($zip->getFromName('graph.json'), TRUE);
-        $this->assertSame('bulk_chunk', $graph['mode']);
+        $this->assertSame('cluster_chunk', $graph['mode']);
+        $this->assertTrue($graph['cluster_only'], 'Cluster-only flag present for cluster-chunker output.');
+        $this->assertFalse($graph['chunk_oversized'], 'Test fixture stays within the soft cap.');
         $this->assertSame($idx + 1, $graph['chunk_index']);
         $zip->close();
       }

@@ -407,11 +407,12 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'output', description: 'Absolute path to write the package zip to. Required unless --chunk-size is set.')]
   #[CLI\Option(name: 'all', description: 'Export every entity in the graph projection. Bypasses traversal; ignores roots.')]
   #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity type IDs to bulk-export. Implies bulk mode; ignores roots.')]
-  #[CLI\Option(name: 'chunk-size', description: 'Split bulk exports into chunks of this many entities. Requires bulk mode and --output-dir.')]
+  #[CLI\Option(name: 'chunk-size', description: 'Soft cap on entities per chunk for bulk exports. The cluster-aware chunker keeps every cluster intact even when that pushes a chunk over the cap. Requires bulk mode and --output-dir.')]
   #[CLI\Option(name: 'output-dir', description: 'Directory to write chunked packages (pkg-0001.zip, ...). Required when --chunk-size is set.')]
+  #[CLI\Option(name: 'chunk-cluster-report', description: 'After chunking, print a per-chunk size + oversized summary to stderr. Useful for sizing decisions on big exports.')]
   #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the package.')]
   #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity progress bar (useful for scripts).')]
-  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'chunk-size' => 0, 'output-dir' => '', 'include-private' => FALSE, 'no-progress' => FALSE]): void {
+  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'chunk-size' => 0, 'output-dir' => '', 'chunk-cluster-report' => FALSE, 'include-private' => FALSE, 'no-progress' => FALSE]): void {
     $opts = ['include_private' => (bool) $options['include-private']];
     [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
     $chunkSize = (int) ($options['chunk-size'] ?? 0);
@@ -435,8 +436,9 @@ final class ContentGraphCommands extends DrushCommands {
         options: $opts,
         progress: $this->resolveProgressCallback('chunk', $showProgress, $verbose),
       );
+      $oversized = (int) ($result['totals']['oversized'] ?? 0);
       $this->io()->success(sprintf(
-        'Wrote %d chunk(s) to %s (entities: %d, edges: %d, assets: %d, warnings: %d, skipped: %d)',
+        'Wrote %d chunk(s) to %s (entities: %d, edges: %d, assets: %d, warnings: %d, skipped: %d, oversized: %d)',
         count($result['chunks']),
         $outputDir,
         $result['totals']['entities'],
@@ -444,6 +446,7 @@ final class ContentGraphCommands extends DrushCommands {
         $result['totals']['assets'],
         $result['totals']['warnings'],
         $result['totals']['skipped'],
+        $oversized,
       ));
       foreach ($result['chunks'] as $report) {
         $this->io()->writeln(sprintf(
@@ -452,6 +455,16 @@ final class ContentGraphCommands extends DrushCommands {
           $report['counts']['entities'],
           $report['counts']['assets'],
         ));
+      }
+      if ($oversized > 0) {
+        $this->io()->warning(sprintf(
+          '%d chunk(s) exceeded the configured --chunk-size of %d because a single cluster was larger than the cap. Chunks ship intact to preserve data fidelity — bump --chunk-size or partition manually by picking smaller root selectors if a tighter cap matters.',
+          $oversized,
+          $chunkSize,
+        ));
+      }
+      if ((bool) ($options['chunk-cluster-report'] ?? FALSE)) {
+        $this->renderClusterReport($result['chunks'], $chunkSize);
       }
       return;
     }
@@ -720,6 +733,34 @@ final class ContentGraphCommands extends DrushCommands {
       }
     }
     return $report->completed ? 0 : 1;
+  }
+
+  /**
+   * Renders a table summarizing per-chunk sizes, the soft cap, and
+   * oversized chunks. Driven by --chunk-cluster-report on cgxp.
+   *
+   * @param list<array> $chunks
+   *   Per-chunk reports from buildChunked()['chunks'].
+   * @param int $chunkSize
+   *   The soft cap that was requested.
+   */
+  private function renderClusterReport(array $chunks, int $chunkSize): void {
+    $this->io()->section(sprintf('Per-chunk cluster report (soft cap: %d entities)', $chunkSize));
+    $rows = [];
+    foreach ($chunks as $idx => $report) {
+      $count = (int) ($report['counts']['entities'] ?? 0);
+      $rows[] = [
+        sprintf('pkg-%04d', $idx + 1),
+        (string) $count,
+        $count > $chunkSize ? sprintf('+%d', $count - $chunkSize) : '',
+        (string) ($report['counts']['edges'] ?? 0),
+        (string) ($report['counts']['assets'] ?? 0),
+      ];
+    }
+    $this->io()->table(
+      ['Chunk', 'Entities', 'Over cap', 'Edges', 'Assets'],
+      $rows,
+    );
   }
 
   /**
