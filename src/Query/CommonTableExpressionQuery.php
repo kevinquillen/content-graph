@@ -27,7 +27,7 @@ use Drupal\Core\Database\Connection;
  * a single seam for tests to pin the generated SQL.
  *
  * @code
- * $query = new RecursiveCommonTableExpressionQuery();
+ * $query = new CommonTableExpressionQuery();
  * $query
  *   ->commonTableExpression('descendants')
  *   ->columns('uuid', 'entity_type', 'depth')
@@ -50,7 +50,7 @@ use Drupal\Core\Database\Connection;
  * $rows = $query->execute($connection);    // → list of associative rows
  * @endcode
  */
-final class RecursiveCommonTableExpressionQuery {
+final class CommonTableExpressionQuery {
 
   /**
    * Named Common Table Expressions in registration order.
@@ -96,13 +96,13 @@ final class RecursiveCommonTableExpressionQuery {
   public function select(string $sql, array $bindings = []): self {
     $sql = trim($sql);
     if ($sql === '') {
-      throw new RecursiveCommonTableExpressionQueryException(
+      throw new CommonTableExpressionQueryException(
         'SELECT clause must not be empty.',
       );
     }
     foreach (array_keys($bindings) as $key) {
       if (!is_string($key) || $key === '' || $key[0] !== ':') {
-        throw new RecursiveCommonTableExpressionQueryException(sprintf(
+        throw new CommonTableExpressionQueryException(sprintf(
           'Bind variable keys in the SELECT must be non-empty strings starting with ":". Got "%s".',
           (string) $key,
         ));
@@ -137,13 +137,13 @@ final class RecursiveCommonTableExpressionQuery {
    */
   public function toSql(): string {
     if ($this->expressions === []) {
-      throw new RecursiveCommonTableExpressionQueryException(
-        'RecursiveCommonTableExpressionQuery requires at least one Common Table Expression before toSql() can be called.',
+      throw new CommonTableExpressionQueryException(
+        'CommonTableExpressionQuery requires at least one Common Table Expression before toSql() can be called.',
       );
     }
     if ($this->selectSql === NULL) {
-      throw new RecursiveCommonTableExpressionQueryException(
-        'RecursiveCommonTableExpressionQuery requires a select() clause before toSql() can be called.',
+      throw new CommonTableExpressionQueryException(
+        'CommonTableExpressionQuery requires a select() clause before toSql() can be called.',
       );
     }
     $anyRecursive = FALSE;
@@ -178,7 +178,7 @@ final class RecursiveCommonTableExpressionQuery {
     foreach ($this->expressions as $expression) {
       foreach ($expression->bindings() as $key => $value) {
         if (array_key_exists($key, $merged) && $merged[$key] !== $value) {
-          throw new RecursiveCommonTableExpressionQueryException(sprintf(
+          throw new CommonTableExpressionQueryException(sprintf(
             'Bind variable "%s" is used with conflicting values across Common Table Expressions or the SELECT. Rename one to disambiguate.',
             $key,
           ));
@@ -188,7 +188,7 @@ final class RecursiveCommonTableExpressionQuery {
     }
     foreach ($this->selectBindings as $key => $value) {
       if (array_key_exists($key, $merged) && $merged[$key] !== $value) {
-        throw new RecursiveCommonTableExpressionQueryException(sprintf(
+        throw new CommonTableExpressionQueryException(sprintf(
           'Bind variable "%s" is used with conflicting values across Common Table Expressions or the SELECT. Rename one to disambiguate.',
           $key,
         ));

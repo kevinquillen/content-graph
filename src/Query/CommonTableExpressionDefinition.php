@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Query;
 
 /**
- * One named Common Table Expression inside a RecursiveCommonTableExpressionQuery.
+ * One named Common Table Expression inside a CommonTableExpressionQuery.
  *
  * Holds a name, optional column list, an anchor (base case) SQL
  * fragment, an optional recursive SQL fragment, and the bind
  * variables each fragment uses. The parent
- * RecursiveCommonTableExpressionQuery orchestrates serialization and
+ * CommonTableExpressionQuery orchestrates serialization and
  * bind-variable merging across all Common Table Expressions in the
  * query.
  *
@@ -75,7 +75,7 @@ final class CommonTableExpressionDefinition {
 
   public function __construct(private readonly string $name) {
     if (preg_match(self::IDENTIFIER_PATTERN, $name) !== 1) {
-      throw new RecursiveCommonTableExpressionQueryException(sprintf(
+      throw new CommonTableExpressionQueryException(sprintf(
         'Common Table Expression name "%s" must match %s.',
         $name,
         self::IDENTIFIER_PATTERN,
@@ -102,7 +102,7 @@ final class CommonTableExpressionDefinition {
   public function columns(string ...$columns): self {
     foreach ($columns as $column) {
       if (preg_match(self::IDENTIFIER_PATTERN, $column) !== 1) {
-        throw new RecursiveCommonTableExpressionQueryException(sprintf(
+        throw new CommonTableExpressionQueryException(sprintf(
           'Common Table Expression column "%s" must match %s.',
           $column,
           self::IDENTIFIER_PATTERN,
@@ -122,7 +122,7 @@ final class CommonTableExpressionDefinition {
   public function anchor(string $sql, array $bindings = []): self {
     $sql = trim($sql);
     if ($sql === '') {
-      throw new RecursiveCommonTableExpressionQueryException(sprintf(
+      throw new CommonTableExpressionQueryException(sprintf(
         'Common Table Expression "%s" anchor SQL must not be empty.',
         $this->name,
       ));
@@ -145,7 +145,7 @@ final class CommonTableExpressionDefinition {
   public function recursive(string $sql, array $bindings = []): self {
     $sql = trim($sql);
     if ($sql === '') {
-      throw new RecursiveCommonTableExpressionQueryException(sprintf(
+      throw new CommonTableExpressionQueryException(sprintf(
         'Common Table Expression "%s" recursive SQL must not be empty.',
         $this->name,
       ));
@@ -209,7 +209,7 @@ final class CommonTableExpressionDefinition {
    */
   public function render(): string {
     if ($this->anchorSql === NULL) {
-      throw new RecursiveCommonTableExpressionQueryException(sprintf(
+      throw new CommonTableExpressionQueryException(sprintf(
         'Common Table Expression "%s" has no anchor.',
         $this->name,
       ));
@@ -240,7 +240,7 @@ final class CommonTableExpressionDefinition {
   private static function validateBindingKeys(array $bindings, string $where): void {
     foreach (array_keys($bindings) as $key) {
       if (!is_string($key) || $key === '' || $key[0] !== ':') {
-        throw new RecursiveCommonTableExpressionQueryException(sprintf(
+        throw new CommonTableExpressionQueryException(sprintf(
           'Bind variable keys in %s must be non-empty strings starting with ":". Got "%s".',
           $where,
           (string) $key,

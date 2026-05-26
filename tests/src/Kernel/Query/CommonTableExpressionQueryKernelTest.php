@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Query;
 
-use Drupal\content_graph\Query\RecursiveCommonTableExpressionQuery;
+use Drupal\content_graph\Query\CommonTableExpressionQuery;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -19,7 +19,7 @@ use PHPUnit\Framework\Attributes\Group;
  * same syntax MySQL 8+/MariaDB 10.2+ accept).
  */
 #[Group('content_graph')]
-final class RecursiveCommonTableExpressionQueryKernelTest extends KernelTestBase {
+final class CommonTableExpressionQueryKernelTest extends KernelTestBase {
 
   /**
    * {@inheritdoc}
@@ -88,7 +88,7 @@ final class RecursiveCommonTableExpressionQueryKernelTest extends KernelTestBase
    * returning every descendant up to a depth cap.
    */
   public function testRecursiveDescendantsWalk(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('descendants')
       ->columns('id', 'label', 'depth')
@@ -129,7 +129,7 @@ final class RecursiveCommonTableExpressionQueryKernelTest extends KernelTestBase
    * walk without rebuilding the SQL.
    */
   public function testDepthLimitIsRespected(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('descendants')
       ->columns('id', 'depth')
@@ -156,7 +156,7 @@ final class RecursiveCommonTableExpressionQueryKernelTest extends KernelTestBase
    * descendants, the SELECT combines them.
    */
   public function testTwoCoexistingExpressions(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('descendants')
       ->columns('id')
@@ -188,7 +188,7 @@ final class RecursiveCommonTableExpressionQueryKernelTest extends KernelTestBase
    * sub-query naming without dragging in the WITH RECURSIVE machinery.
    */
   public function testNonRecursiveExpressionExecutes(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('roots')
       ->anchor('SELECT id, label FROM {cg_test_tree} WHERE parent_id IS NULL');

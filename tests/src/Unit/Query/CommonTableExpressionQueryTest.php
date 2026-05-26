@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Drupal\Tests\content_graph\Unit\Query;
 
 use Drupal\content_graph\Query\CommonTableExpressionDefinition;
-use Drupal\content_graph\Query\RecursiveCommonTableExpressionQuery;
-use Drupal\content_graph\Query\RecursiveCommonTableExpressionQueryException;
+use Drupal\content_graph\Query\CommonTableExpressionQuery;
+use Drupal\content_graph\Query\CommonTableExpressionQueryException;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
@@ -19,27 +19,27 @@ use PHPUnit\Framework\TestCase;
  * function over its inputs so these tests don't touch a database.
  */
 #[Group('content_graph')]
-final class RecursiveCommonTableExpressionQueryTest extends TestCase {
+final class CommonTableExpressionQueryTest extends TestCase {
 
   /* ----------------------------------------------------------------
    *  Identifier validation
    * ---------------------------------------------------------------- */
 
   public function testInvalidExpressionNameThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $this->expectExceptionMessage('must match');
     $query->commonTableExpression('1bad name');
   }
 
   public function testInvalidColumnNameThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $query->commonTableExpression('descendants')->columns('uuid', 'bad column');
   }
 
   public function testValidIdentifiersPass(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $expression = $query
       ->commonTableExpression('descendants_with_underscores')
       ->columns('uuid', 'parent_id', 'depth_1');
@@ -51,21 +51,21 @@ final class RecursiveCommonTableExpressionQueryTest extends TestCase {
    * ---------------------------------------------------------------- */
 
   public function testEmptyAnchorThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $this->expectExceptionMessage('anchor SQL must not be empty');
     $query->commonTableExpression('foo')->anchor("   \n  ");
   }
 
   public function testEmptyRecursiveThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $query->commonTableExpression('foo')->recursive('');
   }
 
   public function testEmptySelectThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $query->select('');
   }
 
@@ -74,8 +74,8 @@ final class RecursiveCommonTableExpressionQueryTest extends TestCase {
    * ---------------------------------------------------------------- */
 
   public function testAnchorBindingWithoutColonPrefixThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $this->expectExceptionMessage('must be non-empty strings starting with ":"');
     $query->commonTableExpression('foo')->anchor(
       'SELECT 1',
@@ -84,8 +84,8 @@ final class RecursiveCommonTableExpressionQueryTest extends TestCase {
   }
 
   public function testRecursiveBindingWithEmptyKeyThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $query->commonTableExpression('foo')->recursive(
       'SELECT 1',
       ['' => 'value'],
@@ -93,8 +93,8 @@ final class RecursiveCommonTableExpressionQueryTest extends TestCase {
   }
 
   public function testSelectBindingWithoutColonPrefixThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $query = new CommonTableExpressionQuery();
+    $this->expectException(CommonTableExpressionQueryException::class);
     $query->select('SELECT * FROM foo WHERE id = :id', ['id' => 1]);
   }
 
@@ -103,26 +103,26 @@ final class RecursiveCommonTableExpressionQueryTest extends TestCase {
    * ---------------------------------------------------------------- */
 
   public function testToSqlThrowsWithoutExpressions(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query->select('SELECT 1');
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $this->expectException(CommonTableExpressionQueryException::class);
     $this->expectExceptionMessage('requires at least one Common Table Expression');
     $query->toSql();
   }
 
   public function testToSqlThrowsWithoutSelect(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('foo')->anchor('SELECT 1');
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $this->expectException(CommonTableExpressionQueryException::class);
     $this->expectExceptionMessage('requires a select() clause');
     $query->toSql();
   }
 
   public function testRenderingExpressionWithoutAnchorThrows(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('foo');
     $query->select('SELECT * FROM foo');
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $this->expectException(CommonTableExpressionQueryException::class);
     $this->expectExceptionMessage('has no anchor');
     $query->toSql();
   }
@@ -132,7 +132,7 @@ final class RecursiveCommonTableExpressionQueryTest extends TestCase {
    * ---------------------------------------------------------------- */
 
   public function testNonRecursiveExpressionEmitsWithKeywordNotRecursive(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('orphans')
       ->columns('uuid', 'label')
@@ -157,7 +157,7 @@ SQL;
    * ---------------------------------------------------------------- */
 
   public function testSingleRecursiveExpressionRendersCorrectly(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('descendants')
       ->columns('uuid', 'depth')
@@ -192,7 +192,7 @@ SQL;
   }
 
   public function testColumnsAreOptional(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('foo')
       ->anchor('SELECT 1');
@@ -208,7 +208,7 @@ SQL;
    * ---------------------------------------------------------------- */
 
   public function testRecursiveDefaultsToUnionAll(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('foo')
       ->anchor('SELECT 1 AS n')
@@ -219,7 +219,7 @@ SQL;
   }
 
   public function testUnionCanBeSwitchedToDistinct(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('foo')
       ->anchor('SELECT 1 AS n')
@@ -231,7 +231,7 @@ SQL;
   }
 
   public function testUnionAllUndoesUnion(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('foo')
       ->anchor('SELECT 1 AS n')
@@ -247,7 +247,7 @@ SQL;
    * ---------------------------------------------------------------- */
 
   public function testMultipleExpressionsAreCommaSeparatedInOrder(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('ancestors')
       ->anchor('SELECT 1 AS uuid')
@@ -272,7 +272,7 @@ SQL;
   }
 
   public function testWithRecursiveTriggeredIfAnyExpressionIsRecursive(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('a')->anchor('SELECT 1');
     $query->commonTableExpression('b')->anchor('SELECT 2')->recursive('SELECT 3 FROM b');
     $query->select('SELECT * FROM a');
@@ -280,7 +280,7 @@ SQL;
   }
 
   public function testNoneRecursiveDoesNotEmitRecursiveKeyword(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('a')->anchor('SELECT 1');
     $query->commonTableExpression('b')->anchor('SELECT 2');
     $query->select('SELECT * FROM a');
@@ -294,7 +294,7 @@ SQL;
    * ---------------------------------------------------------------- */
 
   public function testCommonTableExpressionByNameReturnsSameDefinition(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $a = $query->commonTableExpression('foo')->anchor('SELECT 1');
     $b = $query->commonTableExpression('foo')->recursive('SELECT 2 FROM foo');
     $this->assertSame($a, $b, 'Repeated commonTableExpression() calls hit the same builder.');
@@ -310,7 +310,7 @@ SQL;
    * ---------------------------------------------------------------- */
 
   public function testBindingsAreMergedAcrossExpressionsAndSelect(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('ancestors')
       ->anchor('SELECT :root_uuid AS uuid', [':root_uuid' => 'abc'])
@@ -328,7 +328,7 @@ SQL;
   }
 
   public function testCollidingBindingsWithSameValueAreIdempotent(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('a')
       ->anchor('SELECT :shared', [':shared' => 'same']);
@@ -343,7 +343,7 @@ SQL;
   }
 
   public function testCollidingBindingsWithDifferentValuesThrow(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('a')
       ->anchor('SELECT :shared', [':shared' => 'foo']);
@@ -352,19 +352,19 @@ SQL;
       ->anchor('SELECT :shared', [':shared' => 'bar']);
     $query->select('SELECT * FROM a');
 
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $this->expectException(CommonTableExpressionQueryException::class);
     $this->expectExceptionMessage('Rename one to disambiguate');
     $query->getBindings();
   }
 
   public function testSelectBindingsConflictWithExpressionBindings(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('a')
       ->anchor('SELECT :limit', [':limit' => 5]);
     $query->select('SELECT * FROM a LIMIT :limit', [':limit' => 10]);
 
-    $this->expectException(RecursiveCommonTableExpressionQueryException::class);
+    $this->expectException(CommonTableExpressionQueryException::class);
     $query->getBindings();
   }
 
@@ -373,7 +373,7 @@ SQL;
    * ---------------------------------------------------------------- */
 
   public function testGetExpressionsReturnsRegisteredDefinitions(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('alpha')->anchor('SELECT 1');
     $query->commonTableExpression('beta')->anchor('SELECT 2');
 
@@ -396,7 +396,7 @@ SQL;
    * ---------------------------------------------------------------- */
 
   public function testCanonicalDescendantsWalkSqlIsStable(): void {
-    $query = new RecursiveCommonTableExpressionQuery();
+    $query = new CommonTableExpressionQuery();
     $query
       ->commonTableExpression('descendants')
       ->columns('uuid', 'entity_type', 'depth')
