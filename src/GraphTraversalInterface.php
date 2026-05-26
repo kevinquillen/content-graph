@@ -24,4 +24,31 @@ interface GraphTraversalInterface {
    */
   public function dependencyClosure(array $roots, int $maxDepth = 50): array;
 
+  /**
+   * Returns the set of entities reachable from one or more roots via
+   * outgoing edges, computed in a single recursive Common Table
+   * Expression.
+   *
+   * Lighter than dependencyClosure(): no edge bodies, no revision
+   * resolution, no cycle/missing reporting — just the (entity_type,
+   * uuid, depth) tuples. Use when you only need to know what's
+   * downstream (cluster computation, "Send to Staging" preview
+   * counts, headless API existence checks, etc.).
+   *
+   * Requires the underlying database to support recursive CTEs:
+   * MySQL 8.0+, MariaDB 10.2.2+, PostgreSQL 11+, SQLite 3.8.3+.
+   *
+   * @param array $roots
+   *   Root selectors. Each requires entity_type and uuid. Other keys
+   *   (revision_id, langcode) are ignored — this method walks the
+   *   current projection.
+   * @param int $maxDepth
+   *   Maximum outgoing-edge depth to follow.
+   *
+   * @return list<array{entity_type: string, uuid: string, depth: int}>
+   *   Reachable entities, deduplicated, with the shortest depth.
+   *   Ordered by depth ASC, then entity_type, then uuid.
+   */
+  public function reachableEntities(array $roots, int $maxDepth = 50): array;
+
 }
