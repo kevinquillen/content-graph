@@ -54,4 +54,17 @@ final class ConfigEntityProvider extends PluginBase implements ContentGraphProvi
     return [];
   }
 
+  /**
+   * {@inheritdoc}
+   *
+   * Config entities aren't packaged, so the question of what fields
+   * contribute to the hash doesn't matter much — but returning NULL
+   * keeps the contract clean and lets the indexer fall back to its
+   * default "all fields" behavior if a config entity ever does land
+   * in the projection.
+   */
+  public function hashableFields(EntityInterface $entity): ?array {
+    return NULL;
+  }
+
 }

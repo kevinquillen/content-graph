@@ -68,4 +68,31 @@ final class UserProvider extends DefaultEntityProvider {
     return $payload;
   }
 
+  /**
+   * {@inheritdoc}
+   *
+   * Hash only the fields that user packages actually ship — anything
+   * else mutating wouldn't affect the package contents and shouldn't
+   * affect the projection's content_hash either. Without this filter
+   * every user login flips the hash (Drupal updates `access` and
+   * `login` on each authenticated request), which makes the import
+   * planner spuriously classify the user as `create_revision` even
+   * though the meaningful payload (name, mail, langcode, timezone)
+   * hasn't changed.
+   *
+   * Note: `uuid` is part of PACKAGED_USER_FIELDS but lives at the
+   * top of the normalized payload (alongside entity_type, label),
+   * not inside the `fields` block. It contributes to the hash via
+   * that top-level key regardless of this list.
+   */
+  public function hashableFields(EntityInterface $entity): ?array {
+    return [
+      'name',
+      'mail',
+      'preferred_langcode',
+      'preferred_admin_langcode',
+      'timezone',
+    ];
+  }
+
 }

@@ -64,4 +64,29 @@ interface ContentGraphProviderInterface {
    */
   public function serializeForPackage(EntityInterface $entity): array;
 
+  /**
+   * Field-name allowlist driving content_hash computation.
+   *
+   * The indexer hashes only the fields that an entity SHIPS in
+   * packages, not every field on the entity. Without this filter,
+   * volatile fields a provider strips before serialization (user
+   * `access` / `login` / `pass`, paragraph parent pointers,
+   * computed cache state) would still flip the content_hash on
+   * every login or cache rebuild — causing the planner to
+   * spuriously classify the entity as `create_revision` even when
+   * nothing the package cares about has changed.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being indexed.
+   *
+   * @return list<string>|null
+   *   - NULL  → hash every field on the entity (default behavior).
+   *   - list  → hash only the listed field names. The set should
+   *     match what serializeForPackage() will include in the
+   *     package payload, so the hash and the package stay in sync.
+   *
+   * @see \Drupal\content_graph\GraphIndexer::indexEntity()
+   */
+  public function hashableFields(EntityInterface $entity): ?array;
+
 }

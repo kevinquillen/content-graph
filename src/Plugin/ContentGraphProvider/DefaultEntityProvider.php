@@ -117,6 +117,18 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
 
   /**
    * {@inheritdoc}
+   *
+   * Catch-all default: hash every field on the entity. Specialized
+   * providers that strip volatile or sensitive fields from the
+   * package payload (UserProvider, future ParagraphProvider, etc.)
+   * override this to keep the hash narrowed to the same field set.
+   */
+  public function hashableFields(EntityInterface $entity): ?array {
+    return NULL;
+  }
+
+  /**
+   * {@inheritdoc}
    */
   public function discoverEdges(EntityInterface $entity): array {
     if (!$entity instanceof ContentEntityInterface) {
