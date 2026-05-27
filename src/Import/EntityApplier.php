@@ -132,7 +132,13 @@ final readonly class EntityApplier implements EntityApplierInterface {
       $existing->set($fieldName, $value);
     }
 
-    if ($existing instanceof RevisionableInterface) {
+    // ContentEntityBase implements RevisionableInterface regardless
+    // of whether the entity TYPE supports revisions, so the instanceof
+    // check passes for User and other non-revisionable types — then
+    // setNewRevision() throws \LogicException at the Drupal core
+    // layer. Gate on the entity type's own isRevisionable() flag so
+    // non-revisionable entities update in place cleanly.
+    if ($existing instanceof RevisionableInterface && $existing->getEntityType()->isRevisionable()) {
       $existing->setNewRevision(TRUE);
       if ($existing instanceof RevisionLogInterface) {
         $log = (string) ($payload['revision_log'] ?? '');

@@ -108,6 +108,51 @@ final class EntityApplierTest extends KernelTestBase {
   }
 
   /**
+   * Regression: CreateRevision on a non-revisionable entity type
+   * (User) must update in place without calling setNewRevision().
+   *
+   * Before this guard, ContentEntityBase satisfied the
+   * instanceof RevisionableInterface check even when the entity type
+   * itself didn't support revisions, so setNewRevision() threw a
+   * LogicException ("Entity type user does not support revisions.")
+   * mid-apply, aborting the run and rolling back every prior
+   * successful entity in the package.
+   */
+  public function testCreateRevisionUpdatesNonRevisionableEntityInPlace(): void {
+    $existing = User::create([
+      'name' => 'before-import',
+      'mail' => 'before@example.test',
+      'status' => 1,
+    ]);
+    $existing->save();
+    $originalUid = $existing->id();
+
+    $payload = [
+      'entity_type' => 'user',
+      'uuid' => (string) $existing->uuid(),
+      'user_stub' => TRUE,
+      'fields' => [
+        'name' => ['type' => 'string', 'values' => [['value' => 'after-import']]],
+      ],
+    ];
+    $item = new ImportPlanItem(
+      'user',
+      (string) $existing->uuid(),
+      NULL,
+      PlanItemStatus::CreateRevision,
+    );
+
+    $result = $this->applier->apply($item, $payload, $existing);
+
+    $this->assertTrue(
+      $result->success,
+      'Non-revisionable update must succeed: ' . ($result->errorMessage ?? ''),
+    );
+    $reloaded = User::load($originalUid);
+    $this->assertSame('after-import', (string) $reloaded->getAccountName());
+  }
+
+  /**
    * Reference fields rewrite packaged target_uuid to local target_id.
    */
   public function testReferenceFieldsResolveTargetUuidToLocalId(): void {

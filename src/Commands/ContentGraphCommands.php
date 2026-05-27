@@ -131,10 +131,15 @@ final class ContentGraphCommands extends DrushCommands {
           }
           catch (\Throwable $exception) {
             $failures++;
-            $this->logger()->error('Failed to index @type @id: @message', [
-              '@type' => $entity_type,
-              '@id' => $entity->id(),
-              '@message' => $exception->getMessage(),
+            // Drush's logger is PSR-3 — placeholders are {name},
+            // NOT Drupal's @name translation style. Using @ here
+            // makes the substitution silently fail and the operator
+            // loses every exception message to a literal template
+            // dump in the log.
+            $this->logger()->error('Failed to index {type} {id}: {message}', [
+              'type' => $entity_type,
+              'id' => (string) $entity->id(),
+              'message' => $exception->getMessage(),
             ]);
             if ($bar !== NULL) {
               $bar->advance();

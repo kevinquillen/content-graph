@@ -91,7 +91,20 @@ final class GraphIndexer implements GraphIndexerInterface {
     $normalized = $this->normalizer->normalize($entity) + [
       'provider' => $provider?->normalize($entity) ?? [],
     ];
-    $content_hash = $this->normalizer->hash($normalized);
+    // Narrow the hash to the fields the provider says actually ship
+    // in packages. Without this, volatile fields like a user's
+    // access/login timestamps would flip the hash on every page
+    // load, making the planner spuriously classify the entity as
+    // create_revision even when nothing meaningful changed.
+    $hashable = $provider?->hashableFields($entity);
+    $hashableFor = $normalized;
+    if (is_array($hashable) && isset($hashableFor['fields']) && is_array($hashableFor['fields'])) {
+      $hashableFor['fields'] = array_intersect_key(
+        $hashableFor['fields'],
+        array_flip($hashable),
+      );
+    }
+    $content_hash = $this->normalizer->hash($hashableFor);
     $revision_id = $this->revisionId($entity);
     $revision_key = $revision_id ?? '';
     $langcode = $this->langcode($entity);
