@@ -1,0 +1,9 @@
+name: Content Graph Paragraphs
+type: module
+description: 'Adds Paragraphs support to the content_graph projection: discovers paragraph references as graph edges, packages paragraph entities for export, and rehydrates them on import (single-level and nested).'
+package: Content
+core_version_requirement: ^10.2 || ^11 || ^12
+dependencies:
+  - content_graph:content_graph
+  - paragraphs:paragraphs
+  - entity_reference_revisions:entity_reference_revisions

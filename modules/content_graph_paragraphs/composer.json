@@ -1,0 +1,11 @@
+{
+  "name": "drupal/content_graph_paragraphs",
+  "description": "Adds Paragraphs export + rehydration to the content_graph projection.",
+  "type": "drupal-module",
+  "license": "GPL-2.0-or-later",
+  "require": {
+    "drupal/core": "^10.2 || ^11 || ^12",
+    "drupal/paragraphs": "^1.18",
+    "drupal/entity_reference_revisions": "^1.11"
+  }
+}
