@@ -1,0 +1,8 @@
+services:
+  content_graph_paragraphs.rehydrator.entity_reference_revisions:
+    class: Drupal\content_graph_paragraphs\Rehydrator\EntityReferenceRevisionsRehydrator
+    arguments:
+      - '@content_graph.import.entity_matcher'
+      - '@entity_type.manager'
+    tags:
+      - { name: content_graph.field_rehydrator }
