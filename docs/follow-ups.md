@@ -107,21 +107,40 @@ end of `.plan/content-graph-async-import.md`. Pieces:
 Effort: probably 2 focused weeks. Largest single user-facing
 feature still open.
 
-### 2.2 Site Studio provider submodule
+### 2.2 Site Studio provider submodule ✓ DONE
 
-Customer-driven: alongside Layout Builder and Paragraphs, some
-customers use Cohesion / Site Studio. Same shape as the
-Paragraphs submodule:
+Shipped on `feat/site-studio`. `content_graph_site_studio` adds:
 
-- `content_graph_site_studio` submodule
-- Provider plugin that claims the relevant entity types
-- FieldRehydrator for `cohesion_layout` (or whatever the actual
-  field type is)
-- Tests + real-site validation
+- `CohesionLayoutProvider` claiming `cohesion_layout` entities,
+  stripping derived fields (`styles`, `template`,
+  `last_entity_update`) and the local `parent_id`
+- `CohesionJsonReferenceWalker` parsing `[scheme:type:uuid]`
+  reference tokens out of `json_values` so the closure walker
+  pulls referenced media + files
+- `CohesionEntityReferenceRevisionsRehydrator` for the
+  `cohesion_entity_reference_revisions` field type
+- 11 unit tests / 28 assertions
 
-The Cohesion JSON format isn't pretty — most of the work is
-understanding the actual storage shape, not the content_graph
-plumbing. Wait for a customer with this stack to test against.
+What's NOT in the submodule (deferred by design):
+
+- **Component inventory sidecar (Option C).** Would help future
+  migration tooling — Drupal Canvas, Optimizely transformer,
+  cross-system migration. Out of scope until a real consumer
+  asks. Decision rationale in chat log 2026-05-28.
+- **Kernel test for full apply path.** Unit tests cover the
+  walker and rehydrator in isolation. A kernel test using a
+  fake cohesion_layout entity (since installing actual Cohesion
+  in kernel tests is non-trivial — paid module with config
+  dependencies) is on the gap list.
+- **Auto-trigger `drush cohesion:rebuild` post-apply.**
+  Documented as operator step instead. Auto-trigger would couple
+  the import path to Cohesion's API.
+
+Real-site validation (against energize-ct-redesign) is still
+pending — kernel tests pass but the end-to-end "package this
+node, ship it to another server, verify rendering works" loop
+hasn't run. Equivalent to §2.3 for the async pipeline; should
+get its own runbook.
 
 ### 2.3 Real-site validation of the async pipeline
 
