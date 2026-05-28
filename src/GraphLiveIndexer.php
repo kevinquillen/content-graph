@@ -31,13 +31,13 @@ final readonly class GraphLiveIndexer implements GraphLiveIndexerInterface {
   /**
    * {@inheritdoc}
    */
-  public function indexDependencyClosure(EntityInterface $root, int $maxDepth = 50): array {
+  public function indexDependencyClosure(EntityInterface $root, int $maxDepth = 50, bool $currentOnly = FALSE): array {
     $visited = [];
     $counts = [
       'indexed' => 0,
       'skipped' => 0,
     ];
-    $this->walk($root, 0, $maxDepth, $visited, $counts);
+    $this->walk($root, 0, $maxDepth, $visited, $counts, $currentOnly);
     return $counts;
   }
 
@@ -54,8 +54,10 @@ final readonly class GraphLiveIndexer implements GraphLiveIndexerInterface {
    *   Visited entity keys.
    * @param array $counts
    *   Mutable indexing counters.
+   * @param bool $currentOnly
+   *   When TRUE, only the entity's default revision is indexed.
    */
-  private function walk(EntityInterface $entity, int $depth, int $maxDepth, array &$visited, array &$counts): void {
+  private function walk(EntityInterface $entity, int $depth, int $maxDepth, array &$visited, array &$counts, bool $currentOnly): void {
     $key = $this->key($entity);
     if (isset($visited[$key]) || $depth > $maxDepth) {
       return;
@@ -66,7 +68,13 @@ final readonly class GraphLiveIndexer implements GraphLiveIndexerInterface {
       $counts['skipped']++;
       return;
     }
-    $counts['indexed'] += $this->graphIndexer->indexKnownRevisions($entity);
+    if ($currentOnly) {
+      $this->graphIndexer->indexEntity($entity);
+      $counts['indexed']++;
+    }
+    else {
+      $counts['indexed'] += $this->graphIndexer->indexKnownRevisions($entity);
+    }
 
     if (!$entity instanceof ContentEntityInterface || $depth === $maxDepth) {
       return;
@@ -79,7 +87,7 @@ final readonly class GraphLiveIndexer implements GraphLiveIndexerInterface {
     foreach ($provider->discoverEdges($entity) as $edge) {
       $target = $this->loadEdgeTarget($edge);
       if ($target instanceof EntityInterface) {
-        $this->walk($target, $depth + 1, $maxDepth, $visited, $counts);
+        $this->walk($target, $depth + 1, $maxDepth, $visited, $counts, $currentOnly);
       }
     }
   }
