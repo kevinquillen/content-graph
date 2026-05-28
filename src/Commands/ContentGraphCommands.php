@@ -10,9 +10,11 @@ use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\content_graph\Import\FieldRehydratorRegistry;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
 use Drupal\content_graph\Import\RemoteImportClientInterface;
+use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -52,6 +54,8 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly ImportPlannerInterface $importPlanner,
     private readonly ImportApplierInterface $importApplier,
     private readonly RemoteImportClientInterface $remoteImportClient,
+    private readonly FieldRehydratorRegistry $rehydrators,
+    private readonly EntityFieldManagerInterface $entityFieldManager,
   ) {
     parent::__construct();
   }
@@ -161,6 +165,76 @@ final class ContentGraphCommands extends DrushCommands {
       $this->io()->warning(sprintf('Skipped %s entities due to errors. See logs for details.', $failures));
     }
     $this->io()->success(sprintf('Content graph rebuild complete. Indexed %s entities.', $total));
+
+    $gaps = $this->surveyMissingFieldRehydrators();
+    if ($gaps !== []) {
+      $lines = [];
+      foreach ($gaps as $gap) {
+        $lines[] = sprintf(
+          '- %s field type → enable %s',
+          $gap['field_type'],
+          $gap['suggested_submodule'],
+        );
+      }
+      $this->io()->note(sprintf(
+        "Some field types on this site need a content_graph submodule to round-trip correctly. Packages will export the entities but imports will silently drop these field values:\n%s\n\nNon-enforcing hint — governance decision is yours.",
+        implode("\n", $lines),
+      ));
+    }
+  }
+
+  /**
+   * Surveys field types that have entities on the site but no rehydrator.
+   *
+   * Some field types carry portable identifiers that require a
+   * rehydrator to translate back to runtime values on import (e.g.
+   * `entity_reference_revisions` items hold UUIDs that need lookup +
+   * revision-id resolution). When a site uses such a field type but the
+   * corresponding submodule isn't enabled, the import side silently
+   * drops field values — exports still ship the data, but it can't be
+   * applied.
+   *
+   * Reports each gap with the suggested submodule. Non-enforcing: the
+   * operator decides whether to enable the submodule.
+   *
+   * @return list<array{field_type: string, suggested_submodule: string}>
+   */
+  private function surveyMissingFieldRehydrators(): array {
+    // Field types that need a rehydrator to round-trip correctly,
+    // mapped to the submodule that ships their rehydrator.
+    $required = [
+      'entity_reference_revisions' => 'content_graph_paragraphs',
+      'layout_section' => 'content_graph_layout_builder',
+    ];
+    $gaps = [];
+    foreach ($required as $fieldType => $submodule) {
+      if ($this->rehydrators->rehydratorFor($fieldType) !== NULL) {
+        continue;
+      }
+      if (!$this->siteUsesFieldType($fieldType)) {
+        continue;
+      }
+      $gaps[] = ['field_type' => $fieldType, 'suggested_submodule' => $submodule];
+    }
+    return $gaps;
+  }
+
+  /**
+   * Checks whether any bundle on the site uses the given field type.
+   */
+  private function siteUsesFieldType(string $fieldType): bool {
+    foreach ($this->entityTypeManager->getDefinitions() as $entity_type_id => $definition) {
+      if (!$definition->entityClassImplements(ContentEntityInterface::class)) {
+        continue;
+      }
+      $bundles = $this->entityFieldManager->getFieldMap()[$entity_type_id] ?? [];
+      foreach ($bundles as $info) {
+        if (($info['type'] ?? NULL) === $fieldType) {
+          return TRUE;
+        }
+      }
+    }
+    return FALSE;
   }
 
   /**
