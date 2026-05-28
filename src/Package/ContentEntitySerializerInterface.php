@@ -37,10 +37,13 @@ interface ContentEntitySerializerInterface {
    *   created: int|null,
    *   changed: int|null,
    *   fields: array<string, mixed>,
-   *   translations: list<string>,
+   *   translations: array<string, array{langcode: string, fields: array<string, mixed>, changed: int|null}>,
    *   warnings: list<string>,
    *   }
-   *   Deterministic payload safe to JSON encode.
+   *   Deterministic payload safe to JSON encode. The `translations` map is
+   *   keyed by non-default langcode; each entry carries only translatable
+   *   fields' per-language values (non-translatable fields are shared with
+   *   the default translation and live at the payload's top-level `fields`).
    */
   public function serialize(ContentEntityInterface $entity): array;
 

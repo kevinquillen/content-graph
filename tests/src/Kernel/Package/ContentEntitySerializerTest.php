@@ -118,12 +118,22 @@ final class ContentEntitySerializerTest extends KernelTestBase {
   }
 
   /**
-   * Translations beyond the default langcode must be flagged, not silently dropped.
+   * Non-default translations land in the payload as per-langcode field maps.
+   *
+   * Translatable fields (title) ship under the per-translation `fields`
+   * block carrying the non-default-language value. Non-translatable fields
+   * (uid, status) do not duplicate per-translation — they stay at the
+   * payload's top-level `fields` once.
    */
-  public function testNonDefaultTranslationsAreReportedAsWarnings(): void {
+  public function testNonDefaultTranslationsAreSerializedInline(): void {
     NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
     $author = User::create(['name' => 'translator', 'status' => 1]);
     $author->save();
+    $this->container->get('module_installer')->install(['language', 'content_translation']);
+    ConfigurableLanguage::createFromLangcode('fr')->save();
+    $this->container->get('content_translation.manager')
+      ->setEnabled('node', 'article', TRUE);
+
     $node = Node::create([
       'type' => 'article',
       'title' => 'default title',
@@ -132,19 +142,25 @@ final class ContentEntitySerializerTest extends KernelTestBase {
       'langcode' => 'en',
     ]);
     $node->save();
-    // Simulate a second translation by adding the langcode language and
-    // a translation on the node.
-    \Drupal::service('language_manager');
-    $this->container->get('module_installer')->install(['language']);
-    ConfigurableLanguage::createFromLangcode('fr')->save();
     $node = Node::load($node->id());
-    if (!$node->hasTranslation('fr')) {
-      $node->addTranslation('fr', ['title' => 'titre français'])->save();
-    }
+    $node->addTranslation('fr', ['title' => 'titre français'])->save();
+    $node = Node::load($node->id());
 
     $payload = $this->serializer->serialize($node);
-    $this->assertContains('fr', $payload['translations']);
-    $this->assertNotEmpty($payload['warnings']);
+
+    $this->assertArrayHasKey('translations', $payload);
+    $this->assertArrayHasKey('fr', $payload['translations']);
+    $this->assertSame('fr', $payload['translations']['fr']['langcode']);
+    $this->assertSame(
+      'titre français',
+      $payload['translations']['fr']['fields']['title']['values'][0]['value'],
+      'FR translation title must land in the per-translation fields block.',
+    );
+    $this->assertArrayNotHasKey(
+      'uid',
+      $payload['translations']['fr']['fields'],
+      'Non-translatable fields must not duplicate in per-translation blocks.',
+    );
   }
 
   /**
