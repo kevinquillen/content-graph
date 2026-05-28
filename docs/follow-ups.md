@@ -1,0 +1,285 @@
+# Follow-ups and Roadmap
+
+Snapshot of what's parked, in three tiers:
+
+1. **Open commitments** — ADR 0002 items that were promised but not
+   yet implemented in code. These are the highest priority because
+   the security ADR claims a guarantee that the code doesn't yet
+   fully enforce.
+2. **Major next pieces** — discrete features that build on what's
+   shipped. Each is roughly a branch-sized effort.
+3. **Background roadmap** — submodules, alternative backends,
+   adjacent tools.
+
+Last updated 2026-05-28 — async pipeline merged through Phase 7.
+
+---
+
+## 1. Open ADR 0002 commitments
+
+These were promised in the async-pipeline security posture ADR but
+haven't been wired into code. Each one is small but materially
+affects the security claims of the pipeline.
+
+### 1.1 Zip-bomb mitigations in the package validator
+
+ADR 0002 §3 commits to:
+
+- Max decompressed size: 2 GB (config-overridable)
+- Max file count: 50,000 entries
+- Max compression ratio refuse > 1000:1
+- Stream-decompress per-entry; never extract the full zip to disk
+
+Today the validator probably trusts the zip's announced sizes.
+A maliciously crafted 200 KB zip can decompress to terabytes,
+filling disk before the apply even starts. Needed in the
+package validator's pre-apply step before any entity work.
+
+**Where:** `src/Import/PackageValidator.php` (or its equivalent —
+audit which class actually owns format validation).
+**Tests:** synthetic zip bomb fixture (small file, claimed huge
+decompressed size) → 422 reject.
+
+### 1.2 Path traversal canonicalization
+
+ADR 0002 §4 commits to canonicalizing asset URIs and entity
+payload paths at receive time, rejecting anything resolving
+outside the configured private:// parking directory or asset
+roots.
+
+`AsyncImportController::receive()` builds `package_uri` server-
+side from `job_uuid`, so the parking-path side is safe. The
+GAP is at apply time: an attacker-controlled package could
+contain entity payloads with file URIs that escape the asset
+root.
+
+**Where:** `EntityApplier` when binding File entities, or in the
+package validator if we want to catch it earlier.
+**Tests:** package with a file payload claiming `../../etc/passwd`
+or a `php://` URI → reject with `path_traversal_attempt`.
+
+### 1.3 Sensitive-field redactor checklist doc
+
+ADR 0002 §8 says the sensitive field redactor is opt-out via
+config, with a documented checklist for site builders to follow
+when adopting the module: enumerate fields, classify which are
+secrets, extend `content_graph.sensitive_fields`.
+
+The MECHANISM exists; the DOC doesn't. Site builders adopting
+the module need a 1-page guide.
+
+**Where:** `docs/sensitive-field-checklist.md` or inline in the
+main README.
+
+---
+
+## 2. Major next pieces
+
+### 2.1 "Send to Staging" editor bulk action
+
+The reason the async pipeline exists. Editor selects rows in any
+Views bulk-ops surface, hits one button, content + closure pushes
+to a configured staging environment. Detailed sketch lives at the
+end of `.plan/content-graph-async-import.md`. Pieces:
+
+- **Remote target config entity** — admin defines named targets
+  (`{ label, base_url, credentials_provider }`). One flagged
+  default. Credentials managed via a provider plugin (key module,
+  oauth, env var).
+- **`PushToRemoteAction`** — Drupal core action so it appears in
+  every bulk-ops view. Resolves selected rows to root selectors,
+  hands off to the package builder, then the async client.
+- **Confirmation form** — closure preview ("4 articles + 23
+  paragraphs + 12 media + 6 taxonomy terms = 53 entities"),
+  diff hints per row (new / will update / unchanged / conflict),
+  rollback toggle. Diff hints come from running the planner in
+  dry-run against the chosen target.
+- **Outbound jobs table** — source-side mirror of every async
+  push. Stores remote `status_token` so the dashboard polls
+  without an admin session. The async client already returns
+  enough to populate this on POST.
+- **Polling cron task** — refresh in-flight outbound jobs at a
+  cheap interval (1 min). Editor dashboard reads the local
+  mirror, never the remote directly.
+- **Permission split** — `push content to remote` (editor) vs
+  `configure remote staging targets` (admin).
+
+Effort: probably 2 focused weeks. Largest single user-facing
+feature still open.
+
+### 2.2 Site Studio provider submodule
+
+Customer-driven: alongside Layout Builder and Paragraphs, some
+customers use Cohesion / Site Studio. Same shape as the
+Paragraphs submodule:
+
+- `content_graph_site_studio` submodule
+- Provider plugin that claims the relevant entity types
+- FieldRehydrator for `cohesion_layout` (or whatever the actual
+  field type is)
+- Tests + real-site validation
+
+The Cohesion JSON format isn't pretty — most of the work is
+understanding the actual storage shape, not the content_graph
+plumbing. Wait for a customer with this stack to test against.
+
+### 2.3 Real-site validation of the async pipeline
+
+Now that the pipeline is feature-complete, exercise it end-to-end
+on a real two-site setup. Suggested flow:
+
+1. Spin up two DDEV stacks (or use CVENT as source + a fresh
+   target).
+2. Enable `content_graph` + `content_graph_remote` on both. Grant
+   `apply content graph imports` to a service-account role on the
+   target.
+3. Configure the queue runner (systemd timer or 1-min cron) on
+   the target.
+4. From source: `cgxp node:uuid --output=/tmp/pkg.zip` →
+   `cgia /tmp/pkg.zip --remote=… --async --wait`.
+5. Verify the job lands, transitions through processing, and
+   completes successfully. Check the admin UI at
+   `/admin/content/content-graph/import-jobs`.
+6. Exercise the failure path: send a package with a missing
+   dependency, confirm preflight or apply error surfaces in the
+   report.
+7. Exercise the dedup path: same request_id twice, second
+   resolves to the existing job_uuid.
+8. Exercise the cancel path: queue a job, cancel before the
+   worker claims it.
+
+Document anything that breaks. Edge cases worth probing:
+clock-skew rejection, sha256 mismatch surfacing cleanly,
+recovery after killing the worker mid-apply.
+
+### 2.4 Multilingual paragraph round-trip on real data
+
+Pattern B (per-translation field values) is implemented and tested
+in kernel; real-world validation is parked. CVENT is English-only
+so it doesn't exercise this path. Find a customer site that runs
+multilingual Paragraphs (Drupal i18n + Paragraphs content
+translation enabled) and round-trip a translated paragraph tree.
+Verify: per-translation `field_body` lands correctly, parent
+pointers rebind across translations, non-translatable fields
+share storage as expected.
+
+---
+
+## 3. Background roadmap
+
+Lower-leverage but tracked so they're not lost.
+
+### 3.1 Headless graph API with role-aware access
+
+`.plan/content-graph-headless-api.md` (outside the module repo).
+Expose the projection to Next.js, mobile apps, etc. Read-side
+only; complements the promotion-package workflow.
+
+### 3.2 Neo4j sync submodule
+
+`.plan/content-graph-neo4j-sync.md` + `feat/neo4j` branch already
+exists. Mirror entities + edges into Neo4j for graph analytics
+(reachability queries, orphan detection, ranking). Pairs with the
+DDEV Neo4j add-on (separate repo).
+
+### 3.3 ArangoDB sync submodule
+
+`.plan/content-graph-arangodb-sync.md` + `feat/arrango` branch.
+Peer to Neo4j; ArangoDB's multi-model (document + graph) shape
+suits sites that want both content access and graph traversal in
+one store.
+
+### 3.4 Rust `.episerverdata` transformer
+
+Out-of-module project. Separate Cargo workspace. Reads our
+package zips, emits Optimizely's `.episerverdata` format via a
+declared mapping contract. Discussed in chat 2026-05-27. Pieces:
+
+- `epitrans-core` — contract-driven transformer engine
+- `epitrans-contract` — TOML/YAML contract loader with typed
+  schema
+- `epitrans-cli` — `epitrans transform input.zip output.episerverdata
+  --contract contracts/customer.toml`
+- `epitrans-tests` — golden-file tests
+
+The hard part isn't the Rust; it's the per-customer contracts
+(bundle → ContentType mapping, field → property mapping, page-
+tree placement rules, behavior plugin handling).
+
+---
+
+## 4. Paragraphs submodule v2+
+
+Already documented as "out of scope" in
+`modules/content_graph_paragraphs/README.md` but listed here for
+single-source visibility:
+
+- **Per-revision pinning of nested paragraphs.** The rehydrator
+  pins to the latest local revision; matching by content_hash to
+  pick "the equivalent revision" is v2 work.
+- **`paragraphs_library` support.** Library items use a wrapper-
+  entity pattern; would need a dedicated provider submodule
+  (`content_graph_paragraphs_library`?) to round-trip the
+  wrapper-aware shape correctly.
+- **Per-paragraph behavior plugin migration.** Behavior plugin
+  config in `behavior_settings` is plugin-ID-coupled. If the
+  target site has different behavior plugins installed, the
+  round-trip silently breaks. Same caveat applies to LB
+  component plugins and is a governance concern, not something
+  the module can fully enforce.
+
+---
+
+## 5. Async pipeline v2+
+
+Explicitly out-of-scope items from
+`.plan/content-graph-async-import.md` that we may revisit when
+demand justifies:
+
+- **Webhook callbacks.** Replace polling with outbound POST from
+  target → source on terminal status. Adds outbound auth, retry,
+  signing, replay defenses. Defer until an operator asks.
+- **Mid-job cancellation.** v1 cancels only `queued`. Cancelling
+  `processing` requires the applier to be cooperatively
+  cancellable, which it isn't today.
+- **Resumable uploads (tus.io).** Single-POST in v1. Adds value
+  when packages routinely exceed 100 MB AND the link is lossy.
+  Under ADR 0001 (out-of-band assets) this is unlikely to matter
+  in practice.
+- **Multi-target broadcast.** Source-side fan-out to N targets in
+  parallel. External Drush wrapper can do this; not a module
+  concern in v1.
+- **Symfony Messenger migration.** ImportJobConsumer is already
+  transport-agnostic; the migration is small. Revisit when Drupal
+  core's Messenger integration is widely deployed.
+- **Parallel workers.** v1 single-worker. Multi-worker needs
+  proper lock service on top of the job row, plus accurate
+  concurrency testing.
+- **Encryption at rest.** Filesystem-layer concern; defer to the
+  operator (LUKS / KMS-backed S3 / etc.).
+- **SIEM integration.** Streaming audit log to external SIEM.
+  Drupal watchdog + the job table are the v1 source of truth.
+
+---
+
+## 6. Smaller hygiene items
+
+- **Concurrency test for SELECT FOR UPDATE.** Kernel tests
+  exercise the sequential equivalent ("second call observes
+  status changed"). True concurrent claim from two workers needs
+  process-level parallelism — possibly a phpunit-with-pcntl
+  setup, or moved to functional/D8-like with two separate Drush
+  invocations.
+- **AsyncRemoteImportClient unit tests.** Mock the Guzzle
+  client, verify the multipart body shape, the X-Content-Graph-
+  Status-Token header on GET, the DELETE call structure. Today
+  the client is exercised only by the controller's POST
+  receiving path, not its outbound shape.
+- **Pre-existing AssetTransferTest cleanup warning.** Has been
+  surfacing for months. Worth a 30-minute investigation to see
+  whether it indicates a real cleanup-ordering issue or just a
+  noisy test that needs an `@cleanup` annotation.
+- **Drupal 11.3+ #[RunTestsInSeparateProcesses] attribute.** Core
+  is warning that kernel tests must add this attribute in 12.0.
+  All our kernel tests are affected. Mechanical fix, but worth
+  doing before the next major Drupal upgrade.
