@@ -164,6 +164,69 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
   /**
    * {@inheritdoc}
    */
+  public function reachableFromTypes(array $entityTypes, int $maxDepth = 50): array {
+    if ($entityTypes === []) {
+      return [];
+    }
+    // Anchor every entity of the requested types via a single
+    // `entity_type IN (...)` clause. Bounded placeholder count regardless
+    // of how many entities live on the projection — important for
+    // typed bulk exports against sites with tens of thousands of nodes.
+    $anchorBindings = [];
+    $typeKeys = [];
+    foreach (array_values($entityTypes) as $index => $type) {
+      $key = sprintf(':root_type_%d', $index);
+      $typeKeys[] = $key;
+      $anchorBindings[$key] = (string) $type;
+    }
+    $anchorWhere = sprintf('entity_type IN (%s)', implode(', ', $typeKeys));
+
+    $query = new CommonTableExpressionQuery();
+    $query
+      ->commonTableExpression('reachable')
+      ->columns('entity_type', 'uuid', 'depth')
+      ->anchor(
+        sprintf(
+          'SELECT entity_type, uuid, 0 AS depth FROM {content_graph_entity} WHERE deleted = 0 AND %s',
+          $anchorWhere,
+        ),
+        $anchorBindings,
+      )
+      ->recursive(
+        'SELECT child.entity_type, child.uuid, parent.depth + 1
+         FROM {content_graph_edge} edge
+         INNER JOIN {content_graph_entity} child
+           ON edge.target_entity_type = child.entity_type
+          AND edge.target_uuid = child.uuid
+         INNER JOIN reachable parent
+           ON edge.source_entity_type = parent.entity_type
+          AND edge.source_uuid = parent.uuid
+         WHERE child.deleted = 0
+           AND edge.target_uuid IS NOT NULL
+           AND parent.depth < :max_depth',
+        [':max_depth' => $maxDepth],
+      );
+    $query->select(
+      'SELECT entity_type, uuid, MIN(depth) AS depth
+       FROM reachable
+       GROUP BY entity_type, uuid
+       ORDER BY MIN(depth), entity_type, uuid',
+    );
+
+    $rows = $query->execute($this->database->connection());
+    return array_values(array_map(
+      static fn (array $row): array => [
+        'entity_type' => (string) $row['entity_type'],
+        'uuid' => (string) $row['uuid'],
+        'depth' => (int) $row['depth'],
+      ],
+      $rows,
+    ));
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function clusterFor(string $entityType, string $uuid, int $maxDepth = 50): array {
     return $this->reachableEntities(
       [['entity_type' => $entityType, 'uuid' => $uuid]],

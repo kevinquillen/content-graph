@@ -96,17 +96,40 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
   }
 
   /**
-   * --entity-types restricts bulk export to the listed types only.
+   * --entity-types treats typed entities as roots and walks their closure.
+   *
+   * The typed-bulk mode is not a hard filter — it's a root selector. Every
+   * entity of the listed types becomes a root, then the outgoing closure
+   * is walked normally. Referenced entities of *other* types (here: the
+   * node's author user) ride along so the resulting package is
+   * self-contained and applies cleanly on a fresh target.
    */
-  public function testBuildBulkEntityTypesFiltersScope(): void {
+  public function testBuildBulkEntityTypesWalksClosureAcrossTypes(): void {
     NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
+    Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
+    $this->createEntityReferenceField('node', 'article', 'field_tags', 'taxonomy_term');
 
     $author = User::create(['name' => 'typed bulk author', 'status' => 1]);
     $author->save();
-    $node = Node::create(['type' => 'article', 'title' => 'typed bulk node', 'uid' => $author->id(), 'status' => 1]);
+    $term = Term::create(['vid' => 'tags', 'name' => 'closure-pulled tag']);
+    $term->save();
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'typed bulk node',
+      'uid' => $author->id(),
+      'status' => 1,
+      'field_tags' => ['target_id' => $term->id()],
+    ]);
     $node->save();
 
-    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+    // Also create a stray user with no node reference. The closure walk
+    // must NOT pull it in — only entities reachable from typed roots.
+    $stray = User::create(['name' => 'stray user', 'status' => 1]);
+    $stray->save();
+
+    $liveIndexer = $this->container->get('content_graph.live_indexer');
+    $liveIndexer->indexDependencyClosure($node);
+    $liveIndexer->indexDependencyClosure($stray);
 
     $builder = $this->container->get(ContentPackageBuilderInterface::class);
     $output = $this->tempZip();
@@ -126,15 +149,46 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
       }
       $zip->close();
 
-      $this->assertNotEmpty($entityNames, 'Typed bulk export must include node entities.');
-      foreach ($entityNames as $name) {
-        $this->assertStringStartsWith('entities/node/', $name, 'Only node entity payloads must appear when filtered to node.');
+      $nodeEntities = array_filter($entityNames, static fn (string $n) => str_starts_with($n, 'entities/node/'));
+      $userEntities = array_filter($entityNames, static fn (string $n) => str_starts_with($n, 'entities/user/'));
+      $termEntities = array_filter($entityNames, static fn (string $n) => str_starts_with($n, 'entities/taxonomy_term/'));
+
+      $this->assertCount(1, $nodeEntities, 'Typed bulk export must include the node.');
+      $this->assertCount(1, $userEntities, 'Closure walk must pull in the node\'s referenced author user.');
+      $this->assertCount(1, $termEntities, 'Closure walk must pull in the node\'s referenced taxonomy term.');
+      // The stray user is not referenced by any node, so it must NOT ride
+      // along despite living on the projection.
+      $strayUuid = (string) $stray->uuid();
+      foreach ($userEntities as $userName) {
+        $this->assertStringNotContainsString(
+          $strayUuid,
+          $userName,
+          'Unreferenced users must not appear in typed-bulk closures.',
+        );
       }
     } finally {
       if (file_exists($output)) {
         unlink($output);
       }
     }
+  }
+
+  /**
+   * Helper: create an entity_reference field on a bundle.
+   */
+  private function createEntityReferenceField(string $entity_type, string $bundle, string $field_name, string $target_type): void {
+    \Drupal\field\Entity\FieldStorageConfig::create([
+      'entity_type' => $entity_type,
+      'field_name' => $field_name,
+      'type' => 'entity_reference',
+      'settings' => ['target_type' => $target_type],
+    ])->save();
+    \Drupal\field\Entity\FieldConfig::create([
+      'entity_type' => $entity_type,
+      'bundle' => $bundle,
+      'field_name' => $field_name,
+      'label' => $field_name,
+    ])->save();
   }
 
   /**

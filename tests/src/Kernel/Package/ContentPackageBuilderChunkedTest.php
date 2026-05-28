@@ -86,7 +86,15 @@ final class ContentPackageBuilderChunkedTest extends KernelTestBase {
       );
 
       $this->assertGreaterThanOrEqual(3, count($result['chunks']), '5 entities at chunkSize=2 must yield at least 3 chunks.');
-      $this->assertSame(5, $result['totals']['entities']);
+      // Closure-aware typed bulk pulls in the shared author user; the
+      // cluster chunker replicates shared dependencies into each
+      // chunk's cluster so chunks stay self-contained. Total entities
+      // written across chunks therefore exceeds the unique node count.
+      $this->assertGreaterThanOrEqual(
+        5,
+        $result['totals']['entities'],
+        'Every node must appear in some chunk.',
+      );
       $this->assertSame(0, $result['totals']['oversized']);
 
       foreach ($result['chunks'] as $idx => $report) {
