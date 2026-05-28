@@ -221,6 +221,102 @@ function content_graph_schema(): array {
     'indexes' => ['package' => ['package_uuid']],
   ];
 
+  $schema['content_graph_import_job'] = [
+    'description' => 'Tracks async import jobs received via the queue endpoint. One row per remote push; survives across worker restarts.',
+    'fields' => [
+      'job_uuid' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'not null' => TRUE,
+        'description' => 'Stable identifier returned in the POST response. Used in status URLs.',
+      ],
+      'status_token' => [
+        'type' => 'char',
+        'length' => 64,
+        'not null' => TRUE,
+        'description' => 'Random 256-bit secret returned once at POST. Required on every status read; constant-time compared.',
+      ],
+      'request_id' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'description' => 'Optional client-supplied idempotency key. When present and a job with the same request_id already exists, the POST is a no-op that returns the existing job_uuid — protects against double submits and editor re-clicks.',
+      ],
+      'package_uri' => [
+        'type' => 'varchar',
+        'length' => 2048,
+        'not null' => TRUE,
+        'description' => 'Drupal stream URI where the zip is parked. Wiped on terminal status by the worker.',
+      ],
+      'package_size' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'package_sha256' => [
+        'type' => 'char',
+        'length' => 64,
+        'not null' => TRUE,
+        'description' => 'SHA-256 of the uploaded zip. Verified by the controller before the row is written.',
+      ],
+      'status' => [
+        'type' => 'varchar',
+        'length' => 32,
+        'not null' => TRUE,
+        'description' => 'queued | processing | completed | failed.',
+      ],
+      'attempt_count' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Number of times a worker has tried to process this job. Capped at config max_attempts; subsequent claims terminate as failure_kind=attempts_exhausted.',
+      ],
+      'rollback_on_failure' => [
+        'type' => 'int',
+        'size' => 'tiny',
+        'not null' => TRUE,
+        'default' => 1,
+        'description' => 'When 1 (default), apply errors trigger full rollback. When 0, partial state is left for operator triage.',
+      ],
+      'operator_uuid' => [
+        'type' => 'varchar',
+        'length' => 128,
+        'description' => 'UUID of the remote site/operator that initiated the push. Audit only — NOT authoritative for authorization.',
+      ],
+      'received_by_uid' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'description' => 'Drupal user who authenticated the POST. Authoritative for authorization checks on status reads.',
+      ],
+      'received_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'started_at' => ['type' => 'int', 'unsigned' => TRUE],
+      'completed_at' => ['type' => 'int', 'unsigned' => TRUE],
+      'progress_current' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'progress_total' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'report' => [
+        'type' => 'text',
+        'size' => 'big',
+        'description' => 'ImportReport JSON: counts, warnings, abort reason. NULL until terminal.',
+      ],
+      'failure_kind' => [
+        'type' => 'varchar',
+        'length' => 64,
+        'description' => 'Short token for failed jobs (preflight_failed, apply_error, attempts_exhausted, stale_processing, cancelled). Drives UI labels without parsing report JSON.',
+      ],
+      'note' => [
+        'type' => 'varchar',
+        'length' => 512,
+        'description' => 'Optional operator-supplied note attached at POST time. Surfaced in status output.',
+      ],
+    ],
+    'primary key' => ['job_uuid'],
+    'unique keys' => [
+      // NULL slots are tolerated by every supported DB; the dedup
+      // guarantee only kicks in when the client supplies a request_id.
+      'request_id' => ['request_id'],
+    ],
+    'indexes' => [
+      'status_received' => ['status', 'received_at'],
+      'operator_status' => ['operator_uuid', 'status'],
+    ],
+  ];
+
   return $schema;
 }
 
@@ -292,4 +388,24 @@ function content_graph_update_10002(): void {
     . '<code>drush content-graph:rebuild</code> to backfill it for '
     . 'existing rows.',
   ));
+}
+
+/**
+ * Adds the content_graph_import_job table for async import jobs.
+ *
+ * Schema is intentionally additive — no migration of existing data
+ * required. Sites that never use the async pipeline carry the table
+ * with zero rows; the cost is one empty table.
+ */
+function content_graph_update_10003(): void {
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+  $schema = content_graph_schema();
+  if (!$connection->schema()->tableExists('content_graph_import_job')) {
+    $connection->schema()->createTable('content_graph_import_job', $schema['content_graph_import_job']);
+  }
 }
