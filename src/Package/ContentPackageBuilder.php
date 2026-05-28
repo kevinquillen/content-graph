@@ -447,37 +447,77 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
   }
 
   /**
-   * Loads the bulk-mode "closure" directly from the graph projection.
+   * Loads the bulk-mode closure from the graph projection.
    *
-   * Returns [closureRows, edges]. The entity row list is materialized so it
-   * can be grouped by type in the streaming loader — at bulk scale this
-   * costs ~200 bytes per entity, which is well within budget compared with
-   * the per-entity payloads it replaces.
+   * Two modes, both returning [closureRows, edges]:
+   *
+   * - `--all` (entityTypes NULL/empty): every projection entity + every
+   *   edge. Single full scan.
+   * - `--entity-types=foo,bar`: every entity of those types treated as a
+   *   root, then the transitive outgoing closure walked via CTE. Pulls
+   *   in referenced entities of other types (e.g. paragraphs/media/users
+   *   referenced from typed-bulk nodes). Operators get full intact
+   *   packages without having to enumerate every dependency type.
+   *
+   * The entity row list is materialized so it can be grouped by type in
+   * the streaming loader — at bulk scale this costs ~200 bytes per
+   * entity, well within budget compared with the per-entity payloads it
+   * replaces.
    *
    * @param list<string>|null $entityTypes
    *
    * @return array{0: list<array>, 1: list<array>}
    */
   private function loadBulkClosure(?array $entityTypes): array {
-    $conditions = ['deleted' => 0];
-    if ($entityTypes !== NULL && $entityTypes !== []) {
-      $conditions['entity_type'] = $entityTypes;
+    if ($entityTypes === NULL || $entityTypes === []) {
+      $entities = [];
+      foreach ($this->graphDatabase->iterate('content_graph_entity', ['deleted' => 0], ['id' => 'ASC']) as $row) {
+        $entities[] = $row;
+      }
+      $edges = [];
+      foreach ($this->graphDatabase->iterate('content_graph_edge', [], ['id' => 'ASC']) as $row) {
+        $edges[] = $row;
+      }
+      return [$entities, $edges];
     }
+
+    // Typed bulk: walk the outgoing closure starting from every entity
+    // of the requested types. Referenced entities of other types (e.g.
+    // paragraphs referenced from a typed-bulk-of-nodes export) join the
+    // package so the result is self-contained.
+    $reachable = $this->traversal->reachableFromTypes($entityTypes);
+    if ($reachable === []) {
+      return [[], []];
+    }
+    $uuidsByType = [];
+    foreach ($reachable as $tuple) {
+      $uuidsByType[$tuple['entity_type']][] = $tuple['uuid'];
+    }
+
     $entities = [];
-    foreach ($this->graphDatabase->iterate('content_graph_entity', $conditions, ['id' => 'ASC']) as $row) {
-      $entities[] = $row;
-    }
-    $edgeConditions = [];
-    if ($entityTypes !== NULL && $entityTypes !== []) {
-      // For typed bulk mode only include edges whose source is in the type
-      // set. Edges whose target is outside still ship — the importer can
-      // surface those as missing_dependency.
-      $edgeConditions['source_entity_type'] = $entityTypes;
+    foreach ($uuidsByType as $type => $uuids) {
+      foreach ($this->graphDatabase->iterate(
+        'content_graph_entity',
+        ['deleted' => 0, 'entity_type' => $type, 'uuid' => $uuids],
+        ['id' => 'ASC'],
+      ) as $row) {
+        $entities[] = $row;
+      }
     }
     $edges = [];
-    foreach ($this->graphDatabase->iterate('content_graph_edge', $edgeConditions, ['id' => 'ASC']) as $row) {
-      $edges[] = $row;
+    foreach ($uuidsByType as $type => $uuids) {
+      foreach ($this->graphDatabase->iterate(
+        'content_graph_edge',
+        ['source_entity_type' => $type, 'source_uuid' => $uuids],
+        ['id' => 'ASC'],
+      ) as $row) {
+        $edges[] = $row;
+      }
     }
+    // Deterministic streaming order regardless of the per-type
+    // load grouping above.
+    usort($entities, static fn (array $a, array $b): int => (int) $a['id'] <=> (int) $b['id']);
+    usort($edges, static fn (array $a, array $b): int => (int) $a['id'] <=> (int) $b['id']);
     return [$entities, $edges];
   }
 

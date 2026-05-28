@@ -52,6 +52,26 @@ interface GraphTraversalInterface {
   public function reachableEntities(array $roots, int $maxDepth = 50): array;
 
   /**
+   * Walks outgoing closures from every entity of the supplied types.
+   *
+   * Equivalent to calling reachableEntities() with one root per entity of
+   * the given types, but the anchor clause stays bounded — a single
+   * `entity_type IN (…)` predicate replaces N (entity_type, uuid) pairs.
+   * Use for bulk-by-type exports where the typed entities are the
+   * "roots" and you want the full transitive closure they reference.
+   *
+   * @param list<string> $entityTypes
+   *   Non-empty list of entity type IDs.
+   * @param int $maxDepth
+   *   Maximum outgoing-edge depth to follow.
+   *
+   * @return list<array{entity_type: string, uuid: string, depth: int}>
+   *   Reachable entities (including the typed anchors themselves at
+   *   depth 0), deduplicated, with the shortest depth.
+   */
+  public function reachableFromTypes(array $entityTypes, int $maxDepth = 50): array;
+
+  /**
    * Returns the outgoing-closure cluster rooted at one entity.
    *
    * The cluster is the root plus every entity reachable from it
