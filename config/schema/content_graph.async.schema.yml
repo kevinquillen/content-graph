@@ -23,3 +23,9 @@ content_graph.async:
     max_attempts:
       type: integer
       label: 'Maximum retry attempts before attempts_exhausted'
+    package_max_file_count:
+      type: integer
+      label: 'Maximum entries per inbound package zip'
+    package_max_compression_ratio:
+      type: integer
+      label: 'Maximum allowed compression ratio per entry'

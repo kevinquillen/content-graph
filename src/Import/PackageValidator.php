@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Import;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\content_graph\Package\PackageChecksumInterface;
 use Drupal\content_graph\Package\PackageManifestBuilderInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
@@ -46,6 +47,29 @@ final readonly class PackageValidator implements PackageValidatorInterface {
   public const DEFAULT_MAX_ENTRY_BYTES = 2 * 1024 * 1024 * 1024;
 
   /**
+   * Maximum number of entries in a single package archive.
+   *
+   * Zip-bomb defense: a maliciously crafted archive can contain
+   * millions of empty entries — even when each is tiny, the validator
+   * loop iterates them all. 50K is comfortably above any real
+   * package shape we've seen (CVENT NID 83551 was ~700 entries) and
+   * far below the surface that would constitute DoS.
+   */
+  public const DEFAULT_MAX_FILE_COUNT = 50_000;
+
+  /**
+   * Maximum allowed compression ratio per entry.
+   *
+   * Zip-bomb defense: an entry that claims to decompress to >1000x its
+   * compressed size is almost certainly hostile. Real-world content
+   * payloads top out around 20–50x for highly compressible JSON; even
+   * binary files rarely exceed 4x. The cap is intentionally loose
+   * enough to never reject a legitimate archive while still blocking
+   * the classic 42.zip-style attack.
+   */
+  public const DEFAULT_MAX_COMPRESSION_RATIO = 1_000;
+
+  /**
    * Allowed top-level prefixes for archive entries.
    */
   private const ALLOWED_PREFIXES = [
@@ -66,7 +90,33 @@ final readonly class PackageValidator implements PackageValidatorInterface {
     private PackageChecksumInterface $checksum,
     private int $maxTotalBytes = self::DEFAULT_MAX_TOTAL_BYTES,
     private int $maxEntryBytes = self::DEFAULT_MAX_ENTRY_BYTES,
+    private int $maxFileCount = self::DEFAULT_MAX_FILE_COUNT,
+    private int $maxCompressionRatio = self::DEFAULT_MAX_COMPRESSION_RATIO,
   ) {
+  }
+
+  /**
+   * Service factory that reads cap values from content_graph.async config.
+   *
+   * Lets operators tune `package_max_file_count` and
+   * `package_max_compression_ratio` via `drush config:set` without
+   * editing service definitions. Tests can still instantiate the
+   * validator directly with explicit caps for targeted scenarios.
+   */
+  public static function fromConfig(
+    PackageChecksumInterface $checksum,
+    ConfigFactoryInterface $configFactory,
+  ): self {
+    $config = $configFactory->get('content_graph.async');
+    $maxFileCount = (int) $config->get('package_max_file_count');
+    $maxCompressionRatio = (int) $config->get('package_max_compression_ratio');
+    return new self(
+      checksum: $checksum,
+      maxTotalBytes: self::DEFAULT_MAX_TOTAL_BYTES,
+      maxEntryBytes: self::DEFAULT_MAX_ENTRY_BYTES,
+      maxFileCount: $maxFileCount > 0 ? $maxFileCount : self::DEFAULT_MAX_FILE_COUNT,
+      maxCompressionRatio: $maxCompressionRatio > 0 ? $maxCompressionRatio : self::DEFAULT_MAX_COMPRESSION_RATIO,
+    );
   }
 
   /**
@@ -107,6 +157,47 @@ final readonly class PackageValidator implements PackageValidatorInterface {
       if (!$this->entryNameIsAllowed($entry)) {
         $errors[] = sprintf('Entry %s is outside allowed package prefixes.', $entry);
       }
+    }
+
+    // Step 3.5: zip-bomb defense. Cheap checks read from the central
+    // directory only — no decompression. Catches "huge file count"
+    // and "hostile compression ratio" before the step 4 streaming
+    // pass would burn disk/memory expanding bomb-payloads.
+    if (count($entries) > $this->maxFileCount) {
+      $errors[] = sprintf(
+        'Package contains %d entries; exceeds max_file_count=%d (likely zip-bomb).',
+        count($entries),
+        $this->maxFileCount,
+      );
+      // Fail closed here — the central directory says too many
+      // entries to even justify the rest of the validator's work.
+      return $this->result($errors, $warnings);
+    }
+    $stats = $reader->listEntryStats();
+    foreach ($stats as $entry => $stat) {
+      $compressed = $stat['compressed'];
+      $uncompressed = $stat['uncompressed'];
+      if ($compressed <= 0) {
+        // Stored entries (no compression) report compressed=0 in some
+        // libraries; treat as 1 to avoid divide-by-zero. The ratio
+        // check is meaningless for stored entries anyway.
+        $compressed = 1;
+      }
+      if ($uncompressed > $compressed * $this->maxCompressionRatio) {
+        $errors[] = sprintf(
+          'Entry %s declares compression ratio %d:1 (uncompressed=%d, compressed=%d); refused.',
+          $entry,
+          (int) ($uncompressed / max(1, $compressed)),
+          $uncompressed,
+          $compressed,
+        );
+      }
+    }
+    if ($errors !== []) {
+      // Stop before the streaming hash pass — every entry would
+      // need to be decompressed, which is what we're defending
+      // against.
+      return $this->result($errors, $warnings);
     }
 
     // Step 4 + 5: sizes and checksums. Walk entries once, computing each
@@ -162,6 +253,18 @@ final readonly class PackageValidator implements PackageValidatorInterface {
             $errors[] = sprintf('Entity payload %s missing required field %s.', $entry['path'], $field);
           }
         }
+        // Path-traversal defense at the entity-payload level (ADR
+        // 0002 §4). Walk the payload's fields looking for `uri`
+        // values and refuse any scheme outside the Drupal stream-
+        // wrapper allow-list. Catches packages that try to bind
+        // File entities pointing at /etc/passwd or php://filter.
+        foreach ($this->collectUnsafeUris($payload) as $unsafe) {
+          $errors[] = sprintf(
+            'Entity payload %s carries unsafe URI %s — only public://, private://, temporary:// schemes are permitted.',
+            $entry['path'],
+            $unsafe,
+          );
+        }
       }
     }
     catch (\JsonException $e) {
@@ -169,6 +272,114 @@ final readonly class PackageValidator implements PackageValidatorInterface {
     }
 
     return $this->result($errors, $warnings);
+  }
+
+  /**
+   * Allow-list of stream-wrapper schemes permitted in entity URI fields.
+   *
+   * Anything else (file://, php://, http://, raw absolute paths) is
+   * refused at apply time. These are the Drupal-canonical schemes that
+   * actually map to managed asset storage.
+   */
+  private const SAFE_URI_SCHEMES = [
+    'public://',
+    'private://',
+    'temporary://',
+  ];
+
+  /**
+   * Walks a packaged payload's `uri`-keyed values and returns any unsafe ones.
+   *
+   * Looks at three shapes the serializer can produce a URI in:
+   * 1. file/image field items: `fields.field_X.values[].uri` — though
+   *    the standard shape is target_uuid; uri only appears for
+   *    user-supplied display variants in some configurations.
+   * 2. The File entity's own `uri` base field: `fields.uri.values[0].value`.
+   * 3. Link field URIs (`fields.field_X.values[].uri`) — already
+   *    canonicalized by the serializer to `entity:type/uuid:UUID`
+   *    for entity refs; raw URLs pass through. Validate just the
+   *    same.
+   *
+   * @return list<string>
+   *   Unsafe URI values found in the payload.
+   */
+  private function collectUnsafeUris(array $payload): array {
+    $unsafe = [];
+    $fields = $payload['fields'] ?? [];
+    if (!is_array($fields)) {
+      return $unsafe;
+    }
+    foreach ($fields as $fieldName => $field) {
+      if (!is_array($field) || !isset($field['values']) || !is_array($field['values'])) {
+        continue;
+      }
+      foreach ($field['values'] as $item) {
+        if (!is_array($item)) {
+          continue;
+        }
+        // The File entity's `uri` field stores URI under the
+        // 'value' key (string field type). Reference items store
+        // the target's URI under the 'uri' key. Link items also
+        // use 'uri'. Cover all three.
+        $candidate = NULL;
+        if ($fieldName === 'uri' && isset($item['value']) && is_string($item['value'])) {
+          $candidate = $item['value'];
+        }
+        elseif (isset($item['uri']) && is_string($item['uri'])) {
+          $candidate = $item['uri'];
+        }
+        if ($candidate === NULL) {
+          continue;
+        }
+        if (!$this->isSafeUri($candidate)) {
+          $unsafe[] = $candidate;
+        }
+      }
+    }
+    return $unsafe;
+  }
+
+  /**
+   * Returns TRUE when the URI uses an allow-listed scheme and has no
+   * traversal sequences.
+   *
+   * Permissive on entity: URIs (the serializer's portable link format)
+   * and on http(s):// URLs (Drupal link fields' normal payloads).
+   * Restrictive on file system URIs — only the three stream wrappers
+   * that map to managed Drupal asset storage are allowed.
+   */
+  private function isSafeUri(string $uri): bool {
+    if ($uri === '' || strpos($uri, "\0") !== FALSE) {
+      return FALSE;
+    }
+    // Reject `..` segment in any URI shape — even http(s) URIs that
+    // contain `/../` could be used to confuse downstream resolvers.
+    if (strpos($uri, '/..') !== FALSE || str_contains($uri, '\\..')) {
+      return FALSE;
+    }
+    // Entity reference URI (serializer's portable link format).
+    if (str_starts_with($uri, 'entity:')) {
+      return TRUE;
+    }
+    // Plain web URLs — Drupal link fields commonly store these.
+    if (str_starts_with($uri, 'http://') || str_starts_with($uri, 'https://') || str_starts_with($uri, 'mailto:') || str_starts_with($uri, 'tel:') || str_starts_with($uri, 'internal:')) {
+      return TRUE;
+    }
+    // Stream wrappers — restrict to the three managed-storage schemes.
+    foreach (self::SAFE_URI_SCHEMES as $safe) {
+      if (str_starts_with($uri, $safe)) {
+        // Once inside a stream wrapper, no traversal allowed in the
+        // path segment either.
+        $tail = substr($uri, strlen($safe));
+        if (str_contains($tail, '..')) {
+          return FALSE;
+        }
+        return TRUE;
+      }
+    }
+    // Everything else (file://, php://, expect://, data://, absolute
+    // paths starting with `/`, drive letters) → unsafe.
+    return FALSE;
   }
 
   /**

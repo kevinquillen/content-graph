@@ -90,6 +90,19 @@ interface PackageReaderInterface {
   public function listEntries(): array;
 
   /**
+   * Returns per-entry size stats from the archive's central directory.
+   *
+   * Read directly from the zip's metadata — does NOT decompress any
+   * entries. Used by the validator to enforce zip-bomb defenses
+   * (compression ratio, total file count) before any extraction
+   * happens.
+   *
+   * @return array<string, array{compressed: int, uncompressed: int}>
+   *   Keyed by entry name.
+   */
+  public function listEntryStats(): array;
+
+  /**
    * Extracts a single asset to a destination path on disk.
    *
    * @param string $packagePath

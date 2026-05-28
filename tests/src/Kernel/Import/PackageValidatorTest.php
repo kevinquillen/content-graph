@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Import;
 
+use Drupal\content_graph\Import\PackageValidator;
 use Drupal\content_graph\Import\PackageValidatorInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
@@ -159,6 +160,184 @@ final class PackageValidatorTest extends KernelTestBase {
       try {
         $result = $this->container->get(PackageValidatorInterface::class)->validate($reader);
         $this->assertFalse($result['valid']);
+      } finally {
+        $reader->close();
+      }
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * Zip-bomb defense: refuses an archive declaring an absurd
+   * compression ratio without ever extracting it.
+   *
+   * ADR 0002 §3 commitment. Uses an explicit low max-ratio of 10
+   * with a moderately compressible payload so the test doesn't
+   * depend on PHP's exact zlib efficiency.
+   */
+  public function testZipBombHighCompressionRatioIsRejected(): void {
+    $path = $this->buildPackage();
+    try {
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($path) === TRUE);
+      // Highly compressible payload: 100K of zeros deflates to <1K,
+      // a >100:1 ratio. Comfortably above our test threshold of 10.
+      $bomb = str_repeat("\x00", 100_000);
+      $zip->addFromString('assets/sha256/bombbombbombbombbombbombbombbombbombbombbombbombbombbombbombbomb', $bomb);
+      $zip->close();
+
+      $validator = new PackageValidator(
+        checksum: $this->container->get(\Drupal\content_graph\Package\PackageChecksumInterface::class),
+        maxTotalBytes: PackageValidator::DEFAULT_MAX_TOTAL_BYTES,
+        maxEntryBytes: PackageValidator::DEFAULT_MAX_ENTRY_BYTES,
+        maxFileCount: PackageValidator::DEFAULT_MAX_FILE_COUNT,
+        maxCompressionRatio: 10,
+      );
+
+      $reader = $this->container->get(PackageReaderInterface::class);
+      $reader->open($path);
+      try {
+        $result = $validator->validate($reader);
+        $this->assertFalse($result['valid']);
+        $this->assertNotEmpty(
+          array_filter($result['errors'], static fn (string $e): bool => str_contains($e, 'compression ratio')),
+          'High-ratio entry must be rejected before extraction.',
+        );
+      } finally {
+        $reader->close();
+      }
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * Zip-bomb defense: refuses an archive with too many entries.
+   */
+  public function testZipBombHighFileCountIsRejected(): void {
+    $path = $this->buildPackage();
+    try {
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($path) === TRUE);
+      // Add 200 garbage entries to push past our test threshold of 50.
+      // Each entry needs a unique name (zip dedups by name).
+      for ($i = 0; $i < 200; $i++) {
+        $hash = str_pad(dechex($i), 64, '0', STR_PAD_LEFT);
+        $zip->addFromString('assets/sha256/' . $hash, 'x');
+      }
+      $zip->close();
+
+      $validator = new PackageValidator(
+        checksum: $this->container->get(\Drupal\content_graph\Package\PackageChecksumInterface::class),
+        maxTotalBytes: PackageValidator::DEFAULT_MAX_TOTAL_BYTES,
+        maxEntryBytes: PackageValidator::DEFAULT_MAX_ENTRY_BYTES,
+        maxFileCount: 50,
+        maxCompressionRatio: PackageValidator::DEFAULT_MAX_COMPRESSION_RATIO,
+      );
+
+      $reader = $this->container->get(PackageReaderInterface::class);
+      $reader->open($path);
+      try {
+        $result = $validator->validate($reader);
+        $this->assertFalse($result['valid']);
+        $this->assertNotEmpty(
+          array_filter($result['errors'], static fn (string $e): bool => str_contains($e, 'max_file_count')),
+          'Excessive entry count must be rejected.',
+        );
+      } finally {
+        $reader->close();
+      }
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * File-system URI with `..` segment in an entity payload is rejected.
+   *
+   * ADR 0002 §4 commitment — path traversal defense at the entity
+   * payload level. A malicious package whose File entity points at
+   * `private://../../etc/passwd` would otherwise be applied with the
+   * traversal still in the URI.
+   */
+  public function testEntityPayloadWithTraversalUriIsRejected(): void {
+    $path = $this->buildPackage();
+    try {
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($path) === TRUE);
+      // Plant a fake file-entity payload with a malicious URI.
+      $bad = json_encode([
+        'entity_type' => 'file',
+        'uuid' => 'malicious-uuid',
+        'bundle' => 'file',
+        'fields' => [
+          'uri' => [
+            'type' => 'uri',
+            'values' => [
+              ['value' => 'private://../../etc/passwd'],
+            ],
+          ],
+        ],
+      ]);
+      $zip->addFromString('entities/file/malicious.json', $bad);
+      $zip->close();
+
+      $reader = $this->container->get(PackageReaderInterface::class);
+      $reader->open($path);
+      try {
+        $result = $this->container->get(PackageValidatorInterface::class)->validate($reader);
+        $this->assertFalse($result['valid']);
+        $this->assertNotEmpty(
+          array_filter($result['errors'], static fn (string $e): bool => str_contains($e, 'unsafe URI')),
+          'Traversal URI must surface as an unsafe-URI error.',
+        );
+      } finally {
+        $reader->close();
+      }
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * Disallowed URI scheme (e.g. php://) in an entity payload is rejected.
+   */
+  public function testEntityPayloadWithUnsafeSchemeIsRejected(): void {
+    $path = $this->buildPackage();
+    try {
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($path) === TRUE);
+      $bad = json_encode([
+        'entity_type' => 'file',
+        'uuid' => 'php-filter-uuid',
+        'bundle' => 'file',
+        'fields' => [
+          'uri' => [
+            'type' => 'uri',
+            'values' => [['value' => 'php://filter/convert.base64-encode/resource=/etc/passwd']],
+          ],
+        ],
+      ]);
+      $zip->addFromString('entities/file/phpfilter.json', $bad);
+      $zip->close();
+
+      $reader = $this->container->get(PackageReaderInterface::class);
+      $reader->open($path);
+      try {
+        $result = $this->container->get(PackageValidatorInterface::class)->validate($reader);
+        $this->assertFalse($result['valid']);
+        $this->assertNotEmpty(
+          array_filter($result['errors'], static fn (string $e): bool => str_contains($e, 'unsafe URI')),
+        );
       } finally {
         $reader->close();
       }

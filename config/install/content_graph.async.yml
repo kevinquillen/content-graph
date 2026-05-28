@@ -41,3 +41,17 @@ replay_window_seconds: 600
 # Most apply failures are deterministic; 3 attempts is enough to catch
 # transient DB issues without burning cycles on bad packages.
 max_attempts: 3
+
+# Maximum number of entries (entities + assets) the package validator
+# will accept in one zip. Defends against zip-bomb attacks that
+# explode entry counts. 50,000 is well above any legitimate single
+# package — for genuinely huge migrations use `cgxp --chunk-size=N`
+# to split the export rather than raise this cap.
+package_max_file_count: 50000
+
+# Maximum allowed compression ratio per entry. Refuses archives
+# whose central-directory metadata declares a hyper-compressible
+# entry — the classic zip-bomb signature. Real JSON compresses
+# 5-20x; the 1000:1 cap blocks pathological inputs without
+# affecting any legitimate package.
+package_max_compression_ratio: 1000

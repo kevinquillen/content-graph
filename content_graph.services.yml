@@ -66,8 +66,10 @@ services:
 
   content_graph.import.validator:
     class: Drupal\content_graph\Import\PackageValidator
+    factory: ['Drupal\content_graph\Import\PackageValidator', 'fromConfig']
     arguments:
       - '@content_graph.package.checksum'
+      - '@config.factory'
   Drupal\content_graph\Import\PackageValidatorInterface: '@content_graph.import.validator'
 
   content_graph.import.structural_preflight:
