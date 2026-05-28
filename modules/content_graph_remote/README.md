@@ -193,6 +193,33 @@ drush config:set content_graph.async max_attempts 5
 | `operator_quota_disk_bytes` | 2147483648 (2 GB) | Per-operator disk ceiling |
 | `replay_window_seconds` | 600 (10 min) | request_timestamp acceptance window |
 | `max_attempts` | 3 | Consumer retry cap before attempts_exhausted |
+| `package_max_file_count` | 50000 | Maximum entries per inbound zip (zip-bomb defense) |
+| `package_max_compression_ratio` | 1000 | Maximum compression ratio per entry (zip-bomb defense) |
+
+### Do I need to raise these caps?
+
+**Almost certainly no.** The caps are sized so legitimate workloads
+never touch them. If you're bumping into one, the answer is usually
+"chunk the export," not "raise the cap":
+
+- **Hitting `max_package_bytes` (200 MB)**: ADR 0001 says asset
+  bytes transfer out-of-band. If a single POST is approaching 200
+  MB, assets are being inlined somewhere — fix the export, not the
+  cap.
+- **Hitting `package_max_file_count` (50,000)**: an apply
+  transaction with 50K+ entities will lock the target's content
+  tables for minutes regardless of the cap. Chunk via
+  `cgxp --all --chunk-size=5000` so the apply commits incrementally
+  and other writers don't queue behind it.
+- **Hitting `package_max_compression_ratio` (1000:1)**: structurally
+  unreachable for legitimate content. JSON tops out around 20:1;
+  even highly compressible binary tops out around 100:1. Hitting
+  this means something is wrong with the package shape — investigate
+  before raising.
+
+The caps exist so a misconfigured or malicious package becomes loud
+instead of silent. Treat any "raise the cap" instinct as a smell;
+the right fix is usually upstream.
 
 ## Operator workflow
 
