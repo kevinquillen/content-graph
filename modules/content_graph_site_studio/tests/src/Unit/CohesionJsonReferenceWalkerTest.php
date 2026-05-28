@@ -104,6 +104,94 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
+   * Bracket-form tuples carry kind='media_bracket' for downstream
+   * routing.
+   */
+  public function testBracketFormHasKindMediaBracket(): void {
+    $refs = $this->walker->extractReferences(
+      '"[media-reference:media:13854161-1f0d-4156-8b75-023dfc92a1a7]"',
+    );
+    $this->assertSame('media_bracket', $refs[0]['kind']);
+  }
+
+  /**
+   * componentContentId form: extracts a component_content reference.
+   *
+   * The `cc_` prefix is stripped (matches Cohesion's own
+   * Element::getComponentContentId() behavior), entity_type is
+   * hardcoded to component_content, kind discriminator surfaces.
+   */
+  public function testExtractsComponentContentReference(): void {
+    $json = '"componentContentId":"cc_e46ba86e-d6dc-42fe-8cbf-5cf2e3b15c13"';
+    $refs = $this->walker->extractReferences($json);
+    $this->assertCount(1, $refs);
+    $this->assertSame('component_content', $refs[0]['entity_type']);
+    $this->assertSame('e46ba86e-d6dc-42fe-8cbf-5cf2e3b15c13', $refs[0]['uuid']);
+    $this->assertSame('component_content', $refs[0]['kind']);
+  }
+
+  /**
+   * componentContentId is dedupe-aware: same UUID referenced from
+   * multiple places yields one tuple.
+   */
+  public function testComponentContentDeduplicates(): void {
+    $json = str_repeat('"componentContentId":"cc_e46ba86e-d6dc-42fe-8cbf-5cf2e3b15c13" ', 5);
+    $refs = array_filter(
+      $this->walker->extractReferences($json),
+      static fn (array $r): bool => $r['kind'] === 'component_content',
+    );
+    $this->assertCount(1, $refs);
+  }
+
+  /**
+   * Link form: extracts <entity_type>::<numeric_id> from JSON values.
+   *
+   * Surfaces with kind=link_local_id and a local_id field instead
+   * of uuid — the provider resolves to UUID via entity load.
+   */
+  public function testExtractsLinkLocalIdReference(): void {
+    $json = '"some_url":"node::123"';
+    $refs = $this->walker->extractReferences($json);
+    $this->assertCount(1, $refs);
+    $this->assertSame('node', $refs[0]['entity_type']);
+    $this->assertSame('123', $refs[0]['local_id']);
+    $this->assertSame('link_local_id', $refs[0]['kind']);
+    $this->assertArrayNotHasKey('uuid', $refs[0], 'Link form is local-id-based; UUID resolution is the provider\'s job.');
+  }
+
+  /**
+   * Link-form pattern does NOT match grid/layout values like "1::1fr".
+   *
+   * Cohesion's own LINK_REFERENCE_REGEX would match these as false
+   * positives; we filter by requiring the left side to look like a
+   * Drupal entity-type id (letters and underscores, not pure digits).
+   */
+  public function testLinkFormIgnoresGridLayoutValues(): void {
+    $json = '"gridSpan":"1::1fr"';
+    $refs = array_filter(
+      $this->walker->extractReferences($json),
+      static fn (array $r): bool => $r['kind'] === 'link_local_id',
+    );
+    $this->assertCount(0, $refs, 'CSS grid values like "1::1fr" must not be treated as entity references.');
+  }
+
+  /**
+   * Mixed-pattern blob: all three kinds surface and don't collide.
+   */
+  public function testMixedReferenceShapesAllSurface(): void {
+    $blob = json_encode([
+      'hero-image' => '[media-reference:media:aaaaaaaa-1111-2222-3333-444444444444]',
+      'inline-block' => ['componentContentId' => 'cc_bbbbbbbb-1111-2222-3333-444444444444'],
+      'cta-link' => 'node::42',
+    ]);
+    $refs = $this->walker->extractReferences($blob);
+    $kinds = array_column($refs, 'kind');
+    $this->assertContains('media_bracket', $kinds);
+    $this->assertContains('component_content', $kinds);
+    $this->assertContains('link_local_id', $kinds);
+  }
+
+  /**
    * Realistic multi-component blob walks correctly.
    *
    * Mirrors the structure observed in energize-ct-redesign node 36:

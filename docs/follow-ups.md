@@ -196,6 +196,64 @@ Site Studio over time. So these diagnostics are scoped to
 "support the customers who are still on it" — not to "make
 Site Studio first-class indefinitely." Spend accordingly.
 
+#### Site Studio walker: paired-key reference shape
+
+Cohesion's `LayoutCanvas::ENTITY_REFERENCES` defines two
+paired-key reference shapes that the current regex-based walker
+does NOT handle:
+
+```php
+const ENTITY_REFERENCES = [
+  ['id' => 'entity',   'type' => 'entity_type'],   // {"entity":"<id>","entity_type":"node"}
+  ['id' => 'entityId', 'type' => 'entityType'],    // {"entityId":"<id>","entityType":"node"}
+];
+```
+
+The target entity type is determined by a SIBLING key in the
+same JSON object — can't be detected by regex alone. Needs
+proper JSON-AST walking: decode the blob, traverse the tree,
+match the paired keys.
+
+Zero occurrences on ECT landing pages. Five occurrences
+site-wide on non-landing content (likely component_content
+entities or some other content type). Defer until a customer
+site exercises it in volume OR until the diagnostic gaps above
+are addressed and we want comprehensive walker coverage.
+
+Implementation sketch when needed: parse json_values via
+json_decode(), walk recursively, when an object node has BOTH
+the id-key and type-key (per ENTITY_REFERENCES), emit the
+reference tuple.
+
+#### Site Studio walker: implementation choice (regex vs Cohesion's own API)
+
+The walker uses three preg_match_all passes against the json
+text. The alternative is calling
+`\Drupal\cohesion\LayoutCanvas\LayoutCanvas::getEntityReferences(TRUE, TRUE)`
+which handles all four reference shapes (including the paired-
+key form) using Cohesion's own authoritative logic.
+
+Current trade-off (chose regex):
+
+- **Less coupling** to Cohesion's PHP API. Cohesion has changed
+  internal class signatures between major versions.
+- **Faster** for the "just find references" task. Cohesion's
+  method constructs the full Element tree.
+- **Less complete**: paired-key form deferred.
+
+Reasons to switch to calling Cohesion's API later:
+
+- If Cohesion changes its serialization format and our walker
+  silently misses new tokens — Cohesion maintains their walker
+  so we'd inherit the fix automatically.
+- If we need the paired-key form and don't want to write our
+  own JSON-AST walker.
+- If a customer reports false-positive or false-negative
+  matches the regex doesn't handle.
+
+Not currently a priority — the regex approach works for ECT's
+data shape and the trade-off is consciously chosen.
+
 ### 2.2.5 Drupal Canvas provider
 
 Same shape as Site Studio submodule. Waiting on a real Canvas

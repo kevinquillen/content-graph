@@ -5,13 +5,15 @@ declare(strict_types=1);
 namespace Drupal\content_graph_site_studio\Plugin\ContentGraphProvider;
 
 use Drupal\content_graph\Attribute\ContentGraphProvider;
+use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\Plugin\ContentGraphProvider\DefaultEntityProvider;
-use Drupal\content_graph\SensitiveFieldRedactor;
 use Drupal\content_graph_site_studio\Json\CohesionJsonReferenceWalker;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
  * Provides graph support for Acquia Site Studio's `cohesion_layout` entities.
@@ -93,27 +95,35 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
   private const JSON_EMBED_FIELD_TYPE = 'cohesion_json_embed';
 
   public function __construct(
-    EntityTypeManagerInterface $entityTypeManager,
-    SensitiveFieldRedactor $redactor,
     array $configuration,
-    $plugin_id,
-    $plugin_definition,
+    string $plugin_id,
+    mixed $plugin_definition,
+    EntityTypeManagerInterface $entityTypeManager,
+    ContentEntitySerializerInterface $packageSerializer,
     private readonly CohesionJsonReferenceWalker $referenceWalker,
+    private readonly LoggerChannelInterface $logger,
   ) {
-    parent::__construct($entityTypeManager, $redactor, $configuration, $plugin_id, $plugin_definition);
+    parent::__construct(
+      $configuration,
+      $plugin_id,
+      $plugin_definition,
+      $entityTypeManager,
+      $packageSerializer,
+    );
   }
 
   /**
    * {@inheritdoc}
    */
-  public static function create(\Symfony\Component\DependencyInjection\ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition): static {
+  public static function create(ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition): static {
     return new static(
-      $container->get('entity_type.manager'),
-      $container->get('content_graph.sensitive_field_redactor'),
       $configuration,
       $plugin_id,
       $plugin_definition,
+      $container->get('entity_type.manager'),
+      $container->get(ContentEntitySerializerInterface::class),
       $container->get('content_graph_site_studio.json_reference_walker'),
+      $container->get('logger.factory')->get('content_graph_site_studio'),
     );
   }
 
@@ -165,27 +175,127 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
     $sourceLangcode = $entity->language()->getId();
 
     foreach ($this->referenceWalker->extractReferences($json) as $delta => $ref) {
-      $targetId = $this->resolveLocalId($ref['entity_type'], $ref['uuid']);
-      $edges[] = [
-        'source_entity_type' => $entity->getEntityTypeId(),
-        'source_uuid' => (string) $entity->uuid(),
-        'source_revision_id' => $sourceRevisionId !== NULL ? (string) $sourceRevisionId : NULL,
-        'source_langcode' => $sourceLangcode,
-        'field_name' => self::JSON_EMBED_FIELD_NAME,
-        'field_type' => self::JSON_EMBED_FIELD_TYPE,
-        'delta' => $delta,
-        'target_entity_type' => $ref['entity_type'],
-        'target_uuid' => $ref['uuid'],
-        'target_id' => $targetId,
-        // No revision pinning for JSON-embedded refs — Cohesion's
-        // tokens don't carry revision IDs. The target site uses the
-        // latest revision of whatever entity matches the UUID.
-        'target_revision_id' => NULL,
-        'edge_kind' => 'cohesion_embed',
-        'required' => 0,
-      ];
+      $edge = $this->buildEdgeForReference(
+        $ref,
+        $entity->getEntityTypeId(),
+        (string) $entity->uuid(),
+        $sourceRevisionId,
+        $sourceLangcode,
+        $delta,
+      );
+      if ($edge !== NULL) {
+        $edges[] = $edge;
+      }
     }
     return $edges;
+  }
+
+  /**
+   * Builds an edge tuple for one reference returned by the walker.
+   *
+   * Three reference kinds are routed differently:
+   *
+   * - **media_bracket**: UUID-based. Emit with the UUID; closure
+   *   walker resolves on the target.
+   * - **component_content**: UUID-based, BUT marked required=1
+   *   because the host's rendering breaks if the component_content
+   *   isn't present on the target. The structural preflight
+   *   surfaces missing required dependencies prominently.
+   * - **link_local_id**: Cohesion's `<type>::<numeric_id>` shape
+   *   embeds LOCAL ids. We resolve the local id back to a UUID
+   *   here (export-side, where we have the source's storage) and
+   *   emit the edge with the UUID so closure walking pulls the
+   *   target in. Logs a warning because the json_values blob
+   *   ITSELF still has the local id baked in — that part won't
+   *   round-trip correctly across sites until a future blob-
+   *   rewriting rehydrator lands.
+   *
+   * @return array<string, mixed>|null
+   *   The edge tuple, or NULL when the reference couldn't be
+   *   resolved (logged) and we don't have enough information to
+   *   emit a useful edge.
+   */
+  private function buildEdgeForReference(
+    array $ref,
+    string $sourceEntityType,
+    string $sourceUuid,
+    int|string|null $sourceRevisionId,
+    string $sourceLangcode,
+    int $delta,
+  ): ?array {
+    $kind = (string) $ref['kind'];
+    $entityType = (string) $ref['entity_type'];
+
+    $edgeKind = 'cohesion_embed';
+    $required = 0;
+
+    switch ($kind) {
+      case 'media_bracket':
+        $uuid = (string) ($ref['uuid'] ?? '');
+        break;
+
+      case 'component_content':
+        $uuid = (string) ($ref['uuid'] ?? '');
+        // Component content is load-bearing for the host's
+        // rendering — mark required so the structural preflight
+        // and reports highlight it prominently.
+        $edgeKind = 'cohesion_component_content';
+        $required = 1;
+        break;
+
+      case 'link_local_id':
+        $localId = (string) ($ref['local_id'] ?? '');
+        $uuid = $this->resolveUuidForLocalId($entityType, $localId);
+        if ($uuid === NULL) {
+          // Couldn't resolve: log and skip. The target site won't
+          // have this reference either; emit-as-broken would just
+          // surface as a missing-dependency that won't actually
+          // help the operator.
+          $this->logger->warning(
+            'Cohesion link-reference %ref in cohesion_layout %uuid points at a local id that no longer resolves on the source — skipping.',
+            ['%ref' => $entityType . '::' . $localId, '%uuid' => $sourceUuid],
+          );
+          return NULL;
+        }
+        $edgeKind = 'cohesion_link_local_id';
+        // Cross-site instability warning. Cohesion's link-form
+        // stores the local id literally inside json_values; even
+        // after the target imports the referenced entity with the
+        // correct UUID, the json_values blob still has the
+        // source's local id and will render incorrectly until a
+        // blob-rewriting rehydrator lands. Logged here so the
+        // operator sees the warning during export.
+        $this->logger->warning(
+          'Cohesion link-reference %ref found in cohesion_layout %uuid: this uses LOCAL ids that do not round-trip cross-site cleanly. The referenced entity will ship correctly, but the json_values blob will still contain the source\'s numeric id and may render incorrectly on the target until a follow-up blob-rewriting rehydrator handles this case.',
+          ['%ref' => $entityType . '::' . $localId, '%uuid' => $sourceUuid],
+        );
+        break;
+
+      default:
+        return NULL;
+    }
+
+    if ($uuid === '') {
+      return NULL;
+    }
+    return [
+      'source_entity_type' => $sourceEntityType,
+      'source_uuid' => $sourceUuid,
+      'source_revision_id' => $sourceRevisionId !== NULL ? (string) $sourceRevisionId : NULL,
+      'source_langcode' => $sourceLangcode,
+      'field_name' => self::JSON_EMBED_FIELD_NAME,
+      'field_type' => self::JSON_EMBED_FIELD_TYPE,
+      'delta' => $delta,
+      'target_entity_type' => $entityType,
+      'target_uuid' => $uuid,
+      'target_id' => $this->resolveLocalId($entityType, $uuid),
+      // No revision pinning for JSON-embedded refs — Cohesion's
+      // tokens don't carry revision IDs. The target site uses the
+      // latest revision of whatever entity matches the UUID.
+      'target_revision_id' => NULL,
+      'edge_kind' => $edgeKind,
+      'required' => $required,
+    ];
   }
 
   /**
@@ -205,6 +315,21 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
       ->loadByProperties(['uuid' => $uuid]);
     $entity = $matches !== [] ? reset($matches) : NULL;
     return $entity instanceof EntityInterface ? (string) $entity->id() : NULL;
+  }
+
+  /**
+   * Resolves a local entity ID to its UUID on the source.
+   *
+   * Used to convert Cohesion's link-form references (which embed
+   * local numeric ids) into UUID-based edges suitable for the
+   * closure walker.
+   */
+  private function resolveUuidForLocalId(string $entityType, string $localId): ?string {
+    if ($localId === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
+      return NULL;
+    }
+    $entity = $this->entityTypeManager->getStorage($entityType)->load($localId);
+    return $entity instanceof EntityInterface ? (string) $entity->uuid() : NULL;
   }
 
 }
