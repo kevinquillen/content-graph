@@ -1,0 +1,43 @@
+## Async import pipeline settings.
+##
+## Operators tune these via `drush config:set content_graph.async <key> <value>`
+## or by importing config in CI. Defaults are conservative and match the
+## ADR 0002 commitments — changing them is an operational decision worth
+## documenting in your site's deployment notes.
+
+# Terminal jobs (completed/failed) are deleted from the content_graph_import_job
+# table after this many seconds. The parked zip was already removed by the
+# worker; this only frees the row. 30 days = 30 * 86400 seconds.
+job_retention_seconds: 2592000
+
+# Jobs stuck in `processing` longer than this are flipped to failed
+# with failure_kind=stale_processing by hook_cron. This is the
+# worker-crash recovery threshold — set conservatively because most
+# applies finish in seconds-to-minutes; an hour stuck means something
+# crashed.
+processing_stale_seconds: 3600
+
+# Hard cap on the size of an inbound async import package zip. Larger
+# requires raising upload_max_filesize, post_max_size, AND the load
+# balancer / nginx client_max_body_size. 200 MB = 209715200 bytes.
+max_package_bytes: 209715200
+
+# Per-operator quota on pending (queued + processing) jobs. Prevents
+# a single misconfigured source site from filling the queue.
+operator_quota_pending: 10
+
+# Per-operator total disk usage cap across all their pending jobs.
+# Combined with max_package_bytes this bounds the disk footprint of
+# the parking directory. 2 GB = 2147483648 bytes.
+operator_quota_disk_bytes: 2147483648
+
+# Replay-protection window in seconds. POSTs with a request_timestamp
+# more than this far from the server's wall clock are rejected with
+# replay_window_exceeded. Default 600 s tolerates normal clock skew.
+replay_window_seconds: 600
+
+# Maximum number of times the queue worker retries a failed apply
+# before giving up and marking the job failure_kind=attempts_exhausted.
+# Most apply failures are deterministic; 3 attempts is enough to catch
+# transient DB issues without burning cycles on bad packages.
+max_attempts: 3

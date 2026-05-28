@@ -172,6 +172,17 @@ interface ImportJobStoreInterface {
   public function listForOperator(string $operatorUuid, int $limit = 50, int $offset = 0): array;
 
   /**
+   * Lists recent jobs across all operators, newest first.
+   *
+   * Admin/Drush surfaces use this for "what's happening right now"
+   * views. Returns at most $limit rows; large sites should paginate
+   * via $offset.
+   *
+   * @return list<ImportJob>
+   */
+  public function listAll(int $limit = 50, int $offset = 0): array;
+
+  /**
    * Deletes rows for terminal jobs older than $retentionSeconds.
    *
    * Returns the rows that were deleted so the caller can verify

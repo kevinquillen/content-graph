@@ -112,6 +112,20 @@ services:
       - '@logger.factory'
   Drupal\content_graph\Import\Async\ImportJobConsumerInterface: '@content_graph.import.async.job_consumer'
 
+  content_graph.import.async.retention:
+    class: Drupal\content_graph\Import\Async\AsyncImportRetentionService
+    arguments:
+      - '@content_graph.import.async.job_store'
+      - '@file_system'
+      - '@config.factory'
+      - '@logger.factory'
+
+  content_graph.import.async.remote_client:
+    class: Drupal\content_graph\Import\Async\AsyncRemoteImportClient
+    arguments:
+      - '@http_client'
+  Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface: '@content_graph.import.async.remote_client'
+
   content_graph.import.field_rehydrator_registry:
     class: Drupal\content_graph\Import\FieldRehydratorRegistry
     tags:

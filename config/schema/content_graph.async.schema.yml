@@ -1,0 +1,25 @@
+content_graph.async:
+  type: config_object
+  label: 'Async import pipeline settings'
+  mapping:
+    job_retention_seconds:
+      type: integer
+      label: 'Terminal-job retention window in seconds'
+    processing_stale_seconds:
+      type: integer
+      label: 'Stale-processing threshold in seconds'
+    max_package_bytes:
+      type: integer
+      label: 'Maximum inbound zip size in bytes'
+    operator_quota_pending:
+      type: integer
+      label: 'Per-operator pending job quota'
+    operator_quota_disk_bytes:
+      type: integer
+      label: 'Per-operator disk usage cap'
+    replay_window_seconds:
+      type: integer
+      label: 'Replay-protection window in seconds'
+    max_attempts:
+      type: integer
+      label: 'Maximum retry attempts before attempts_exhausted'
