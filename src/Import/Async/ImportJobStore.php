@@ -31,6 +31,24 @@ use Drupal\Core\Database\IntegrityConstraintViolationException;
  * shapes don't surface unique-constraint violations cleanly — we want
  * to catch the constraint failure and resolve to the existing row
  * rather than silently update fields.
+ *
+ * Database engine support:
+ *
+ * - **MySQL / MariaDB (InnoDB) — primary target.** SELECT FOR UPDATE
+ *   takes a row-level lock; concurrent workers serialize on that lock
+ *   inside their respective transactions. lock_wait_timeout (default
+ *   50s) bounds how long markProcessing() can wait before throwing.
+ *   Deadlock is structurally impossible here because each call locks
+ *   exactly one row (job_uuid is the PK), so there is no varying
+ *   acquisition order to deadlock against itself.
+ * - **PostgreSQL.** Same semantics with row-level locks; isolation
+ *   level affects when re-reads see committed changes. The default
+ *   READ COMMITTED is correct for this code.
+ * - **SQLite (test runs).** No row-level locks; the engine serializes
+ *   the whole database. Functionally correct (the state-check after
+ *   the FOR UPDATE still gates the transition) but doesn't exercise
+ *   the contention path that prod MySQL would. Treat SQLite kernel
+ *   tests as logic-correctness only, not concurrency proof.
  */
 final readonly class ImportJobStore implements ImportJobStoreInterface {
 
@@ -144,6 +162,11 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
     // subsequent UPDATE so the lock and the write commit atomically;
     // any second worker waiting on the same row blocks here, then
     // observes the post-write status when its SELECT releases.
+    //
+    // Deadlock is structurally impossible: this method locks exactly
+    // one row (job_uuid is the primary key, looked up by equality).
+    // Deadlocks require >=2 transactions acquiring >=2 locks in
+    // opposite orders — neither applies here.
     $txn = $connection->startTransaction();
     try {
       $row = $connection->select(self::TABLE, 'j')
@@ -252,11 +275,15 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
    * {@inheritdoc}
    */
   public function listForOperator(string $operatorUuid, int $limit = 50, int $offset = 0): array {
+    // job_uuid is a deterministic tiebreaker for rows that share
+    // received_at — bursts of POSTs from the same operator in the
+    // same second would otherwise have undefined ordering.
     $rows = $this->database->connection()
       ->select(self::TABLE, 'j')
       ->fields('j')
       ->condition('operator_uuid', $operatorUuid)
       ->orderBy('received_at', 'DESC')
+      ->orderBy('job_uuid', 'DESC')
       ->range($offset, $limit)
       ->execute()
       ->fetchAll(\PDO::FETCH_ASSOC);
@@ -266,32 +293,83 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
   /**
    * {@inheritdoc}
    */
-  public function purgeOlderThan(int $retentionSeconds): int {
+  public function purgeOlderThan(int $retentionSeconds): array {
     $cutoff = $this->time->getCurrentTime() - $retentionSeconds;
-    return $this->database->connection()->delete(self::TABLE)
-      ->condition('status', [
-        ImportJobStatus::Completed->value,
-        ImportJobStatus::Failed->value,
-      ], 'IN')
-      ->condition('completed_at', $cutoff, '<')
-      ->execute();
+    $connection = $this->database->connection();
+    // SELECT before DELETE so we can return the affected rows.
+    // The two statements run inside a transaction so a concurrent
+    // worker can't sneak a status change between them.
+    $txn = $connection->startTransaction();
+    try {
+      $rows = $connection->select(self::TABLE, 'j')
+        ->fields('j')
+        ->condition('status', [
+          ImportJobStatus::Completed->value,
+          ImportJobStatus::Failed->value,
+        ], 'IN')
+        ->condition('completed_at', $cutoff, '<')
+        ->execute()
+        ->fetchAll(\PDO::FETCH_ASSOC);
+      if ($rows === []) {
+        return [];
+      }
+      $jobUuids = array_map(static fn (array $r): string => (string) $r['job_uuid'], $rows);
+      $connection->delete(self::TABLE)
+        ->condition('job_uuid', $jobUuids, 'IN')
+        ->execute();
+      return array_map(fn (array $row): ImportJob => $this->hydrate($row), $rows);
+    }
+    catch (\Throwable $e) {
+      $txn->rollBack();
+      throw $e;
+    }
   }
 
   /**
    * {@inheritdoc}
    */
-  public function markStaleProcessingAsFailed(int $staleSeconds): int {
+  public function markStaleProcessingAsFailed(int $staleSeconds): array {
     $cutoff = $this->time->getCurrentTime() - $staleSeconds;
     $now = $this->time->getCurrentTime();
-    return $this->database->connection()->update(self::TABLE)
-      ->fields([
-        'status' => ImportJobStatus::Failed->value,
-        'failure_kind' => ImportJobFailureKind::StaleProcessing->value,
-        'completed_at' => $now,
-      ])
-      ->condition('status', ImportJobStatus::Processing->value)
-      ->condition('started_at', $cutoff, '<')
-      ->execute();
+    $connection = $this->database->connection();
+    // Same SELECT-then-UPDATE-inside-transaction pattern as purge:
+    // we need the affected rows to return AND atomicity against a
+    // concurrent worker that might transition one of them on its own.
+    $txn = $connection->startTransaction();
+    try {
+      $rows = $connection->select(self::TABLE, 'j')
+        ->fields('j')
+        ->condition('status', ImportJobStatus::Processing->value)
+        ->condition('started_at', $cutoff, '<')
+        ->execute()
+        ->fetchAll(\PDO::FETCH_ASSOC);
+      if ($rows === []) {
+        return [];
+      }
+      $jobUuids = array_map(static fn (array $r): string => (string) $r['job_uuid'], $rows);
+      $connection->update(self::TABLE)
+        ->fields([
+          'status' => ImportJobStatus::Failed->value,
+          'failure_kind' => ImportJobFailureKind::StaleProcessing->value,
+          'completed_at' => $now,
+        ])
+        ->condition('job_uuid', $jobUuids, 'IN')
+        ->condition('status', ImportJobStatus::Processing->value)
+        ->execute();
+      // Re-hydrate with the new status/failure_kind/completed_at so
+      // the returned ImportJob reflects post-update state. Mutating
+      // the raw rows is cheaper than a second SELECT.
+      return array_map(function (array $row) use ($now): ImportJob {
+        $row['status'] = ImportJobStatus::Failed->value;
+        $row['failure_kind'] = ImportJobFailureKind::StaleProcessing->value;
+        $row['completed_at'] = $now;
+        return $this->hydrate($row);
+      }, $rows);
+    }
+    catch (\Throwable $e) {
+      $txn->rollBack();
+      throw $e;
+    }
   }
 
   /**
@@ -325,12 +403,23 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
       $reportPayload['error'] = $errorSummary;
     }
 
+    $reportJson = NULL;
+    if ($reportPayload !== NULL) {
+      // JSON_THROW_ON_ERROR surfaces non-UTF8 bytes / circular refs /
+      // resource handles as exceptions instead of silently writing
+      // FALSE (which the column would coerce to '' and lose all
+      // diagnostic value). Callers handle the JsonException by
+      // sanitizing the report before retry, or by passing a NULL
+      // report with an errorSummary set.
+      $reportJson = json_encode($reportPayload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    }
+
     $affected = $this->database->connection()->update(self::TABLE)
       ->fields([
         'status' => $to->value,
         'failure_kind' => $failureKind?->value,
         'completed_at' => $this->time->getCurrentTime(),
-        'report' => $reportPayload === NULL ? NULL : json_encode($reportPayload),
+        'report' => $reportJson,
       ])
       ->condition('job_uuid', $jobUuid)
       ->condition('status', array_map(static fn (ImportJobStatus $s): string => $s->value, $legalFrom), 'IN')

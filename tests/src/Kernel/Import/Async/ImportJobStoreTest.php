@@ -317,7 +317,8 @@ final class ImportJobStoreTest extends KernelTestBase {
 
     $purged = $this->store->purgeOlderThan(3600);
 
-    $this->assertSame(1, $purged);
+    $this->assertCount(1, $purged);
+    $this->assertSame($oldJob->jobUuid, $purged[0]->jobUuid, 'Returned job carries package_uri so caller can clean disk.');
     $this->assertNull($this->store->load($oldJob->jobUuid), 'Old completed row purged.');
     $this->assertNotNull($this->store->load($recentJob->jobUuid), 'Recent completed row retained.');
     $this->assertNotNull($this->store->load($activeJob->jobUuid), 'Non-terminal row never purged.');
@@ -341,7 +342,15 @@ final class ImportJobStoreTest extends KernelTestBase {
 
     $flipped = $this->store->markStaleProcessingAsFailed(60);
 
-    $this->assertSame(1, $flipped);
+    $this->assertCount(1, $flipped);
+    $this->assertSame($stuckJob->jobUuid, $flipped[0]->jobUuid);
+    $this->assertSame(
+      ImportJobStatus::Failed,
+      $flipped[0]->status,
+      'Returned job reflects post-update state (Failed), not the original Processing state.',
+    );
+    $this->assertSame('stale_processing', $flipped[0]->failureKind);
+
     $afterStuck = $this->store->load($stuckJob->jobUuid);
     $this->assertSame(ImportJobStatus::Failed, $afterStuck->status);
     $this->assertSame('stale_processing', $afterStuck->failureKind);
@@ -351,12 +360,35 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
+   * A report containing non-UTF8 bytes raises JsonException at terminal
+   * transition rather than silently writing an empty/false column.
+   *
+   * The store's contract is "the report column is either NULL or
+   * valid JSON" — caller is expected to sanitize before retry.
+   */
+  public function testInvalidReportRaisesJsonExceptionInsteadOfSilentLoss(): void {
+    $job = $this->makeQueuedJob();
+    $this->store->markProcessing($job->jobUuid);
+
+    $reportWithBinaryBytes = ['raw' => "\xB1\x31invalid"];
+    $this->expectException(\JsonException::class);
+    $this->store->markComplete($job->jobUuid, $reportWithBinaryBytes);
+  }
+
+  /**
    * listForOperator returns operator's jobs newest-first.
    */
   public function testListForOperatorOrdersNewestFirst(): void {
     $a = $this->makeQueuedJob('op-A');
     $b = $this->makeQueuedJob('op-A');
     $c = $this->makeQueuedJob('op-B');
+    // Backdate $a so newest-first is deterministic regardless of
+    // sub-second ordering at create time.
+    $this->container->get('content_graph.database')->connection()
+      ->update('content_graph_import_job')
+      ->fields(['received_at' => 100])
+      ->condition('job_uuid', $a->jobUuid)
+      ->execute();
 
     $aRows = $this->store->listForOperator('op-A');
     $this->assertCount(2, $aRows);
