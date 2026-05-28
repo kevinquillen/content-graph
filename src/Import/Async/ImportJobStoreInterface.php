@@ -29,6 +29,16 @@ interface ImportJobStoreInterface {
    * When `$requestId` is NULL, every call creates a fresh row — the
    * caller is opting out of the dedup guarantee.
    *
+   * The caller supplies `$jobUuid` so the package's filesystem path
+   * (private://content-graph/jobs/{job_uuid}.zip) can be built BEFORE
+   * the row exists. On a dedup hit, the returned ImportJob's jobUuid
+   * differs from the supplied one — caller uses that signal to clean
+   * up its just-written file.
+   *
+   * @param string $jobUuid
+   *   Caller-generated UUID for this attempt. The store records it
+   *   when no dedup hit occurs; on dedup, the returned job carries
+   *   the original (winner's) jobUuid instead.
    * @param string $packageUri
    *   Drupal stream URI of the parked zip. Already written by the
    *   controller before this call.
@@ -55,6 +65,7 @@ interface ImportJobStoreInterface {
    *   it cares.
    */
   public function createOrReturnExisting(
+    string $jobUuid,
     string $packageUri,
     int $packageSize,
     string $packageSha256,

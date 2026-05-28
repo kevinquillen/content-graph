@@ -94,9 +94,14 @@ services:
     class: Drupal\content_graph\Import\Async\ImportJobStore
     arguments:
       - '@content_graph.database'
-      - '@uuid'
       - '@datetime.time'
   Drupal\content_graph\Import\Async\ImportJobStoreInterface: '@content_graph.import.async.job_store'
+
+  content_graph.import.async.job_dispatcher:
+    class: Drupal\content_graph\Import\Async\QueueApiImportJobDispatcher
+    arguments:
+      - '@queue'
+  Drupal\content_graph\Import\Async\ImportJobDispatcherInterface: '@content_graph.import.async.job_dispatcher'
 
   content_graph.import.field_rehydrator_registry:
     class: Drupal\content_graph\Import\FieldRehydratorRegistry
