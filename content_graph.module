@@ -41,3 +41,18 @@ function content_graph_entity_update(EntityInterface $entity): void {
 function content_graph_entity_delete(EntityInterface $entity): void {
   \Drupal::service('content_graph.manager')->queueDelete($entity);
 }
+
+/**
+ * Implements hook_cron().
+ *
+ * Runs the async import retention pass: marks stuck-processing jobs
+ * as failed (worker-crash recovery) and purges terminal jobs past the
+ * configured retention window. Both deletions are best-effort against
+ * the parked-zip filesystem; the DB is the source of truth.
+ *
+ * The work is delegated to AsyncImportRetentionService so it's unit-
+ * testable independent of cron invocation.
+ */
+function content_graph_cron(): void {
+  \Drupal::service('content_graph.import.async.retention')->run();
+}

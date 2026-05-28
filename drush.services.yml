@@ -15,5 +15,7 @@ services:
       - '@content_graph.import.field_rehydrator_registry'
       - '@entity_field.manager'
       - '@content_graph.live_indexer'
+      - '@content_graph.import.async.remote_client'
+      - '@content_graph.import.async.job_store'
     tags:
       - { name: drush.command }

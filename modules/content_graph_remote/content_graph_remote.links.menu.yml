@@ -1,0 +1,6 @@
+content_graph_remote.import_jobs_admin:
+  title: 'Async import jobs'
+  description: 'List and inspect inbound async content_graph import jobs.'
+  route_name: content_graph_remote.import_jobs_admin
+  parent: system.admin_content
+  weight: 50

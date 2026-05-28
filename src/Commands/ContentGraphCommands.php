@@ -11,6 +11,8 @@ use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
+use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\content_graph\Import\FieldRehydratorRegistry;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
@@ -58,6 +60,8 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly FieldRehydratorRegistry $rehydrators,
     private readonly EntityFieldManagerInterface $entityFieldManager,
     private readonly GraphLiveIndexerInterface $liveIndexer,
+    private readonly AsyncRemoteImportClientInterface $asyncClient,
+    private readonly ImportJobStoreInterface $asyncJobStore,
   ) {
     parent::__construct();
   }
@@ -711,7 +715,12 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'user', description: 'Basic auth username for the --remote endpoint.')]
   #[CLI\Option(name: 'password', description: 'Basic auth password for the --remote endpoint. For scripts prefer the CONTENT_GRAPH_REMOTE_PASSWORD env var.')]
   #[CLI\Option(name: 'remote-timeout', description: 'HTTP timeout in seconds when pushing remotely. Default 600.')]
-  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE, 'no-rollback' => FALSE, 'remote' => '', 'user' => '', 'password' => '', 'remote-timeout' => 600]): int {
+  #[CLI\Option(name: 'async', description: 'With --remote: push to /content-graph/import-async (queued apply). Returns the job_uuid + status_token immediately. Survives HTTP / PHP timeouts that would block the sync endpoint.')]
+  #[CLI\Option(name: 'wait', description: 'With --async: poll the status endpoint until the job reaches a terminal state. Exit 0 on completed, 1 on failed.')]
+  #[CLI\Option(name: 'poll-interval', description: 'With --async --wait: seconds between status polls. Default 5.')]
+  #[CLI\Option(name: 'request-id', description: 'With --async: optional client-supplied idempotency key. Identical request_id values resolve to the same job_uuid (POST-side dedup).')]
+  #[CLI\Option(name: 'note', description: 'With --async: optional human-readable note attached to the job row for the admin/status view.')]
+  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE, 'no-rollback' => FALSE, 'remote' => '', 'user' => '', 'password' => '', 'remote-timeout' => 600, 'async' => FALSE, 'wait' => FALSE, 'poll-interval' => 5, 'request-id' => '', 'note' => '']): int {
     if (!is_file($package)) {
       throw new \InvalidArgumentException(sprintf('Package not found at %s.', $package));
     }
@@ -724,6 +733,9 @@ final class ContentGraphCommands extends DrushCommands {
 
     $remote = (string) ($options['remote'] ?? '');
     if ($remote !== '') {
+      if (!empty($options['async'])) {
+        return $this->pushRemoteAsync($package, $remote, $options);
+      }
       return $this->pushRemote($package, $remote, $options);
     }
 
@@ -1068,6 +1080,278 @@ final class ContentGraphCommands extends DrushCommands {
     if ($entity_type === 'file') {
       $connection->truncate('content_graph_asset')->execute();
     }
+  }
+
+  /**
+   * Pushes a package to a remote site's async endpoint.
+   *
+   * Returns immediately with the job ticket when --wait is absent;
+   * polls until terminal when --wait is set. Caches the
+   * status_token under ~/.cg-jobs/{uuid}.json so subsequent
+   * `content-graph:job-status` / `content-graph:job-cancel`
+   * invocations don't need it re-specified.
+   */
+  private function pushRemoteAsync(string $packagePath, string $remoteBaseUrl, array $options): int {
+    $username = (string) ($options['user'] ?? '');
+    if ($username === '') {
+      throw new \InvalidArgumentException('--remote --async requires --user.');
+    }
+    $password = (string) ($options['password'] ?? '');
+    if ($password === '' && getenv('CONTENT_GRAPH_REMOTE_PASSWORD') !== FALSE) {
+      $password = (string) getenv('CONTENT_GRAPH_REMOTE_PASSWORD');
+    }
+    if ($password === '') {
+      throw new \InvalidArgumentException('--remote --async requires --password or the CONTENT_GRAPH_REMOTE_PASSWORD env var.');
+    }
+
+    $requestId = (string) ($options['request-id'] ?? '');
+    $note = (string) ($options['note'] ?? '');
+
+    try {
+      $ticket = $this->asyncClient->postAsync(
+        packagePath: $packagePath,
+        remoteBaseUrl: $remoteBaseUrl,
+        username: $username,
+        password: $password,
+        requestId: $requestId !== '' ? $requestId : NULL,
+        rollbackOnFailure: !((bool) ($options['no-rollback'] ?? FALSE)),
+        note: $note !== '' ? $note : NULL,
+        timeoutSeconds: (float) ($options['remote-timeout'] ?? 600),
+      );
+    }
+    catch (\Throwable $e) {
+      $this->io()->error(sprintf('Async push failed: %s', $e->getMessage()));
+      return 1;
+    }
+
+    $this->cacheAsyncTicket($remoteBaseUrl, $ticket);
+    $this->io()->writeln(sprintf('Job: %s', $ticket['job_uuid']));
+    $this->io()->writeln(sprintf('Status: %s', $ticket['status_url']));
+
+    if (empty($options['wait'])) {
+      $this->io()->success('Queued. Use `drush cg:job-status ' . $ticket['job_uuid'] . ' --remote=' . $remoteBaseUrl . '` to poll.');
+      return 0;
+    }
+
+    return $this->pollUntilTerminal($remoteBaseUrl, $ticket['job_uuid'], $ticket['status_token'], (int) ($options['poll-interval'] ?? 5));
+  }
+
+  /**
+   * Polls a remote job until terminal or timeout, prints final state.
+   *
+   * Returns 0 for completed terminal, 1 for failed terminal.
+   */
+  private function pollUntilTerminal(string $remoteBaseUrl, string $jobUuid, string $statusToken, int $pollInterval): int {
+    $pollInterval = max(1, $pollInterval);
+    while (TRUE) {
+      try {
+        $status = $this->asyncClient->getStatus($remoteBaseUrl, $jobUuid, $statusToken);
+      }
+      catch (\Throwable $e) {
+        $this->io()->error(sprintf('Status poll failed: %s', $e->getMessage()));
+        return 1;
+      }
+      $state = (string) ($status['status'] ?? 'unknown');
+      if ($state === 'processing' && isset($status['progress'])) {
+        $current = $status['progress']['current'] ?? 0;
+        $total = $status['progress']['total'] ?? 0;
+        $this->io()->writeln(sprintf('  processing… %d/%d', $current, $total));
+      }
+      elseif ($state === 'queued') {
+        $this->io()->writeln('  queued…');
+      }
+      if (in_array($state, ['completed', 'failed'], TRUE)) {
+        $this->renderRemoteJobStatus($status);
+        return $state === 'completed' ? 0 : 1;
+      }
+      sleep($pollInterval);
+    }
+  }
+
+  /**
+   * Prints the local job status command's body for a given status payload.
+   */
+  private function renderRemoteJobStatus(array $status): void {
+    $this->io()->writeln(sprintf('Status: %s', $status['status'] ?? 'unknown'));
+    if (isset($status['failure_kind'])) {
+      $this->io()->writeln(sprintf('Failure: %s', $status['failure_kind']));
+    }
+    if (isset($status['report']['counts'])) {
+      $counts = $status['report']['counts'];
+      $this->io()->writeln(sprintf(
+        'Counts: created=%d revised=%d skipped=%d failed=%d',
+        $counts['created'] ?? 0,
+        $counts['revised'] ?? 0,
+        $counts['skipped'] ?? 0,
+        $counts['failed'] ?? 0,
+      ));
+    }
+    if (isset($status['report']['error'])) {
+      $this->io()->warning($status['report']['error']);
+    }
+  }
+
+  /**
+   * Caches the status_token + remote URL for a job to ~/.cg-jobs/{uuid}.json.
+   *
+   * Convenience for subsequent `cg:job-status` / `cg:job-cancel`
+   * invocations on the source side. NOT authoritative — the
+   * target's content_graph_import_job row is the source of truth.
+   * File mode 0600 to match ADR 0002 §5.
+   */
+  private function cacheAsyncTicket(string $remoteBaseUrl, array $ticket): void {
+    $home = $this->resolveHomeDirectory();
+    if ($home === NULL) {
+      return;
+    }
+    $dir = $home . '/.cg-jobs';
+    if (!is_dir($dir) && !mkdir($dir, 0700, TRUE)) {
+      return;
+    }
+    @chmod($dir, 0700);
+    $file = $dir . '/' . preg_replace('/[^a-z0-9_.-]/i', '', $ticket['job_uuid'] ?? '') . '.json';
+    $cache = [
+      'job_uuid' => $ticket['job_uuid'] ?? '',
+      'status_token' => $ticket['status_token'] ?? '',
+      'remote' => $remoteBaseUrl,
+      'queued_at' => $ticket['queued_at'] ?? 0,
+    ];
+    file_put_contents($file, json_encode($cache, JSON_PRETTY_PRINT));
+    @chmod($file, 0600);
+  }
+
+  /**
+   * Loads a cached ticket for a job_uuid, or NULL.
+   *
+   * @return array{job_uuid: string, status_token: string, remote: string}|null
+   */
+  private function loadCachedTicket(string $jobUuid): ?array {
+    $home = $this->resolveHomeDirectory();
+    if ($home === NULL) {
+      return NULL;
+    }
+    $file = $home . '/.cg-jobs/' . preg_replace('/[^a-z0-9_.-]/i', '', $jobUuid) . '.json';
+    if (!is_file($file)) {
+      return NULL;
+    }
+    $raw = @file_get_contents($file);
+    if ($raw === FALSE) {
+      return NULL;
+    }
+    $decoded = json_decode($raw, TRUE);
+    return is_array($decoded) ? $decoded : NULL;
+  }
+
+  /**
+   * Resolves $HOME or its Windows equivalent.
+   */
+  private function resolveHomeDirectory(): ?string {
+    $home = getenv('HOME');
+    if ($home !== FALSE && $home !== '') {
+      return rtrim($home, '/');
+    }
+    return NULL;
+  }
+
+  /**
+   * Polls a remote job's status and prints its current state.
+   *
+   * The status_token is read from --status-token, the env var
+   * CONTENT_GRAPH_STATUS_TOKEN, or the cached ticket at
+   * ~/.cg-jobs/{uuid}.json (in that order).
+   */
+  #[CLI\Command(name: 'content-graph:job-status', aliases: ['cgjs'])]
+  #[CLI\Argument(name: 'job_uuid', description: 'The job UUID returned by `cgia --async`.')]
+  #[CLI\Option(name: 'remote', description: 'Base URL of the remote site. Defaults to the URL stored in the cached ticket.')]
+  #[CLI\Option(name: 'status-token', description: 'The status_token returned at POST. Optional if a cached ticket exists.')]
+  public function jobStatus(string $job_uuid, array $options = ['remote' => '', 'status-token' => '']): int {
+    $cached = $this->loadCachedTicket($job_uuid);
+    $remote = (string) ($options['remote'] ?? '') ?: (string) ($cached['remote'] ?? '');
+    $token = (string) ($options['status-token'] ?? '')
+      ?: (string) (getenv('CONTENT_GRAPH_STATUS_TOKEN') ?: '')
+      ?: (string) ($cached['status_token'] ?? '');
+    if ($remote === '' || $token === '') {
+      throw new \InvalidArgumentException('Cannot resolve --remote and --status-token. Pass them explicitly or rely on the cache written by `cgia --async`.');
+    }
+    try {
+      $status = $this->asyncClient->getStatus($remote, $job_uuid, $token);
+    }
+    catch (\Throwable $e) {
+      $this->io()->error(sprintf('Status poll failed: %s', $e->getMessage()));
+      return 1;
+    }
+    $this->renderRemoteJobStatus($status);
+    return ($status['status'] ?? 'unknown') === 'failed' ? 1 : 0;
+  }
+
+  /**
+   * Cancels a queued remote job (no effect on processing or terminal).
+   */
+  #[CLI\Command(name: 'content-graph:job-cancel', aliases: ['cgjc'])]
+  #[CLI\Argument(name: 'job_uuid', description: 'The job UUID returned by `cgia --async`.')]
+  #[CLI\Option(name: 'remote', description: 'Base URL of the remote site.')]
+  #[CLI\Option(name: 'status-token', description: 'The status_token returned at POST.')]
+  #[CLI\Option(name: 'user', description: 'Basic auth username for the remote endpoint.')]
+  #[CLI\Option(name: 'password', description: 'Basic auth password (or CONTENT_GRAPH_REMOTE_PASSWORD env var).')]
+  public function jobCancel(string $job_uuid, array $options = ['remote' => '', 'status-token' => '', 'user' => '', 'password' => '']): int {
+    $cached = $this->loadCachedTicket($job_uuid);
+    $remote = (string) ($options['remote'] ?? '') ?: (string) ($cached['remote'] ?? '');
+    $token = (string) ($options['status-token'] ?? '') ?: (string) ($cached['status_token'] ?? '');
+    $username = (string) ($options['user'] ?? '');
+    $password = (string) ($options['password'] ?? '') ?: (string) (getenv('CONTENT_GRAPH_REMOTE_PASSWORD') ?: '');
+    if ($remote === '' || $token === '' || $username === '' || $password === '') {
+      throw new \InvalidArgumentException('cg:job-cancel requires --remote, --status-token, --user, --password (env var supported for password).');
+    }
+    try {
+      $this->asyncClient->cancelJob($remote, $job_uuid, $token, $username, $password);
+    }
+    catch (\Throwable $e) {
+      $this->io()->error(sprintf('Cancel failed: %s', $e->getMessage()));
+      return 1;
+    }
+    $this->io()->success(sprintf('Cancelled %s on %s', $job_uuid, $remote));
+    return 0;
+  }
+
+  /**
+   * Lists local async import jobs received by THIS site.
+   *
+   * Read-side mirror of /admin/content/content-graph/import-jobs. For
+   * remote-site listings use the target's admin UI directly — the
+   * source side caches only individual job tickets.
+   */
+  #[CLI\Command(name: 'content-graph:jobs', aliases: ['cgj'])]
+  #[CLI\Option(name: 'limit', description: 'How many recent jobs to list. Default 25.')]
+  #[CLI\Option(name: 'status', description: 'Filter by status (queued|processing|completed|failed).')]
+  public function jobs(array $options = ['limit' => 25, 'status' => '']): void {
+    $limit = max(1, (int) ($options['limit'] ?? 25));
+    $jobs = $this->asyncJobStore->listAll($limit);
+    $statusFilter = (string) ($options['status'] ?? '');
+    if ($statusFilter !== '') {
+      $jobs = array_values(array_filter(
+        $jobs,
+        static fn ($j) => $j->status->value === $statusFilter,
+      ));
+    }
+    if ($jobs === []) {
+      $this->io()->writeln('No async import jobs on this site.');
+      return;
+    }
+    $rows = [];
+    foreach ($jobs as $job) {
+      $rows[] = [
+        $job->jobUuid,
+        $job->status->value,
+        $job->operatorUuid ?? '—',
+        number_format($job->packageSize / 1024, 1) . ' KB',
+        date('Y-m-d H:i:s', $job->receivedAt),
+        $job->failureKind ?? '',
+      ];
+    }
+    $this->io()->table(
+      ['Job UUID', 'Status', 'Operator', 'Size', 'Received', 'Failure'],
+      $rows,
+    );
   }
 
 }

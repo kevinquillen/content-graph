@@ -292,6 +292,21 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
   /**
    * {@inheritdoc}
    */
+  public function listAll(int $limit = 50, int $offset = 0): array {
+    $rows = $this->database->connection()
+      ->select(self::TABLE, 'j')
+      ->fields('j')
+      ->orderBy('received_at', 'DESC')
+      ->orderBy('job_uuid', 'DESC')
+      ->range($offset, $limit)
+      ->execute()
+      ->fetchAll(\PDO::FETCH_ASSOC);
+    return array_map(fn (array $row): ImportJob => $this->hydrate($row), $rows);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function purgeOlderThan(int $retentionSeconds): array {
     $cutoff = $this->time->getCurrentTime() - $retentionSeconds;
     $connection = $this->database->connection();

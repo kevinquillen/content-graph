@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph\Import\Async;
+
+/**
+ * Outbound HTTP client for the async import endpoints.
+ *
+ * Counterpart to RemoteImportClientInterface but for the async
+ * pipeline. The sync client returns a full apply report from the
+ * remote because it blocks until apply finishes; the async client
+ * returns a job ticket and the caller polls separately.
+ */
+interface AsyncRemoteImportClientInterface {
+
+  /**
+   * Streams a package to the remote's /content-graph/import-async endpoint.
+   *
+   * Returns the job ticket from the 202: job_uuid + status_token +
+   * status_url. The caller (typically a Drush command) caches the
+   * token locally so subsequent status polls don't need basic auth.
+   *
+   * @param string $packagePath
+   *   Absolute filesystem path to the package zip.
+   * @param string $remoteBaseUrl
+   *   Base URL of the remote, e.g. https://target.example.com.
+   * @param string $username
+   *   Basic-auth username on the remote.
+   * @param string $password
+   *   Basic-auth password on the remote.
+   * @param string|null $requestId
+   *   Optional idempotency key (1..128 printable ASCII).
+   * @param bool $rollbackOnFailure
+   *   Whether the remote should roll back on apply failure.
+   * @param string|null $note
+   *   Optional operator note attached to the job row.
+   * @param float $timeoutSeconds
+   *   Request timeout for the POST. Even for huge packages the POST
+   *   itself is fast — the server returns 202 as soon as the upload
+   *   lands; apply runs out-of-band.
+   *
+   * @return array{job_uuid: string, status_token: string, status_url: string, package_size: int, package_sha256: string, queued_at: int}
+   */
+  public function postAsync(
+    string $packagePath,
+    string $remoteBaseUrl,
+    string $username,
+    string $password,
+    ?string $requestId = NULL,
+    bool $rollbackOnFailure = TRUE,
+    ?string $note = NULL,
+    float $timeoutSeconds = 600.0,
+  ): array;
+
+  /**
+   * Polls the remote for a job's current status.
+   *
+   * No basic auth — the status_token gates this call. Returns the
+   * full status payload as decoded JSON.
+   *
+   * @return array
+   *   Shape depends on state: queued/processing carry progress;
+   *   terminal carries report + (for failed) failure_kind.
+   */
+  public function getStatus(
+    string $remoteBaseUrl,
+    string $jobUuid,
+    string $statusToken,
+    float $timeoutSeconds = 30.0,
+  ): array;
+
+  /**
+   * Cancels a queued job on the remote.
+   *
+   * Requires both basic auth (Drupal permission) and the status_token.
+   *
+   * @return array
+   *   ['job_uuid' => uuid, 'status' => 'cancelled'] on success.
+   */
+  public function cancelJob(
+    string $remoteBaseUrl,
+    string $jobUuid,
+    string $statusToken,
+    string $username,
+    string $password,
+    float $timeoutSeconds = 30.0,
+  ): array;
+
+}

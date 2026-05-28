@@ -50,3 +50,11 @@ content_graph_remote.import_job_cancel:
   options:
     no_cache: TRUE
     _auth: [basic_auth, cookie]
+
+content_graph_remote.import_jobs_admin:
+  path: '/admin/content/content-graph/import-jobs'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\ImportJobAdminController::listJobs'
+    _title: 'Async import jobs'
+  requirements:
+    _permission: 'apply content graph imports'
