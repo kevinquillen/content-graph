@@ -136,6 +136,34 @@ custom field that wraps ERR), follow this submodule's pattern:
    `['values' => [...], 'warnings' => [...]]`.
 4. Tag the service with `content_graph.field_rehydrator`.
 
+## Single-parent invariant
+
+Paragraphs are designed to be single-parent: every paragraph entity
+belongs to exactly one host via `parent_type` / `parent_id` /
+`parent_field_name`. This isn't an arbitrary constraint — it's the
+editorial-safety guarantee that makes paragraphs usable. If a single
+paragraph could be referenced from many hosts, editing it on one
+page would silently change content on every other page using it,
+across editors who have no way to see that dependency.
+
+Our implementation relies on this invariant:
+
+- The closure walker visits each paragraph entity exactly once via
+  its visited set.
+- `EntityReferenceRevisionsItem::postSave()` rebinds the paragraph's
+  parent pointers on each save — works because there's exactly one
+  parent to bind to.
+- The first-touch / skip_identical dedup logic correctly does NOT
+  kick in for paragraphs across different host packages, because
+  each host owns its own paragraph subtree.
+
+If a future submodule wants to support shared paragraphs (the
+`paragraphs_library` contrib pattern), it MUST do so through an
+explicit wrapper-entity pattern (a library_item entity that owns
+the paragraph, with hosts referencing the wrapper). Do not attempt
+to make the base paragraph entity multi-parent — it violates the
+storage model and the editorial UX both.
+
 ## Out of scope (v2+)
 
 - **Per-revision pinning of nested paragraphs.** The rehydrator
