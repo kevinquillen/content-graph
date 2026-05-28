@@ -196,6 +196,49 @@ Site Studio over time. So these diagnostics are scoped to
 "support the customers who are still on it" — not to "make
 Site Studio first-class indefinitely." Spend accordingly.
 
+### 2.2.5 Drupal Canvas provider
+
+Same shape as Site Studio submodule. Waiting on a real Canvas
+site to inspect against. Owner has indicated they'll provide one
+soon.
+
+**Two motivations**:
+
+1. **Canvas→Canvas promotion.** Stage-to-prod content push for
+   sites built on Canvas. Same scenario as PTELS with Layout
+   Builder — content_graph handles the structure, Canvas
+   handles the rendering on the target.
+2. **Consistent graphing.** Without a Canvas provider, Canvas-
+   built nodes appear in the projection (via the default node
+   provider) but their **internal references aren't discovered
+   by the closure walker**. Result: a Canvas node exports
+   successfully but ships missing whatever Canvas references
+   inside it. Same silent breakage that Site Studio had before
+   its provider existed, Paragraphs had before its provider
+   existed, LB had before its provider existed. The default
+   provider stops at the node boundary; the Canvas provider
+   teaches the walker about Canvas's storage shape.
+
+**Build plan when site is available**:
+
+1. Inspect a representative NID via drush (same as
+   energize-ct-redesign node 36 inspection for Site Studio).
+   Identify: what entity type holds the Canvas data, what field
+   type the host uses to reference it, what reference patterns
+   live inside, what derived fields can be stripped.
+2. Scaffold `content_graph_canvas` submodule mirroring the
+   site_studio shape.
+3. Provider plugin claiming the Canvas storage entity, with
+   `discoverEdges()` walking Canvas's internal references.
+4. Field rehydrator if Canvas uses a custom ERR-style field
+   type (likely; same pattern as Cohesion's
+   `cohesion_entity_reference_revisions`).
+5. Unit tests + real-site validation.
+
+The pattern is now well-established across three submodules
+(LB, Paragraphs, Site Studio). Canvas should be ~800-1000 lines
+total once we have ground truth.
+
 ### 2.3 Real-site validation of the async pipeline
 
 Now that the pipeline is feature-complete, exercise it end-to-end
