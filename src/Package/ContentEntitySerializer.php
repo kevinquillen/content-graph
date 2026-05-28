@@ -19,8 +19,12 @@ use Drupal\Core\Field\FieldItemListInterface;
  * with the redactor's placeholder before being returned. Per-entity-type
  * deviation from this default is the job of provider plugins.
  *
- * V1 ships only the default translation. Other translations are listed in
- * the payload's `translations` array so importers can surface a warning.
+ * For translatable entities each non-default translation is serialized into
+ * the payload's `translations` map. Only fields marked translatable on the
+ * bundle are emitted per translation — non-translatable fields are shared
+ * across languages in Drupal's storage, so the default translation's top-
+ * level `fields` carry their canonical values. The importer addTranslation()s
+ * each non-default langcode and applies its translatable-field overrides.
  */
 final readonly class ContentEntitySerializer implements ContentEntitySerializerInterface {
 
@@ -62,18 +66,49 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
    */
   public function serialize(ContentEntityInterface $entity): array {
     $warnings = [];
-    $translations = $this->collectTranslations($entity);
-    if ($translations !== []) {
-      $warnings[] = sprintf(
-        'Entity has %d translation(s) which are not included in v1 packages: %s',
-        count($translations),
-        implode(', ', $translations),
-      );
-    }
+    $fields = $this->serializeEntityFields($entity, $warnings);
+    ksort($fields);
+    $translations = $this->serializeNonDefaultTranslations($entity, $warnings);
 
+    return [
+      'schema' => self::SCHEMA,
+      'entity_type' => $entity->getEntityTypeId(),
+      'bundle' => $entity->bundle(),
+      'uuid' => (string) $entity->uuid(),
+      'langcode' => $entity->language()->getId(),
+      'revision_id' => $this->revisionId($entity),
+      'revision_log' => $this->revisionLog($entity),
+      'revision_uid_uuid' => $this->revisionUserUuid($entity),
+      'moderation_state' => $this->moderationState($entity),
+      'created' => $this->timestamp($entity, 'created'),
+      'changed' => $this->timestamp($entity, 'changed'),
+      'fields' => $fields,
+      'translations' => $translations,
+      'warnings' => $warnings,
+    ];
+  }
+
+  /**
+   * Serializes one entity (or one translation) into the `fields` map shape.
+   *
+   * @param \Drupal\Core\Entity\ContentEntityInterface $entity
+   *   The entity or translation to serialize.
+   * @param list<string> $warnings
+   *   Mutable warning list passed through field-level serializers.
+   * @param bool $translatableOnly
+   *   When TRUE, only fields marked translatable on the bundle are emitted.
+   *   Used by per-translation serialization to avoid duplicating shared
+   *   field values across languages.
+   *
+   * @return array<string, array{type: string, values: mixed}>
+   */
+  private function serializeEntityFields(ContentEntityInterface $entity, array &$warnings, bool $translatableOnly = FALSE): array {
     $fields = [];
     foreach ($entity->getFieldDefinitions() as $field_name => $definition) {
       if (!$entity->hasField($field_name) || $definition->isComputed()) {
+        continue;
+      }
+      if ($translatableOnly && !$definition->isTranslatable()) {
         continue;
       }
       if ($this->redactor->isRedacted($field_name)) {
@@ -92,24 +127,41 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
         'values' => $values,
       ];
     }
-    ksort($fields);
+    return $fields;
+  }
 
-    return [
-      'schema' => self::SCHEMA,
-      'entity_type' => $entity->getEntityTypeId(),
-      'bundle' => $entity->bundle(),
-      'uuid' => (string) $entity->uuid(),
-      'langcode' => $entity->language()->getId(),
-      'revision_id' => $this->revisionId($entity),
-      'revision_log' => $this->revisionLog($entity),
-      'revision_uid_uuid' => $this->revisionUserUuid($entity),
-      'moderation_state' => $this->moderationState($entity),
-      'created' => $this->timestamp($entity, 'created'),
-      'changed' => $this->timestamp($entity, 'changed'),
-      'fields' => $fields,
-      'translations' => $translations,
-      'warnings' => $warnings,
-    ];
+  /**
+   * Builds the per-translation `translations` map for translatable entities.
+   *
+   * @return array<string, array{langcode: string, fields: array<string, mixed>, changed: int|null}>
+   *   Map keyed by non-default langcode. Empty for untranslatable entities
+   *   or when only the default translation exists.
+   */
+  private function serializeNonDefaultTranslations(ContentEntityInterface $entity, array &$warnings): array {
+    if (!$entity->isTranslatable()) {
+      return [];
+    }
+    $defaultLangcode = $entity->language()->getId();
+    $translations = [];
+    foreach ($entity->getTranslationLanguages() as $language) {
+      $langcode = $language->getId();
+      if ($langcode === $defaultLangcode) {
+        continue;
+      }
+      $translation = $entity->getTranslation($langcode);
+      if (!$translation instanceof ContentEntityInterface) {
+        continue;
+      }
+      $fields = $this->serializeEntityFields($translation, $warnings, translatableOnly: TRUE);
+      ksort($fields);
+      $translations[$langcode] = [
+        'langcode' => $langcode,
+        'fields' => $fields,
+        'changed' => $this->timestamp($translation, 'changed'),
+      ];
+    }
+    ksort($translations);
+    return $translations;
   }
 
   /**
@@ -243,24 +295,6 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
       return $target;
     }
     return in_array($field_type, ['file', 'image'], TRUE) ? 'file' : NULL;
-  }
-
-  /**
-   * Gathers non-default translation langcodes.
-   *
-   * @return list<string>
-   */
-  private function collectTranslations(ContentEntityInterface $entity): array {
-    $default = $entity->language()->getId();
-    $langcodes = [];
-    foreach ($entity->getTranslationLanguages() as $language) {
-      $id = $language->getId();
-      if ($id !== $default) {
-        $langcodes[] = $id;
-      }
-    }
-    sort($langcodes);
-    return $langcodes;
   }
 
   /**

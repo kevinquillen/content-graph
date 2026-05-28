@@ -107,6 +107,9 @@ final readonly class EntityApplier implements EntityApplierInterface {
     $values = $this->initialEntityValues($payload, $warnings);
     $entity = $storage->create($values);
     $this->applyRevisionMetadata($entity, $payload);
+    if ($entity instanceof ContentEntityInterface) {
+      $this->applyTranslations($entity, $payload, $warnings);
+    }
     $entity->save();
     return EntityApplierResult::success((string) $entity->id(), $warnings);
   }
@@ -132,6 +135,8 @@ final readonly class EntityApplier implements EntityApplierInterface {
       $existing->set($fieldName, $value);
     }
 
+    $this->applyTranslations($existing, $payload, $warnings);
+
     // ContentEntityBase implements RevisionableInterface regardless
     // of whether the entity TYPE supports revisions, so the instanceof
     // check passes for User and other non-revisionable types — then
@@ -154,6 +159,58 @@ final readonly class EntityApplier implements EntityApplierInterface {
     $this->applyModerationState($existing, $payload);
     $existing->save();
     return EntityApplierResult::success((string) $existing->id(), $warnings);
+  }
+
+  /**
+   * Adds or updates non-default translations from the payload.
+   *
+   * Drupal stores translatable field values per-language; non-translatable
+   * fields are shared. The serializer emits only translatable fields in
+   * each translation block, so we set them on the per-language translation
+   * proxy. Subsequent ::save() persists all translations in one revision.
+   *
+   * Failure modes:
+   * - Entity not translatable → all translation langcodes warned and skipped
+   *   (target bundle has translation disabled even though the source bundle
+   *   doesn't, common when content models drift between sites).
+   * - Field present in packaged translation but missing on target → warned
+   *   and skipped per field, other fields continue.
+   *
+   * @param list<string> $warnings
+   */
+  private function applyTranslations(ContentEntityInterface $entity, array $payload, array &$warnings): void {
+    $translations = $payload['translations'] ?? [];
+    if (!is_array($translations) || $translations === []) {
+      return;
+    }
+    if (!$entity->isTranslatable()) {
+      foreach (array_keys($translations) as $langcode) {
+        $warnings[] = sprintf(
+          'Translation "%s" skipped: entity type %s bundle %s does not support translation on target.',
+          (string) $langcode,
+          $entity->getEntityTypeId(),
+          $entity->bundle(),
+        );
+      }
+      return;
+    }
+    $entityType = $entity->getEntityTypeId();
+    foreach ($translations as $langcode => $translationPayload) {
+      if (!is_array($translationPayload) || !isset($translationPayload['fields']) || !is_array($translationPayload['fields'])) {
+        continue;
+      }
+      $langcode = (string) $langcode;
+      $translation = $entity->hasTranslation($langcode)
+        ? $entity->getTranslation($langcode)
+        : $entity->addTranslation($langcode);
+      foreach ($this->fieldValuesFromFields($translationPayload['fields'], $entityType, $warnings) as $name => $value) {
+        if (!$translation->hasField($name)) {
+          $warnings[] = sprintf('Skipped field "%s" in "%s" translation: not present on target entity.', $name, $langcode);
+          continue;
+        }
+        $translation->set($name, $value);
+      }
+    }
   }
 
   /**
@@ -192,23 +249,48 @@ final readonly class EntityApplier implements EntityApplierInterface {
   /**
    * Converts the packaged `fields` map into a Drupal field-values array.
    *
-   * Reference field items are rewritten from target_uuid to target_id by
-   * resolving against the live target site. Unresolvable references are
-   * dropped with a warning.
+   * Convenience wrapper that pulls `fields` and `entity_type` out of a
+   * full payload. See ::fieldValuesFromFields() for the actual logic.
    *
    * @param list<string> $warnings
    *
    * @return array<string, mixed>
    */
   private function fieldValuesFromPayload(array $payload, array &$warnings): array {
+    return $this->fieldValuesFromFields(
+      $payload['fields'] ?? [],
+      (string) ($payload['entity_type'] ?? ''),
+      $warnings,
+    );
+  }
+
+  /**
+   * Converts a packaged `fields` map into a Drupal field-values array.
+   *
+   * Reference field items are rewritten from target_uuid to target_id by
+   * resolving against the live target site. Unresolvable references are
+   * dropped with a warning. Used directly by ::applyTranslations() to
+   * apply per-translation field overrides — a translation payload has
+   * `fields` but not the surrounding `entity_type` key.
+   *
+   * @param array<string, mixed> $fields
+   *   Packaged fields map ('field_name' => ['type' => …, 'values' => […]]).
+   * @param string $entityType
+   *   The owning entity type id; needed to skip the bundle key field.
+   * @param list<string> $warnings
+   *   Mutable warning list.
+   *
+   * @return array<string, mixed>
+   */
+  private function fieldValuesFromFields(array $fields, string $entityType, array &$warnings): array {
     $out = [];
     // The entity type's bundle field (e.g. `vid` on taxonomy_term) often
     // appears in the packaged fields map as an entity reference to a
     // Config entity. Initial entity values already set it from the
     // payload's structural `bundle` key, so skip it here to avoid
     // overwriting it with an unresolvable target_id.
-    $bundleKey = $this->bundleKey((string) ($payload['entity_type'] ?? ''));
-    foreach ($payload['fields'] ?? [] as $name => $field) {
+    $bundleKey = $this->bundleKey($entityType);
+    foreach ($fields as $name => $field) {
       if ($bundleKey !== NULL && $name === $bundleKey) {
         continue;
       }
