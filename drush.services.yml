@@ -12,5 +12,7 @@ services:
       - '@content_graph.import.planner'
       - '@content_graph.import.applier'
       - '@content_graph.import.remote_client'
+      - '@content_graph.import.field_rehydrator_registry'
+      - '@entity_field.manager'
     tags:
       - { name: drush.command }
