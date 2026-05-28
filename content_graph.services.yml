@@ -103,6 +103,15 @@ services:
       - '@queue'
   Drupal\content_graph\Import\Async\ImportJobDispatcherInterface: '@content_graph.import.async.job_dispatcher'
 
+  content_graph.import.async.job_consumer:
+    class: Drupal\content_graph\Import\Async\ImportJobConsumer
+    arguments:
+      - '@content_graph.import.async.job_store'
+      - '@content_graph.import.applier'
+      - '@file_system'
+      - '@logger.factory'
+  Drupal\content_graph\Import\Async\ImportJobConsumerInterface: '@content_graph.import.async.job_consumer'
+
   content_graph.import.field_rehydrator_registry:
     class: Drupal\content_graph\Import\FieldRehydratorRegistry
     tags:
