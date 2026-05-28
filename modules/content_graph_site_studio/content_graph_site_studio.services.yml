@@ -1,0 +1,11 @@
+services:
+  content_graph_site_studio.json_reference_walker:
+    class: Drupal\content_graph_site_studio\Json\CohesionJsonReferenceWalker
+
+  content_graph_site_studio.rehydrator.cohesion_err:
+    class: Drupal\content_graph_site_studio\Rehydrator\CohesionEntityReferenceRevisionsRehydrator
+    arguments:
+      - '@content_graph.import.entity_matcher'
+      - '@entity_type.manager'
+    tags:
+      - { name: content_graph.field_rehydrator }

@@ -1,0 +1,10 @@
+name: Content Graph Site Studio
+type: module
+description: 'Adds Acquia Site Studio (Cohesion) support to the content_graph projection: discovers layout-canvas references as graph edges, packages cohesion_layout entities for export, rehydrates the cohesion_entity_reference_revisions parent pointers on import. Derived fields (styles, template) regenerate via the operator''s post-import cohesion:rebuild step.'
+package: Content
+core_version_requirement: ^10.2 || ^11 || ^12
+dependencies:
+  - content_graph:content_graph
+  - cohesion:cohesion
+  - cohesion_elements:cohesion_elements
+  - entity_reference_revisions:entity_reference_revisions
