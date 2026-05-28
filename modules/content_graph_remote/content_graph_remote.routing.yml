@@ -8,3 +8,45 @@ content_graph_remote.import:
   options:
     no_cache: TRUE
     _auth: [basic_auth, cookie]
+
+content_graph_remote.import_async:
+  path: '/content-graph/import-async'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\AsyncImportController::receive'
+  methods: [POST]
+  requirements:
+    _permission: 'apply content graph imports'
+  options:
+    no_cache: TRUE
+    _auth: [basic_auth, cookie]
+
+# Status read uses the X-Content-Graph-Status-Token header for auth
+# rather than a Drupal session — callers (typically a remote source-
+# site cron) don't keep an interactive session. The route is
+# annotated _access: TRUE because the controller performs its own
+# constant-time token comparison.
+content_graph_remote.import_job_status:
+  path: '/content-graph/import-job/{job_uuid}'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\AsyncImportController::status'
+  methods: [GET]
+  requirements:
+    _access: 'TRUE'
+    job_uuid: '[a-f0-9-]{8,128}'
+  options:
+    no_cache: TRUE
+
+# Cancel requires BOTH the status_token AND the Drupal permission —
+# unlike status reads, cancellation modifies state, so we require the
+# authenticated session too. Token alone is not enough.
+content_graph_remote.import_job_cancel:
+  path: '/content-graph/import-job/{job_uuid}'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\AsyncImportController::cancel'
+  methods: [DELETE]
+  requirements:
+    _permission: 'apply content graph imports'
+    job_uuid: '[a-f0-9-]{8,128}'
+  options:
+    no_cache: TRUE
+    _auth: [basic_auth, cookie]

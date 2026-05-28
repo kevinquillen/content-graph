@@ -62,6 +62,7 @@ final class ImportJobStoreTest extends KernelTestBase {
    */
   public function testCreateProducesQueuedJobWithFreshIdentity(): void {
     $job = $this->store->createOrReturnExisting(
+      jobUuid: 'caller-uuid-1',
       packageUri: 'private://content-graph/jobs/foo.zip',
       packageSize: 1024,
       packageSha256: str_repeat('a', 64),
@@ -72,6 +73,7 @@ final class ImportJobStoreTest extends KernelTestBase {
       note: 'first push',
     );
 
+    $this->assertSame('caller-uuid-1', $job->jobUuid, 'Caller-supplied uuid is recorded as-is.');
     $this->assertNotEmpty($job->jobUuid);
     $this->assertSame(64, strlen($job->statusToken), 'Status token is 256-bit hex.');
     $this->assertNull($job->requestId);
@@ -92,6 +94,7 @@ final class ImportJobStoreTest extends KernelTestBase {
    */
   public function testRequestIdDeduplicatesConcurrentSubmissions(): void {
     $first = $this->store->createOrReturnExisting(
+      jobUuid: 'first-attempt-uuid',
       packageUri: 'private://content-graph/jobs/a.zip',
       packageSize: 100,
       packageSha256: str_repeat('1', 64),
@@ -103,8 +106,12 @@ final class ImportJobStoreTest extends KernelTestBase {
     );
 
     // Editor double-clicks — second POST arrives before the first
-    // 202 was processed. Same request_id → same job returned.
+    // 202 was processed. Same request_id → same job returned. The
+    // second caller generated a DIFFERENT job_uuid in flight but
+    // the store returns the original winner's row, so the caller
+    // can detect the dedup by comparing returned uuid to its own.
     $second = $this->store->createOrReturnExisting(
+      jobUuid: 'second-attempt-uuid',
       packageUri: 'private://content-graph/jobs/b.zip',
       packageSize: 200,
       packageSha256: str_repeat('2', 64),
@@ -116,6 +123,7 @@ final class ImportJobStoreTest extends KernelTestBase {
     );
 
     $this->assertSame($first->jobUuid, $second->jobUuid, 'request_id collision returns the existing job uuid.');
+    $this->assertNotSame('second-attempt-uuid', $second->jobUuid, 'Caller can detect dedup by uuid mismatch.');
     $this->assertSame($first->statusToken, $second->statusToken, 'Existing token returned; no new token minted.');
     $this->assertSame(100, $second->packageSize, 'Existing row\'s fields are preserved; second POST does NOT overwrite.');
   }
@@ -404,8 +412,10 @@ final class ImportJobStoreTest extends KernelTestBase {
    * Helper: creates a fresh queued job with sensible defaults.
    */
   private function makeQueuedJob(string $operatorUuid = 'op-test'): ImportJob {
+    $jobUuid = 'job-' . bin2hex(random_bytes(8));
     return $this->store->createOrReturnExisting(
-      packageUri: 'private://content-graph/jobs/' . bin2hex(random_bytes(4)) . '.zip',
+      jobUuid: $jobUuid,
+      packageUri: 'private://content-graph/jobs/' . $jobUuid . '.zip',
       packageSize: 1024,
       packageSha256: str_repeat('a', 64),
       requestId: NULL,

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Import\Async;
 
 use Drupal\Component\Datetime\TimeInterface;
-use Drupal\Component\Uuid\UuidInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\Core\Database\IntegrityConstraintViolationException;
 
@@ -56,7 +55,6 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
 
   public function __construct(
     private GraphDatabaseInterface $database,
-    private UuidInterface $uuidGenerator,
     private TimeInterface $time,
   ) {
   }
@@ -65,6 +63,7 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
    * {@inheritdoc}
    */
   public function createOrReturnExisting(
+    string $jobUuid,
     string $packageUri,
     int $packageSize,
     string $packageSha256,
@@ -86,7 +85,7 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
     }
 
     $row = [
-      'job_uuid' => $this->uuidGenerator->generate(),
+      'job_uuid' => $jobUuid,
       'status_token' => $this->generateStatusToken(),
       'request_id' => $requestId,
       'package_uri' => $packageUri,
