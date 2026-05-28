@@ -90,6 +90,14 @@ services:
       - '@content_graph.database'
   Drupal\content_graph\Import\ImportLogInterface: '@content_graph.import.log'
 
+  content_graph.import.async.job_store:
+    class: Drupal\content_graph\Import\Async\ImportJobStore
+    arguments:
+      - '@content_graph.database'
+      - '@uuid'
+      - '@datetime.time'
+  Drupal\content_graph\Import\Async\ImportJobStoreInterface: '@content_graph.import.async.job_store'
+
   content_graph.import.field_rehydrator_registry:
     class: Drupal\content_graph\Import\FieldRehydratorRegistry
     tags:
