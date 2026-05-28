@@ -161,15 +161,19 @@ interface ImportJobStoreInterface {
   public function listForOperator(string $operatorUuid, int $limit = 50, int $offset = 0): array;
 
   /**
-   * Deletes the row for terminal jobs older than $retentionSeconds.
+   * Deletes rows for terminal jobs older than $retentionSeconds.
    *
-   * Called by hook_cron. Does NOT delete the zip on disk — the worker
-   * already did that at terminal transition. This only frees the row.
+   * Returns the rows that were deleted so the caller can verify
+   * package_uri cleanliness on disk. Under normal operation the
+   * worker already deleted the zip at terminal transition, but a
+   * worker that crashed before its `finally` ran can leave an
+   * orphaned zip behind even after the DB row times out — the
+   * cron task uses the returned list to GC those.
    *
-   * @return int
-   *   The count of rows purged.
+   * @return list<ImportJob>
+   *   Jobs that were purged. Empty when nothing was eligible.
    */
-  public function purgeOlderThan(int $retentionSeconds): int;
+  public function purgeOlderThan(int $retentionSeconds): array;
 
   /**
    * Marks "processing" jobs as failed when stuck longer than the cap.
@@ -179,9 +183,15 @@ interface ImportJobStoreInterface {
    * operators. Sets status=failed + failure_kind=stale_processing
    * + completed_at=now.
    *
-   * @return int
-   *   The count of jobs marked stale.
+   * Returns the now-failed jobs so the caller can delete each one's
+   * package_uri from disk. The worker that owned them crashed before
+   * its `finally` cleanup ran, so the zips are still on the
+   * filesystem holding disk space.
+   *
+   * @return list<ImportJob>
+   *   Jobs that were flipped from processing → failed. Empty when
+   *   no jobs were stale.
    */
-  public function markStaleProcessingAsFailed(int $staleSeconds): int;
+  public function markStaleProcessingAsFailed(int $staleSeconds): array;
 
 }
