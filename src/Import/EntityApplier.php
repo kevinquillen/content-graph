@@ -55,6 +55,29 @@ final readonly class EntityApplier implements EntityApplierInterface {
     'image',
   ];
 
+  /**
+   * Fields the applier drops from incoming payloads, keyed by entity type.
+   *
+   * Security boundary, not a convenience filter. These fields represent
+   * authorization state that must NEVER change through a content push:
+   *
+   * - `user.roles`: role assignments are an authorization concern, not a
+   *   content concern. Content_graph deliberately does not map them
+   *   across environments. New users land with just `authenticated`
+   *   (plus the user_stub `status=0` block). Existing users keep
+   *   whatever roles the target admin granted them. The package can
+   *   carry roles for audit visibility; the applier discards them at
+   *   the boundary.
+   *
+   * Add fields here only when their cross-environment transfer would
+   * constitute a privilege escalation vector. Content-shaped fields
+   * (mail, timezone, preferred_langcode) DO round-trip — they're
+   * identity data, not authorization data.
+   */
+  private const STRIPPED_FIELDS_BY_ENTITY_TYPE = [
+    'user' => ['roles'],
+  ];
+
   public function __construct(
     private EntityTypeManagerInterface $entityTypeManager,
     private EntityMatcherInterface $matcher,
@@ -290,8 +313,20 @@ final readonly class EntityApplier implements EntityApplierInterface {
     // payload's structural `bundle` key, so skip it here to avoid
     // overwriting it with an unresolvable target_id.
     $bundleKey = $this->bundleKey($entityType);
+    $strippedFields = array_flip(self::STRIPPED_FIELDS_BY_ENTITY_TYPE[$entityType] ?? []);
     foreach ($fields as $name => $field) {
       if ($bundleKey !== NULL && $name === $bundleKey) {
+        continue;
+      }
+      // Security boundary: see STRIPPED_FIELDS_BY_ENTITY_TYPE docblock.
+      // The package may carry these for audit visibility; the applier
+      // discards them so content promotion never escalates privilege.
+      if (isset($strippedFields[$name])) {
+        $warnings[] = sprintf(
+          'Field "%s" on %s entity discarded at apply boundary: changing it through a content push is not permitted; manage via the target admin UI instead.',
+          $name,
+          $entityType,
+        );
         continue;
       }
       if (!is_array($field) || !isset($field['type'])) {

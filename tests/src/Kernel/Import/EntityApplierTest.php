@@ -274,6 +274,57 @@ final class EntityApplierTest extends KernelTestBase {
   }
 
   /**
+   * Incoming User payloads cannot grant roles — security boundary.
+   *
+   * Content promotion is for content, not authorization. The applier
+   * strips the `roles` field from every User payload regardless of
+   * what the package carries. Newly-created users land with just
+   * `authenticated` (plus the user_stub blocked status). Existing
+   * users keep whatever roles the target admin granted them; the
+   * push never overwrites.
+   *
+   * If this test fails, a content push has a privilege escalation
+   * vector and the apply path needs review.
+   */
+  public function testIncomingRolesAreStrippedFromUserPayloads(): void {
+    $uuid = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    $payload = [
+      'entity_type' => 'user',
+      'uuid' => $uuid,
+      'bundle' => 'user',
+      'fields' => [
+        'name' => ['type' => 'string', 'values' => [['value' => 'incoming user']]],
+        'mail' => ['type' => 'email', 'values' => [['value' => 'incoming@example.test']]],
+        'status' => ['type' => 'boolean', 'values' => [['value' => 1]]],
+        // The package claims the user should be administrator. The
+        // applier MUST discard this at the boundary.
+        'roles' => [
+          'type' => 'entity_reference',
+          'values' => [
+            ['target_entity_type' => 'user_role', 'target_uuid' => 'administrator'],
+          ],
+        ],
+      ],
+    ];
+    $item = new ImportPlanItem('user', $uuid, 'user', PlanItemStatus::Create);
+    $result = $this->applier->apply($item, $payload, NULL);
+
+    $this->assertTrue($result->success);
+    $matches = $this->container->get('entity_type.manager')->getStorage('user')->loadByProperties(['uuid' => $uuid]);
+    $created = reset($matches);
+    $this->assertNotEmpty($created, 'User created.');
+    $this->assertNotContains(
+      'administrator',
+      $created->getRoles(),
+      'A content push must not grant the administrator role even when the package claims it.',
+    );
+    $this->assertNotEmpty(
+      array_filter($result->warnings, static fn (string $w): bool => str_contains($w, 'Field "roles"')),
+      'The applier surfaces a warning when stripping security-boundary fields so operators see what happened.',
+    );
+  }
+
+  /**
    * SkipIdentical is a no-op that returns success.
    */
   public function testSkipIdenticalIsNoOp(): void {
