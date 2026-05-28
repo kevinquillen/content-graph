@@ -9,6 +9,7 @@ use Drupal\content_graph\Import\ImportPlan;
 use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
+use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\content_graph\Import\FieldRehydratorRegistry;
 use Drupal\content_graph\Import\ImportApplierInterface;
@@ -56,6 +57,7 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly RemoteImportClientInterface $remoteImportClient,
     private readonly FieldRehydratorRegistry $rehydrators,
     private readonly EntityFieldManagerInterface $entityFieldManager,
+    private readonly GraphLiveIndexerInterface $liveIndexer,
   ) {
     parent::__construct();
   }
@@ -356,10 +358,22 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Command(name: 'content-graph:index', aliases: ['cgi'])]
   #[CLI\Argument(name: 'entity_type', description: 'The Drupal entity type ID.')]
   #[CLI\Argument(name: 'id', description: 'An entity UUID or Drupal ID.')]
-  public function index(string $entity_type, string $id): void {
+  #[CLI\Option(name: 'closure', description: 'Also index every entity reachable from this one via outgoing edges. Use when you need a single node + its paragraphs/media/users indexed without running a full cgr.')]
+  public function index(string $entity_type, string $id, array $options = ['closure' => FALSE]): void {
     $entity = $this->loadEntity($entity_type, $id);
     if (!$entity) {
       throw new \InvalidArgumentException(sprintf('Unable to load %s %s.', $entity_type, $id));
+    }
+    if (!empty($options['closure'])) {
+      $counts = $this->liveIndexer->indexDependencyClosure($entity);
+      $this->io()->success(sprintf(
+        'Indexed closure of %s:%s — %d entities indexed, %d skipped.',
+        $entity_type,
+        $entity->uuid(),
+        $counts['indexed'] ?? 0,
+        $counts['skipped'] ?? 0,
+      ));
+      return;
     }
     $this->indexer->indexKnownRevisions($entity);
     $this->io()->success(sprintf('Indexed %s:%s.', $entity_type, $entity->uuid()));
