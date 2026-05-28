@@ -359,18 +359,21 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Argument(name: 'entity_type', description: 'The Drupal entity type ID.')]
   #[CLI\Argument(name: 'id', description: 'An entity UUID or Drupal ID.')]
   #[CLI\Option(name: 'closure', description: 'Also index every entity reachable from this one via outgoing edges. Use when you need a single node + its paragraphs/media/users indexed without running a full cgr.')]
-  public function index(string $entity_type, string $id, array $options = ['closure' => FALSE]): void {
+  #[CLI\Option(name: 'current-only', description: 'With --closure: index only the default (current) revision of each visited entity instead of every known revision. Drops the indexing time dramatically on revision-heavy content trees when you only need to round-trip the current content.')]
+  public function index(string $entity_type, string $id, array $options = ['closure' => FALSE, 'current-only' => FALSE]): void {
     $entity = $this->loadEntity($entity_type, $id);
     if (!$entity) {
       throw new \InvalidArgumentException(sprintf('Unable to load %s %s.', $entity_type, $id));
     }
     if (!empty($options['closure'])) {
-      $counts = $this->liveIndexer->indexDependencyClosure($entity);
+      $currentOnly = !empty($options['current-only']);
+      $counts = $this->liveIndexer->indexDependencyClosure($entity, 50, $currentOnly);
       $this->io()->success(sprintf(
-        'Indexed closure of %s:%s — %d entities indexed, %d skipped.',
+        'Indexed closure of %s:%s — %d %s indexed, %d skipped.',
         $entity_type,
         $entity->uuid(),
         $counts['indexed'] ?? 0,
+        $currentOnly ? 'entities' : 'revisions',
         $counts['skipped'] ?? 0,
       ));
       return;

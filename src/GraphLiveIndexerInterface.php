@@ -18,10 +18,15 @@ interface GraphLiveIndexerInterface {
    *   The root entity to hydrate into the graph.
    * @param int $maxDepth
    *   The maximum reference depth to inspect from the root.
+   * @param bool $currentOnly
+   *   When TRUE, only the default (current) revision of each visited
+   *   entity is indexed. When FALSE (default), every known revision of
+   *   each visited entity is indexed. Use TRUE for spot-checking a
+   *   single export round-trip without paying for full revision history.
    *
    * @return array
    *   Counts keyed by indexed and skipped.
    */
-  public function indexDependencyClosure(EntityInterface $root, int $maxDepth = 50): array;
+  public function indexDependencyClosure(EntityInterface $root, int $maxDepth = 50, bool $currentOnly = FALSE): array;
 
 }
