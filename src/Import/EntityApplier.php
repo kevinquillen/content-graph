@@ -123,6 +123,23 @@ final readonly class EntityApplier implements EntityApplierInterface {
 
   /**
    * Creates a brand-new entity from the packaged payload.
+   *
+   * Race defense for concurrent workers: if another worker created
+   * an entity with the same UUID between this job's planning and
+   * apply (both planned as `create` based on a snapshot of target
+   * state, the other won), the unique-key insert raises
+   * IntegrityConstraintViolationException. We catch it, re-load the
+   * winner's entity, and return success — the alternative is a
+   * confusing duplicate-key failure surfaced to the operator.
+   *
+   * Assumption baked into the recovery: two concurrent applies of
+   * the same UUID carry the same content (same source state). This
+   * holds for the common case of "two editors triggering Send to
+   * Staging at the same time on different pages that share a
+   * dependency." If a future scenario can produce different content
+   * for the same UUID concurrently, this would silently take the
+   * winner's version; an operator warning lets that surface in the
+   * report rather than being invisible.
    */
   private function applyCreate(ImportPlanItem $item, array $payload): EntityApplierResult {
     $warnings = [];
@@ -133,7 +150,29 @@ final readonly class EntityApplier implements EntityApplierInterface {
     if ($entity instanceof ContentEntityInterface) {
       $this->applyTranslations($entity, $payload, $warnings);
     }
-    $entity->save();
+    try {
+      $entity->save();
+    }
+    catch (\Throwable $e) {
+      // Race defense: Drupal wraps the underlying DB constraint
+      // violation in EntityStorageException, so we can't reliably
+      // catch by IntegrityConstraintViolationException — different
+      // entity types/storages wrap differently. Instead: any save
+      // failure prompts a "did another worker create this uuid?"
+      // check via the matcher. If yes, race detected; if no, the
+      // failure was unrelated and we re-throw to the outer handler.
+      $existingByUuid = $this->matcher->match($item->entityType, $item->uuid);
+      if ($existingByUuid === NULL) {
+        throw $e;
+      }
+      $warnings[] = sprintf(
+        'Concurrent-apply race detected for %s:%s — another worker created this entity first; treating as success with the existing row (local id %s).',
+        $item->entityType,
+        $item->uuid,
+        (string) $existingByUuid->id(),
+      );
+      return EntityApplierResult::success((string) $existingByUuid->id(), $warnings);
+    }
     return EntityApplierResult::success((string) $entity->id(), $warnings);
   }
 

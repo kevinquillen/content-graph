@@ -325,6 +325,60 @@ final class EntityApplierTest extends KernelTestBase {
   }
 
   /**
+   * Race defense: applyCreate on a uuid that another worker just
+   * created returns success instead of the raw constraint violation.
+   *
+   * Scenario: two workers both plan as `create` based on a snapshot
+   * where the uuid didn't exist. Worker A wins the insert; worker
+   * B's save throws IntegrityConstraintViolationException. The
+   * applier catches it, re-loads via the matcher, and returns
+   * success pointing at the winner's local id. Operator sees a
+   * race-detected warning in the report rather than a confusing
+   * duplicate-key failure.
+   */
+  public function testApplyCreateDefendsAgainstUuidRace(): void {
+    $contestedUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    $author = User::create(['name' => 'race author', 'status' => 1]);
+    $author->save();
+    // Simulate Worker A having won by pre-creating the contested entity.
+    $winner = Node::create([
+      'type' => 'article',
+      'title' => 'winner content',
+      'uid' => $author->id(),
+      'status' => 1,
+      'uuid' => $contestedUuid,
+    ]);
+    $winner->save();
+
+    // Worker B's plan said "create" — call applyCreate for the same
+    // uuid. Should NOT throw; should return success with the winner's
+    // local id and a race-detected warning.
+    $payload = [
+      'entity_type' => 'node',
+      'uuid' => $contestedUuid,
+      'bundle' => 'article',
+      'langcode' => 'en',
+      'fields' => [
+        'title' => ['type' => 'string', 'values' => [['value' => 'loser content']]],
+      ],
+    ];
+    $item = new ImportPlanItem('node', $contestedUuid, 'article', PlanItemStatus::Create);
+
+    $result = $this->applier->apply($item, $payload, NULL);
+
+    $this->assertTrue($result->success, $result->errorMessage ?? '');
+    $this->assertSame((string) $winner->id(), $result->entityId);
+    $this->assertNotEmpty(
+      array_filter($result->warnings, static fn (string $w): bool => str_contains($w, 'race detected')),
+      'Race-detected warning must surface in the result so operators see what happened.',
+    );
+    // Verify the winner's content is intact — the loser's apply did
+    // NOT overwrite.
+    $reloaded = Node::load($winner->id());
+    $this->assertSame('winner content', (string) $reloaded->label());
+  }
+
+  /**
    * SkipIdentical is a no-op that returns success.
    */
   public function testSkipIdenticalIsNoOp(): void {
