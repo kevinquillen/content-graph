@@ -56,17 +56,21 @@ final class AssetTransferTest extends KernelTestBase {
     $author = User::create(['name' => 'asset xfer author', 'status' => 1]);
     $author->save();
 
-    // Real-disk file to package.
-    $sourceDir = sys_get_temp_dir() . '/cg-asset-src-' . bin2hex(random_bytes(4));
-    mkdir($sourceDir);
-    $sourcePath = $sourceDir . '/imported.txt';
+    // Use the temporary:// stream wrapper for the File entity's URI —
+    // this matches real Drupal usage (File entities always carry a
+    // stream-wrapper URI, never an absolute path) and lets the
+    // PackageValidator's URI safety check pass without relaxing it.
+    $fileSystem = $this->container->get('file_system');
+    $stableName = 'imported-' . bin2hex(random_bytes(4)) . '.txt';
+    $sourceUri = 'temporary://' . $stableName;
     $bytes = 'asset bytes that round-trip through the package';
     $expectedHash = hash('sha256', $bytes);
-    file_put_contents($sourcePath, $bytes);
+    file_put_contents($sourceUri, $bytes);
+    $sourcePath = $fileSystem->realpath($sourceUri);
 
     $file = File::create([
-      'uri' => $sourcePath,
-      'filename' => 'imported.txt',
+      'uri' => $sourceUri,
+      'filename' => $stableName,
       'filemime' => 'text/plain',
       'uid' => $author->id(),
       'status' => 1,
@@ -90,7 +94,7 @@ final class AssetTransferTest extends KernelTestBase {
       // Wipe target-side state so the apply has to recreate everything.
       $file->delete();
       $author->delete();
-      unlink($sourcePath);
+      @unlink($sourcePath);
 
       $report = $this->container->get(ImportApplierInterface::class)->apply($output);
       $this->assertTrue($report->started);
@@ -102,19 +106,18 @@ final class AssetTransferTest extends KernelTestBase {
         ->loadByProperties(['uuid' => $fileUuid]);
       $this->assertNotEmpty($matches, 'File entity must be recreated.');
       $reloaded = reset($matches);
-      $this->assertSame($sourcePath, (string) $reloaded->getFileUri());
+      $this->assertSame($sourceUri, (string) $reloaded->getFileUri());
 
-      $this->assertFileExists($sourcePath, 'Asset bytes must be written to the target filesystem.');
-      $this->assertSame($expectedHash, hash_file('sha256', $sourcePath), 'Extracted bytes must match the packaged sha256.');
+      $reappliedPath = $fileSystem->realpath($sourceUri);
+      $this->assertFileExists($reappliedPath, 'Asset bytes must be written to the target filesystem.');
+      $this->assertSame($expectedHash, hash_file('sha256', $reappliedPath), 'Extracted bytes must match the packaged sha256.');
     } finally {
       if (file_exists($output)) {
         unlink($output);
       }
-      if (file_exists($sourcePath)) {
-        unlink($sourcePath);
-      }
-      if (is_dir($sourceDir)) {
-        rmdir($sourceDir);
+      $reappliedPath = $fileSystem->realpath($sourceUri);
+      if ($reappliedPath && file_exists($reappliedPath)) {
+        @unlink($reappliedPath);
       }
     }
   }
@@ -126,15 +129,16 @@ final class AssetTransferTest extends KernelTestBase {
     $author = User::create(['name' => 'dedup author', 'status' => 1]);
     $author->save();
 
-    $sourceDir = sys_get_temp_dir() . '/cg-asset-dedup-' . bin2hex(random_bytes(4));
-    mkdir($sourceDir);
-    $sourcePath = $sourceDir . '/dedup.txt';
+    $fileSystem = $this->container->get('file_system');
+    $stableName = 'dedup-' . bin2hex(random_bytes(4)) . '.txt';
+    $sourceUri = 'temporary://' . $stableName;
     $bytes = 'identical bytes for the dedup check';
-    file_put_contents($sourcePath, $bytes);
+    file_put_contents($sourceUri, $bytes);
+    $sourcePath = $fileSystem->realpath($sourceUri);
 
     $file = File::create([
-      'uri' => $sourcePath,
-      'filename' => 'dedup.txt',
+      'uri' => $sourceUri,
+      'filename' => $stableName,
       'filemime' => 'text/plain',
       'uid' => $author->id(),
       'status' => 1,
@@ -171,11 +175,9 @@ final class AssetTransferTest extends KernelTestBase {
       if (file_exists($output)) {
         unlink($output);
       }
-      if (file_exists($sourcePath)) {
-        unlink($sourcePath);
-      }
-      if (is_dir($sourceDir)) {
-        rmdir($sourceDir);
+      $reappliedPath = $fileSystem->realpath($sourceUri);
+      if ($reappliedPath && file_exists($reappliedPath)) {
+        @unlink($reappliedPath);
       }
     }
   }

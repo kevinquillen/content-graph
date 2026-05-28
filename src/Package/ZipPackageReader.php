@@ -171,6 +171,30 @@ final class ZipPackageReader implements PackageReaderInterface {
   /**
    * {@inheritdoc}
    */
+  public function listEntryStats(): array {
+    $this->assertOpen();
+    $stats = [];
+    for ($i = 0; $i < $this->zip->numFiles; $i++) {
+      $stat = $this->zip->statIndex($i);
+      if ($stat === FALSE || !isset($stat['name'])) {
+        continue;
+      }
+      $stats[(string) $stat['name']] = [
+        // Reported by the zip's central directory — no decompression
+        // performed. A malicious archive could lie about either value,
+        // but the validator's later streaming-hash pass would catch
+        // a lie about uncompressed size by failing the per-entry cap
+        // when the actual read exceeds the declared bytes.
+        'compressed' => (int) ($stat['comp_size'] ?? 0),
+        'uncompressed' => (int) ($stat['size'] ?? 0),
+      ];
+    }
+    return $stats;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function extractAssetTo(string $packagePath, string $destinationPath): bool {
     $this->assertOpen();
     $stream = $this->openAssetStream($packagePath);
