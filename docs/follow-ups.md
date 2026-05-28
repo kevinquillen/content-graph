@@ -142,6 +142,60 @@ node, ship it to another server, verify rendering works" loop
 hasn't run. Equivalent to §2.3 for the async pipeline; should
 get its own runbook.
 
+#### Site Studio diagnostic gaps (open)
+
+Discovered during README review on 2026-05-28. Both surface
+real failure modes that current preflight doesn't catch:
+
+**a) Missing-componentId preflight.** Site Studio json_values
+blobs reference `cohesion_component` config entities by machine
+name (e.g. `"componentId": "cpt_ect_hero"`). If that component
+isn't present on the target (because cohesion_sync wasn't run,
+or the component was renamed on source but the rename wasn't
+deployed), Cohesion silently renders nothing in that placement.
+
+Today, our structural preflight catches missing CONTENT
+references (missing media, missing referenced nodes) but does
+NOT inspect json_values for componentId values. Should:
+
+- Parse json_values during preflight, collect distinct
+  componentId values, verify each one exists in the target's
+  `cohesion_component` config
+- Surface missing ones as `missing_dependency` of kind
+  `cohesion_component`
+- Cheap implementation; reuses the CohesionJsonReferenceWalker
+  pattern, just looks for `componentId` keys in the canvas tree
+  instead of `[scheme:type:uuid]` tokens
+- Same diagnostic applies to `cohesion_custom_style`,
+  `cohesion_template` references in the blob
+
+**b) Field-UUID drift detection.** Subtler problem: if someone
+creates a Cohesion component directly on the target (bypassing
+cohesion_sync), the component's machine name matches source
+but its internal field UUIDs differ. Content from source then
+references field UUIDs that don't bind to anything on target —
+layout renders structurally but every field is blank.
+
+Detecting this requires comparing the field UUIDs INSIDE the
+target's component config against the field UUIDs the content
+references. Implementation surface:
+
+- Load each referenced component's config on the target
+- Extract its internal field UUIDs (Cohesion stores these in
+  the component definition's own json_values)
+- Compare against the field UUIDs the incoming content uses
+- Surface drift as a preflight warning (not an error — content
+  applies, but rendering will be incorrect)
+
+Lower priority than (a) because it's rarer in well-disciplined
+deployments. Worth doing when (a) lands so operators have full
+config-drift detection.
+
+**Context for prioritizing**: client wants to migrate AWAY from
+Site Studio over time. So these diagnostics are scoped to
+"support the customers who are still on it" — not to "make
+Site Studio first-class indefinitely." Spend accordingly.
+
 ### 2.3 Real-site validation of the async pipeline
 
 Now that the pipeline is feature-complete, exercise it end-to-end

@@ -100,24 +100,80 @@ operator handle it; auto-triggering rebuild from within
 content_graph creates a hard runtime dependency on Cohesion that we
 don't otherwise need.)
 
-## Component config caveat
+## Config dependency: deploy components FIRST
 
-Cohesion's component templates (`cohesion_component`,
-`cohesion_template`, etc.) are **config entities**. They don't
-transfer through content_graph (which handles content entities) —
-manage them via Cohesion Sync or Drupal config export/import.
+Site Studio splits its model across content and config. content_graph
+only handles the content side; Cohesion's config (components,
+custom styles, templates, base styles, website settings) is
+**not in the package** and must be deployed separately.
 
-If a package references a component (`componentId: cpt_ect_hero`)
-that doesn't exist on the target, Cohesion's rebuild will fail to
-render that component placement. This isn't a content_graph bug —
-it's the same "config must precede content" requirement that
-applies to all Drupal config-dependent content (nodes need their
-bundle, term entities need their vocabulary, etc.).
+### What's content vs. config
 
-The structural preflight check on import surfaces missing config
-where it can; the rehydrator-missing diagnostic we added in cgr
-also catches some shapes. For Cohesion specifically, the operator
-discipline is "deploy Cohesion config first, then push content."
+| Item | Travels via |
+|---|---|
+| `cohesion_layout` entity (the json_values blob) | content_graph |
+| Media + files referenced from the blob | content_graph |
+| Host node carrying `field_layout_canvas` | content_graph |
+| `cohesion_component` (e.g. cpt_ect_hero) | **cohesion_sync** |
+| `cohesion_custom_style` | **cohesion_sync** |
+| `cohesion_template` | **cohesion_sync** |
+| `cohesion_base_styles`, `cohesion_website_settings` | **cohesion_sync** |
+
+### Correct deploy sequence on the target
+
+```bash
+drush cim                          # Drupal config (incl. bundles)
+drush cohesion:import              # cohesion_sync — components, styles, templates
+drush cgia /tmp/package.zip        # content_graph applies content
+drush cohesion:rebuild             # regenerate styles + template from json_values
+drush cr                           # clear caches
+```
+
+Steps 1–2 happen at deploy time (CI/CD), BEFORE any content push.
+Steps 3–5 happen per content push. If step 2 is skipped or run
+against a stale Cohesion config, content pushes silently render
+empty or broken because they reference componentIds and style
+machine-names that aren't present on the target.
+
+### Why UUIDs line up (and where they don't)
+
+The json_values blob has three different identifier shapes, each
+with its own stability story:
+
+1. **`componentId: "cpt_ect_hero"`** — component machine name.
+   Stable as long as cohesion_sync deployed the same component
+   to the target.
+2. **Field UUIDs inside the model** (e.g.
+   `4c96f426-bf12-4257-b4a4-b78a5c47964f`) — internal to the
+   component's definition. cohesion_sync preserves them
+   across sites.
+3. **`[media-reference:media:UUID]`** — content entity UUID.
+   content_graph preserves it via the closure walker.
+
+All three line up **if the deploy discipline is followed**.
+They break in specific situations:
+
+- **Component re-created on target instead of synced from
+  source.** The component has the same machine name but
+  different internal field UUIDs. Content from source
+  references the source's UUIDs and silently fails to bind
+  values. Avoid by never creating components directly on the
+  target — treat target's Site Studio config as read-only.
+- **Component renamed on source, sync not run on target.**
+  Content references a componentId that doesn't exist. Cohesion
+  logs warnings and renders nothing in that placement. Avoid by
+  running cohesion:import before any content push that touches
+  the renamed component.
+- **Custom style referenced but not synced.** Same shape as
+  component-missing; same fix.
+
+### Diagnostic gap
+
+content_graph's structural preflight today catches missing
+content (missing media, missing referenced node). It does NOT
+currently parse json_values for `componentId` values and verify
+each one exists in the target's cohesion_component config — that
+diagnostic is on the roadmap (see docs/follow-ups.md).
 
 ## What's NOT in this submodule
 
