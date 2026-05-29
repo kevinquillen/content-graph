@@ -21,7 +21,7 @@ namespace Drupal\content_graph_site_studio\Json;
  * element carrying `componentContentId` as a reference to a
  * `component_content` entity (the cc_ prefix is stripped).
  *
- * This walker covers three of the four shapes:
+ * This walker covers all four shapes:
  *
  * - **Bracket form** (`[media-reference:type:UUID]`) — handles
  *   media and file references.
@@ -31,13 +31,17 @@ namespace Drupal\content_graph_site_studio\Json;
  *   shape. Uses LOCAL IDs, NOT UUIDs — the walker surfaces these
  *   so the provider can resolve them and warn about the cross-site
  *   instability.
- *
- * The paired-key form (`{entity, entity_type}`, `{entityId,
- * entityType}`) is NOT handled here; it requires JSON-AST walking
- * since the type is determined by a sibling key in the same
- * object. Deferred — see `docs/follow-ups.md` task #70. Zero
- * occurrences on ECT landing pages today; 5 site-wide on other
- * content.
+ * - **Paired-key form** (`{entity, entity_type}` and `{entityId,
+ *   entityType}`) — Cohesion's entity-reference form elements
+ *   (Block reference, Node reference, Media reference (entity),
+ *   Taxonomy reference, etc.). The target entity type lives in a
+ *   sibling key within the same JSON object, so this requires
+ *   parsed-JSON walking rather than regex. Cohesion's
+ *   `LayoutCanvas::getEntityReferences()` is the reference
+ *   implementation (see ENTITY_REFERENCES constant). Zero
+ *   occurrences on ECT landing pages today; ships covered because
+ *   block/node reference elements are widely-used Cohesion
+ *   features on other sites.
  *
  * The walker is stateless and deterministic; safe to call
  * repeatedly. Heterogeneous return values (UUID-based vs local-
@@ -84,6 +88,24 @@ final readonly class CohesionJsonReferenceWalker {
   private const LINK_REFERENCE_PATTERN = '/"([a-z_-]+)::(\d+)"/i';
 
   /**
+   * Paired-key reference shapes from Cohesion's ENTITY_REFERENCES.
+   *
+   * Each pair: [identifier key, entity-type key]. When a JSON
+   * object contains BOTH keys, the values pair into a reference
+   * (target_id = identifier value; target_entity_type = the
+   * entity-type value). Used by Cohesion's Block reference, Node
+   * reference, Media reference (entity), Taxonomy reference, and
+   * any custom form elements that wrap entity_reference.
+   *
+   * Mirrors Cohesion's
+   * `\Drupal\cohesion\LayoutCanvas\LayoutCanvas::ENTITY_REFERENCES`.
+   */
+  private const PAIRED_KEY_PATTERNS = [
+    ['id_key' => 'entity', 'type_key' => 'entity_type'],
+    ['id_key' => 'entityId', 'type_key' => 'entityType'],
+  ];
+
+  /**
    * Returns every distinct entity reference embedded in the blob.
    *
    * Deduplicates: a single target referenced from many model fields
@@ -96,6 +118,10 @@ final readonly class CohesionJsonReferenceWalker {
    *   - kind=component_content: { entity_type='component_content', uuid, kind }
    *   - kind=link_local_id: { entity_type, local_id, kind } — note:
    *     no uuid; provider must resolve to a UUID via entity load
+   *   - kind=paired_entity_ref: { entity_type, uuid, kind } — for
+   *     Cohesion's entity-reference form-element shape
+   *     ({entity, entity_type} or {entityId, entityType} sibling
+   *     keys in the same JSON object)
    *
    * @return list<array{entity_type: string, kind: string, uuid?: string, local_id?: string}>
    */
@@ -174,7 +200,81 @@ final readonly class CohesionJsonReferenceWalker {
       }
     }
 
+    // 4. Paired-key form: requires parsed-JSON walking because the
+    // target type lives in a sibling key in the same JSON object.
+    // We tolerate malformed JSON by short-circuiting — the regex
+    // passes above already handled what they could.
+    try {
+      $decoded = json_decode($json, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException) {
+      return $out;
+    }
+    if (is_array($decoded)) {
+      $this->walkForPairedReferences($decoded, $seen, $out);
+    }
+
     return $out;
+  }
+
+  /**
+   * Recursively walks a decoded JSON tree for paired-key references.
+   *
+   * Whenever a node has both keys from one of the PAIRED_KEY_PATTERNS
+   * pairs AND the values are scalar strings, emits a reference tuple.
+   * Operates on the parsed tree (not the source string) so a key
+   * like "entity" appearing as a substring inside an unrelated
+   * string value can't false-positive.
+   *
+   * @param array<mixed> $node
+   *   Current subtree.
+   * @param array<string, bool> $seen
+   *   Dedup map (key = "kind:type:uuid"); mutated across calls.
+   * @param list<array<string, mixed>> $out
+   *   Accumulated references; mutated across calls.
+   */
+  private function walkForPairedReferences(array $node, array &$seen, array &$out): void {
+    // Check this level for any of the configured pairs.
+    foreach (self::PAIRED_KEY_PATTERNS as $pair) {
+      $idKey = $pair['id_key'];
+      $typeKey = $pair['type_key'];
+      if (!array_key_exists($idKey, $node) || !array_key_exists($typeKey, $node)) {
+        continue;
+      }
+      $rawId = $node[$idKey];
+      $rawType = $node[$typeKey];
+      if (!is_string($rawId) || !is_string($rawType) || $rawId === '' || $rawType === '') {
+        continue;
+      }
+      // The id value is supposed to be a UUID (Cohesion's entity-
+      // reference form elements store UUIDs for content sync). If
+      // it looks UUID-shaped, normalize and emit; otherwise skip —
+      // a non-UUID value isn't something the closure walker can use,
+      // and silently emitting bad references is worse than missing
+      // them.
+      $uuid = $this->normalizeUuid(strtolower($rawId));
+      if ($uuid === NULL) {
+        continue;
+      }
+      $entityType = strtolower($rawType);
+      $key = 'pair:' . $entityType . ':' . $uuid;
+      if (isset($seen[$key])) {
+        continue;
+      }
+      $seen[$key] = TRUE;
+      $out[] = [
+        'entity_type' => $entityType,
+        'uuid' => $uuid,
+        'kind' => 'paired_entity_ref',
+      ];
+    }
+    // Recurse into nested arrays/objects (decoded as associative
+    // arrays at this point).
+    foreach ($node as $value) {
+      if (is_array($value)) {
+        $this->walkForPairedReferences($value, $seen, $out);
+      }
+    }
   }
 
   /**
