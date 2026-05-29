@@ -196,34 +196,22 @@ Site Studio over time. So these diagnostics are scoped to
 "support the customers who are still on it" — not to "make
 Site Studio first-class indefinitely." Spend accordingly.
 
-#### Site Studio walker: paired-key reference shape
+#### Site Studio walker: paired-key reference shape ✓ DONE
 
-Cohesion's `LayoutCanvas::ENTITY_REFERENCES` defines two
-paired-key reference shapes that the current regex-based walker
-does NOT handle:
+Implemented alongside componentContentId + link-form. The walker
+now handles all four Cohesion reference shapes (bracket form,
+componentContentId, link-form, paired-key form).
 
-```php
-const ENTITY_REFERENCES = [
-  ['id' => 'entity',   'type' => 'entity_type'],   // {"entity":"<id>","entity_type":"node"}
-  ['id' => 'entityId', 'type' => 'entityType'],    // {"entityId":"<id>","entityType":"node"}
-];
-```
+Paired-key walking uses parsed-JSON traversal (the only shape
+that can't use regex because the target entity type lives in a
+sibling key). 7 dedicated unit tests cover: block_content shape,
+node shape, dedup, partial-key rejection, non-UUID value
+rejection, malformed-JSON graceful degradation.
 
-The target entity type is determined by a SIBLING key in the
-same JSON object — can't be detected by regex alone. Needs
-proper JSON-AST walking: decode the blob, traverse the tree,
-match the paired keys.
-
-Zero occurrences on ECT landing pages. Five occurrences
-site-wide on non-landing content (likely component_content
-entities or some other content type). Defer until a customer
-site exercises it in volume OR until the diagnostic gaps above
-are addressed and we want comprehensive walker coverage.
-
-Implementation sketch when needed: parse json_values via
-json_decode(), walk recursively, when an object node has BOTH
-the id-key and type-key (per ENTITY_REFERENCES), emit the
-reference tuple.
+Built proactively against Cohesion's `ENTITY_REFERENCES` spec
+because Block reference / Node reference / Media reference
+(entity) / Taxonomy reference form elements are widely used on
+non-ECT sites even though ECT itself doesn't exercise them.
 
 #### Site Studio walker: implementation choice (regex vs Cohesion's own API)
 

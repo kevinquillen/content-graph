@@ -234,6 +234,14 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
         $uuid = (string) ($ref['uuid'] ?? '');
         break;
 
+      case 'paired_entity_ref':
+        // Cohesion's entity-reference form-element shape. The
+        // value is a UUID; treat like a media_bracket edge but
+        // tagged so reports can distinguish the source pattern.
+        $uuid = (string) ($ref['uuid'] ?? '');
+        $edgeKind = 'cohesion_paired_entity_ref';
+        break;
+
       case 'component_content':
         $uuid = (string) ($ref['uuid'] ?? '');
         // Component content is load-bearing for the host's

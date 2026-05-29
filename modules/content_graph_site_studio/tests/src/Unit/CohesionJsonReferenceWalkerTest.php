@@ -176,19 +176,154 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
-   * Mixed-pattern blob: all three kinds surface and don't collide.
+   * Mixed-pattern blob: all four kinds surface and don't collide.
    */
   public function testMixedReferenceShapesAllSurface(): void {
     $blob = json_encode([
       'hero-image' => '[media-reference:media:aaaaaaaa-1111-2222-3333-444444444444]',
       'inline-block' => ['componentContentId' => 'cc_bbbbbbbb-1111-2222-3333-444444444444'],
       'cta-link' => 'node::42',
+      'block-element' => ['entity' => 'cccccccc-1111-2222-3333-444444444444', 'entity_type' => 'block_content'],
     ]);
     $refs = $this->walker->extractReferences($blob);
     $kinds = array_column($refs, 'kind');
     $this->assertContains('media_bracket', $kinds);
     $this->assertContains('component_content', $kinds);
     $this->assertContains('link_local_id', $kinds);
+    $this->assertContains('paired_entity_ref', $kinds);
+  }
+
+  /**
+   * Paired-key shape (`{entity, entity_type}`) extracts as
+   * paired_entity_ref with the UUID and named entity type.
+   *
+   * This is Cohesion's entity-reference form-element shape — used
+   * by Block reference, Node reference, Media reference (entity),
+   * Taxonomy reference, and any custom widget that wraps
+   * entity_reference. Mirrors `LayoutCanvas::ENTITY_REFERENCES`
+   * (`['id' => 'entity', 'type' => 'entity_type']`).
+   */
+  public function testPairedEntityKeyExtractsBlockContentReference(): void {
+    $blob = json_encode([
+      'model' => [
+        'instance-uuid' => [
+          'block-field-uuid' => [
+            'entity' => 'cccccccc-1111-2222-3333-444444444444',
+            'entity_type' => 'block_content',
+          ],
+        ],
+      ],
+    ]);
+    $refs = $this->walker->extractReferences($blob);
+    $paired = array_filter($refs, static fn (array $r): bool => $r['kind'] === 'paired_entity_ref');
+    $this->assertCount(1, $paired, 'One paired-key reference extracted.');
+    $ref = reset($paired);
+    $this->assertSame('block_content', $ref['entity_type']);
+    $this->assertSame('cccccccc-1111-2222-3333-444444444444', $ref['uuid']);
+  }
+
+  /**
+   * Second paired-key shape (`{entityId, entityType}`) handled too.
+   *
+   * Cohesion's second ENTITY_REFERENCES entry. Same semantics as
+   * the first; older form elements use these key names.
+   */
+  public function testPairedEntityIdShapeIsAlsoExtracted(): void {
+    $blob = json_encode([
+      'model' => [
+        'instance-uuid' => [
+          'node-field-uuid' => [
+            'entityId' => 'dddddddd-1111-2222-3333-444444444444',
+            'entityType' => 'node',
+          ],
+        ],
+      ],
+    ]);
+    $refs = $this->walker->extractReferences($blob);
+    $paired = array_filter($refs, static fn (array $r): bool => $r['kind'] === 'paired_entity_ref');
+    $this->assertCount(1, $paired);
+    $ref = reset($paired);
+    $this->assertSame('node', $ref['entity_type']);
+    $this->assertSame('dddddddd-1111-2222-3333-444444444444', $ref['uuid']);
+  }
+
+  /**
+   * Paired-key form is dedupe-aware: same target referenced from
+   * multiple field positions yields one tuple.
+   */
+  public function testPairedEntityRefDeduplicates(): void {
+    $blob = json_encode([
+      'model' => [
+        'a' => ['entity' => 'eeeeeeee-1111-2222-3333-444444444444', 'entity_type' => 'node'],
+        'b' => ['entity' => 'eeeeeeee-1111-2222-3333-444444444444', 'entity_type' => 'node'],
+      ],
+    ]);
+    $refs = array_filter(
+      $this->walker->extractReferences($blob),
+      static fn (array $r): bool => $r['kind'] === 'paired_entity_ref',
+    );
+    $this->assertCount(1, $refs);
+  }
+
+  /**
+   * Partial paired keys (only one of the two) are NOT references.
+   *
+   * A node containing just "entity" without "entity_type" — or vice
+   * versa — isn't a Cohesion entity-reference. Often appears when
+   * "entity" or "entityId" is used as a label string elsewhere.
+   */
+  public function testPartialPairedKeysAreIgnored(): void {
+    $blob = json_encode([
+      'model' => [
+        'a' => ['entity' => 'ffffffff-1111-2222-3333-444444444444'],
+        'b' => ['entityType' => 'node'],
+      ],
+    ]);
+    $refs = array_filter(
+      $this->walker->extractReferences($blob),
+      static fn (array $r): bool => $r['kind'] === 'paired_entity_ref',
+    );
+    $this->assertCount(0, $refs);
+  }
+
+  /**
+   * Non-UUID values in paired-key form are skipped (not silently
+   * emitted as broken references).
+   *
+   * Cohesion's entity-reference elements MUST store UUIDs for
+   * cross-site sync; a non-UUID value here would indicate a bug or
+   * a non-content reference. Better to skip than to emit a
+   * reference the closure walker can't resolve.
+   */
+  public function testPairedKeyWithNonUuidValueIsSkipped(): void {
+    $blob = json_encode([
+      'model' => [
+        'a' => ['entity' => 'some-machine-name', 'entity_type' => 'view'],
+      ],
+    ]);
+    $refs = array_filter(
+      $this->walker->extractReferences($blob),
+      static fn (array $r): bool => $r['kind'] === 'paired_entity_ref',
+    );
+    $this->assertCount(0, $refs);
+  }
+
+  /**
+   * Malformed JSON falls back to regex-only patterns gracefully.
+   *
+   * If json_decode throws, the walker still returns whatever the
+   * regex passes found. No exception escapes to the caller.
+   */
+  public function testMalformedJsonReturnsRegexResultsWithoutThrowing(): void {
+    // The blob is parseable JSON for the regex (the bracket-pattern
+    // is a substring), but it has trailing garbage that would make
+    // json_decode fail.
+    $blob = '{"a":"[media-reference:media:aaaaaaaa-1111-2222-3333-444444444444]"} GARBAGE';
+    $refs = $this->walker->extractReferences($blob);
+    // Regex still extracts the bracket reference.
+    $this->assertCount(1, array_filter($refs, static fn (array $r): bool => $r['kind'] === 'media_bracket'));
+    // Paired-key walk gets nothing because json_decode threw.
+    $this->assertCount(0, array_filter($refs, static fn (array $r): bool => $r['kind'] === 'paired_entity_ref'));
   }
 
   /**
