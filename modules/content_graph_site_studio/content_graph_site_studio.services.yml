@@ -9,3 +9,17 @@ services:
       - '@entity_type.manager'
     tags:
       - { name: content_graph.field_rehydrator }
+
+  content_graph_site_studio.preflight.cohesion_component:
+    class: Drupal\content_graph_site_studio\Preflight\CohesionComponentPreflight
+    arguments:
+      - '@entity_type.manager'
+    tags:
+      - { name: content_graph.content_preflight }
+
+  content_graph_site_studio.preflight.cohesion_field_uuid_drift:
+    class: Drupal\content_graph_site_studio\Preflight\CohesionFieldUuidDriftPreflight
+    arguments:
+      - '@entity_type.manager'
+    tags:
+      - { name: content_graph.content_preflight }
