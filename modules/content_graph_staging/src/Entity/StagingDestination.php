@@ -16,10 +16,10 @@ use Drupal\Core\StringTranslation\TranslatableMarkup;
  */
 #[ConfigEntityType(
   id: 'staging_destination',
-  label: new TranslatableMarkup('Staging destination'),
-  label_collection: new TranslatableMarkup('Staging destinations'),
-  label_singular: new TranslatableMarkup('staging destination'),
-  label_plural: new TranslatableMarkup('staging destinations'),
+  label: new TranslatableMarkup('Remote destination'),
+  label_collection: new TranslatableMarkup('Remote destinations'),
+  label_singular: new TranslatableMarkup('remote destination'),
+  label_plural: new TranslatableMarkup('remote destinations'),
   config_prefix: 'destination',
   admin_permission: 'administer content graph staging',
   entity_keys: [

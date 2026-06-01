@@ -31,8 +31,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 #[Action(
   id: 'content_graph_staging_send',
-  label: new TranslatableMarkup('Send to Staging'),
-  action_label: new TranslatableMarkup('Send to Staging'),
+  label: new TranslatableMarkup('Send to a remote destination'),
+  action_label: new TranslatableMarkup('Send to a remote destination'),
   deriver: \Drupal\content_graph_staging\Plugin\Action\Derivative\SendToStagingDeriver::class,
 )]
 final class SendToStagingAction extends ConfigurableActionBase implements ContainerFactoryPluginInterface {
@@ -81,7 +81,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
     $destinations = $this->loadDestinationOptions();
     if ($destinations === []) {
       $form['_no_destinations'] = [
-        '#markup' => '<p>' . $this->t('No staging destinations are configured. <a href=":url">Add one</a> before using this action.', [
+        '#markup' => '<p>' . $this->t('No remote destinations are configured. <a href=":url">Add one</a> before using this action.', [
           ':url' => Url::fromRoute('entity.staging_destination.collection')->toString(),
         ]) . '</p>',
       ];
@@ -136,7 +136,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
   public function executeMultiple(array $entities): void {
     $destinationId = (string) ($this->configuration['destination_id'] ?? '');
     if ($destinationId === '') {
-      $this->messengerService->addError($this->t('Send to Staging: no destination selected; aborting.'));
+      $this->messengerService->addError($this->t('Send to remote: no destination selected; aborting.'));
       return;
     }
     $roots = [];
@@ -149,7 +149,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
       }
     }
     if ($roots === []) {
-      $this->messengerService->addWarning($this->t('Send to Staging: no valid entities in the selection.'));
+      $this->messengerService->addWarning($this->t('Send to remote: no valid entities in the selection.'));
       return;
     }
 
@@ -161,12 +161,12 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
       );
     }
     catch (\InvalidArgumentException | \RuntimeException $e) {
-      $this->messengerService->addError($this->t('Send to Staging failed before push: @msg', ['@msg' => $e->getMessage()]));
+      $this->messengerService->addError($this->t('Send to remote failed before push: @msg', ['@msg' => $e->getMessage()]));
       return;
     }
 
     if (!$result->isSuccess()) {
-      $this->messengerService->addError($this->t('Send to Staging: push failed (@count item(s)). Error: @error', [
+      $this->messengerService->addError($this->t('Send to remote: push failed (@count item(s)). Error: @error', [
         '@count' => count($roots),
         '@error' => $result->error ?? 'unknown',
       ]));

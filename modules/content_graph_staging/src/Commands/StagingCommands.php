@@ -22,17 +22,17 @@ final class StagingCommands extends DrushCommands {
   }
 
   /**
-   * Dispatches one or more entities to a staging destination.
+   * Dispatches one or more entities to a remote destination.
    *
    * @param string $destination_id
-   *   StagingDestination machine name (see
+   *   Remote destination machine name (see
    *   /admin/config/services/content-graph/destinations).
    * @param array<int, string> $uuids
    *   One or more entity UUIDs to send.
    *
-   * @usage drush content-graph:dispatch staging_a 11111111-1111-1111-1111-111111111111
-   *   Send one node to staging_a.
-   * @usage drush content-graph:dispatch staging_a uuid-1 uuid-2 --entity-type=node --note='RC build'
+   * @usage drush content-graph:dispatch prod_eu 11111111-1111-1111-1111-111111111111
+   *   Send one node to the prod_eu destination.
+   * @usage drush content-graph:dispatch acme_staging uuid-1 uuid-2 --entity-type=node --note='RC build'
    *   Send two nodes with a custom note.
    */
   #[CLI\Command(name: 'content-graph:dispatch', aliases: ['cgd'])]

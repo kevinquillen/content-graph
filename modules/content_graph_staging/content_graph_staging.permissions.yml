@@ -1,11 +1,11 @@
 administer content graph staging:
-  title: 'Administer Content Graph staging destinations'
-  description: 'Manage StagingDestination config entities (URLs, credentials key references). Implies the ability to direct content to arbitrary external endpoints — restrict to operators only.'
+  title: 'Administer Content Graph remote destinations'
+  description: 'Manage remote destination config entities (URLs, credentials key references). Implies the ability to direct content to arbitrary external endpoints — restrict to operators only.'
   restrict access: TRUE
 
 send content graph to staging:
-  title: 'Send content to staging'
-  description: 'Use the Send to Staging bulk action and per-node operation to dispatch packages to configured destinations.'
+  title: 'Send content to a remote destination'
+  description: 'Use the Send to remote bulk action and per-entity operation to dispatch packages to configured destinations.'
 
 dispatch to protected destinations:
   title: 'Dispatch to protected destinations'

@@ -10,7 +10,7 @@ content_graph_staging.send_entity:
   path: '/admin/content/content-graph/send/{entity_type}/{uuid}'
   defaults:
     _form: 'Drupal\content_graph_staging\Form\SendEntityForm'
-    _title: 'Send to staging'
+    _title: 'Send to a remote destination'
   requirements:
     _permission: 'send content graph to staging'
     uuid: '[a-f0-9-]{8,128}'

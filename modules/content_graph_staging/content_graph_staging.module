@@ -35,7 +35,7 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
   }
   return [
     'content_graph_staging_send' => [
-      'title' => t('Send to staging'),
+      'title' => t('Send to a remote destination'),
       'weight' => 100,
       'url' => Url::fromRoute(
         'content_graph_staging.send_entity',
