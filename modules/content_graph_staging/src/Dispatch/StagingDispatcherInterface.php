@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph_staging\Dispatch;
+
+/**
+ * Builds a content_graph package from a set of roots and pushes it
+ * to one StagingDestination.
+ *
+ * The dispatcher is the single integration point between the package
+ * builder, the async remote client, and the dispatch log. Editor
+ * surfaces (bulk action, per-node link, drush command) all funnel
+ * through here so log records and error handling are consistent.
+ */
+interface StagingDispatcherInterface {
+
+  /**
+   * Dispatches the package built from the given roots.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The closure roots to bundle into a single package. Closure
+   *   traversal is the builder's job; the dispatcher just hands the
+   *   list through.
+   * @param string $destinationId
+   *   StagingDestination machine name.
+   * @param string|null $note
+   *   Free-text note forwarded to the remote as the import job's
+   *   note (shown in /admin/content/content-graph/import-jobs on
+   *   the remote). NULL means no note.
+   * @param string|null $operatorUuid
+   *   UUID of the user invoking the dispatch (for log + manifest
+   *   attribution). NULL falls back to the current user.
+   *
+   * @throws \InvalidArgumentException
+   *   When the destination does not exist or is misconfigured.
+   * @throws \RuntimeException
+   *   When key lookup fails — the operator must fix Key configuration.
+   *   Transport-level push failures DO NOT throw; they return a
+   *   DispatchResult with `error` set so callers can persist the
+   *   attempt in the dispatch log.
+   */
+  public function dispatch(
+    array $roots,
+    string $destinationId,
+    ?string $note = NULL,
+    ?string $operatorUuid = NULL,
+  ): DispatchResult;
+
+}
