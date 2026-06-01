@@ -30,16 +30,23 @@ use Drupal\key\KeyRepositoryInterface;
  * key) throw because they signal an operator setup problem rather
  * than a transient failure.
  *
- * Temp-file location is `temporary://content_graph_staging/outbound/`,
- * created lazily. The directory is operator-managed (sites/default/files
- * by default, or whatever `file_temp_path` setting points at). Files
- * are deleted in a finally so a transport crash mid-push doesn't leak
- * the package on disk. (Manifest is already in memory; the bytes-on-
- * disk window is only as long as the push.)
+ * Package storage is `private://content_graph_staging/outbound/`,
+ * created lazily. We DELIBERATELY refuse to fall back to
+ * temporary:// when private files aren't configured: a package
+ * payload is the full content closure (drafts, PII, anything the
+ * editor could see), and the public files dir is at best behind a
+ * .htaccess deny and at worst directly web-reachable. Private
+ * files is the standard Drupal answer for "secrets at rest" — we
+ * require it.
+ *
+ * Files are deleted in a finally so a transport crash mid-push
+ * doesn't leak the package on disk. Stragglers are mopped up by
+ * StagingRetentionService on cron — see that service's docblock
+ * for the threshold.
  */
 final readonly class StagingDispatcher implements StagingDispatcherInterface {
 
-  private const TEMP_DIR_URI = 'temporary://content_graph_staging/outbound';
+  public const OUTBOUND_DIR_URI = 'private://content_graph_staging/outbound';
 
   public function __construct(
     private ContentPackageBuilderInterface $builder,
@@ -186,14 +193,30 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
    * Reserves a fresh path under the outbound temp dir.
    */
   private function reserveTempPath(): string {
-    $dirUri = self::TEMP_DIR_URI;
-    $this->fileSystem->prepareDirectory(
+    $dirUri = self::OUTBOUND_DIR_URI;
+    if (!$this->fileSystem->prepareDirectory(
       $dirUri,
       FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
-    );
+    )) {
+      // private:// resolves to NULL when file_private_path is unset;
+      // prepareDirectory then returns FALSE. Refuse rather than
+      // silently fall back to a web-reachable scheme.
+      throw new \RuntimeException(
+        'private:// is not configured on this site; cannot stage outbound packages. '
+        . 'Set $settings[\'file_private_path\'] in settings.php (Drupal docs: '
+        . 'https://www.drupal.org/documentation/modules/file).',
+      );
+    }
     $filename = 'pkg_' . bin2hex(random_bytes(8)) . '.zip';
     $uri = $dirUri . '/' . $filename;
-    return (string) $this->fileSystem->realpath($uri);
+    $realpath = $this->fileSystem->realpath($uri);
+    if (!is_string($realpath) || $realpath === '') {
+      throw new \RuntimeException(sprintf(
+        'Failed to resolve outbound package path for %s — private:// stream wrapper misconfigured.',
+        $uri,
+      ));
+    }
+    return $realpath;
   }
 
   /**

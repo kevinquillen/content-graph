@@ -8,7 +8,6 @@
 declare(strict_types=1);
 
 use Drupal\Core\Entity\EntityInterface;
-use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Url;
 use Drupal\node\NodeInterface;
 
@@ -27,9 +26,7 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
   if (!$entity instanceof NodeInterface) {
     return [];
   }
-  /** @var \Drupal\Core\Session\AccountInterface $account */
-  $account = \Drupal::currentUser();
-  if (!$account->hasPermission('send content graph to staging')) {
+  if (!\Drupal::currentUser()->hasPermission('send content graph to staging')) {
     return [];
   }
   return [
@@ -45,4 +42,13 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
       ),
     ],
   ];
+}
+
+/**
+ * Implements hook_cron().
+ *
+ * Sweeps stranded outbound packages out of private://.
+ */
+function content_graph_staging_cron(): void {
+  \Drupal::service('content_graph_staging.retention')->run();
 }

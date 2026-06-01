@@ -29,6 +29,23 @@ Every dispatch — success OR failure — writes one row to
 remote's `/admin/content/content-graph/import-jobs` to track job
 state on the receiver side.
 
+## Prerequisites
+
+**Private files must be configured.** The dispatcher writes outbound
+packages to `private://content_graph_staging/outbound/` before
+pushing. Drupal's `private://` stream wrapper requires
+`$settings['file_private_path']` to be set in `settings.php` and the
+directory to live outside the web root (or behind a `.htaccess deny`).
+
+If private files aren't configured, the dispatcher refuses to run
+rather than falling back to a web-reachable scheme. Package payloads
+carry the full content closure — drafts, PII, anything the editor
+could see — and don't belong in `sites/default/files`.
+
+A cron pass (`StagingRetentionService`) sweeps stranded packages
+older than 10 minutes — protects against the rare crash-mid-push
+case where the dispatcher's finally cleanup didn't run.
+
 ## Destinations
 
 Configure at `/admin/config/services/content-graph/destinations`.
