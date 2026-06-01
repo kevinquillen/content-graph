@@ -239,6 +239,33 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertStringContainsString('REDACTED', (string) $result->error);
   }
 
+  public function testProtectedDestinationRequiresPermission(): void {
+    StagingDestination::create([
+      'id' => 'staging_prod',
+      'label' => 'Production',
+      'base_url' => 'https://prod.example.com',
+      'auth_username' => 'editor',
+      'key_id' => 'stg_pwd',
+      'protected' => TRUE,
+    ])->save();
+
+    // The admin user we set up in setUp() is uid 1 and bypasses
+    // permission checks; switch to an unprivileged user.
+    $editor = \Drupal\user\Entity\User::create([
+      'name' => 'editor',
+      'uid' => 2,
+    ]);
+    $editor->save();
+    $this->container->get('current_user')->setAccount($editor);
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/protected/');
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_prod',
+    );
+  }
+
   public function testOversizedPackageIsRefusedBeforePush(): void {
     // Set a tiny cap so the stub's 4-byte package exceeds it.
     $this->config('content_graph_staging.settings')

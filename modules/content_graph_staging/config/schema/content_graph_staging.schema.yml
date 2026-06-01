@@ -37,3 +37,6 @@ content_graph_staging.destination.*:
     insecure_allowed:
       type: boolean
       label: 'Allow insecure TLS'
+    protected:
+      type: boolean
+      label: 'Requires protected-destinations permission'
