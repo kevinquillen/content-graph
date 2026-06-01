@@ -29,4 +29,6 @@ services:
     arguments:
       - '@file_system'
       - '@datetime.time'
+      - '@content_graph_staging.dispatch_log'
+      - '@config.factory'
       - '@logger.channel.content_graph_staging'

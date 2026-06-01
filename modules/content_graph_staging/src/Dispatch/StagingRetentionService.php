@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph_staging\Dispatch;
 
 use Drupal\Component\Datetime\TimeInterface;
-use Drupal\content_graph_staging\Dispatch\StagingDispatcher;
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 
@@ -41,6 +41,8 @@ final readonly class StagingRetentionService {
   public function __construct(
     private FileSystemInterface $fileSystem,
     private TimeInterface $time,
+    private DispatchLogInterface $dispatchLog,
+    private ConfigFactoryInterface $configFactory,
     private LoggerChannelInterface $logger,
   ) {
   }
@@ -83,6 +85,33 @@ final readonly class StagingRetentionService {
       }
     }
     return $stats;
+  }
+
+  /**
+   * Purges dispatch log rows older than configured retention.
+   *
+   * Called from hook_cron after the temp-file sweep. Retention 0
+   * keeps everything (operator opt-out).
+   *
+   * @return int
+   *   Number of rows purged.
+   */
+  public function purgeDispatchLog(): int {
+    $retention = (int) $this->configFactory
+      ->get('content_graph_staging.settings')
+      ->get('dispatch_log_retention_seconds');
+    if ($retention <= 0) {
+      return 0;
+    }
+    $cutoff = $this->time->getCurrentTime() - $retention;
+    $deleted = $this->dispatchLog->purgeOlderThan($cutoff);
+    if ($deleted > 0) {
+      $this->logger->info('Purged %count dispatch log row(s) older than %cutoff', [
+        '%count' => $deleted,
+        '%cutoff' => date('c', $cutoff),
+      ]);
+    }
+    return $deleted;
   }
 
 }

@@ -50,5 +50,7 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
  * Sweeps stranded outbound packages out of private://.
  */
 function content_graph_staging_cron(): void {
-  \Drupal::service('content_graph_staging.retention')->run();
+  $retention = \Drupal::service('content_graph_staging.retention');
+  $retention->run();
+  $retention->purgeDispatchLog();
 }
