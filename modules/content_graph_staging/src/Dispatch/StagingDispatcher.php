@@ -30,15 +30,16 @@ use Drupal\key\KeyRepositoryInterface;
  * key) throw because they signal an operator setup problem rather
  * than a transient failure.
  *
- * Temp-file location is `private://content_graph_staging/outbound/`,
- * created lazily. Files are deleted in a finally so a transport
- * crash mid-push doesn't leak the package on disk. (Manifest is
- * already in memory; the bytes-on-disk window is only as long as
- * the push.)
+ * Temp-file location is `temporary://content_graph_staging/outbound/`,
+ * created lazily. The directory is operator-managed (sites/default/files
+ * by default, or whatever `file_temp_path` setting points at). Files
+ * are deleted in a finally so a transport crash mid-push doesn't leak
+ * the package on disk. (Manifest is already in memory; the bytes-on-
+ * disk window is only as long as the push.)
  */
 final readonly class StagingDispatcher implements StagingDispatcherInterface {
 
-  private const TEMP_DIR_URI = 'private://content_graph_staging/outbound';
+  private const TEMP_DIR_URI = 'temporary://content_graph_staging/outbound';
 
   public function __construct(
     private ContentPackageBuilderInterface $builder,
@@ -181,13 +182,13 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
    * Reserves a fresh path under the outbound temp dir.
    */
   private function reserveTempPath(): string {
+    $dirUri = self::TEMP_DIR_URI;
     $this->fileSystem->prepareDirectory(
-      self::TEMP_DIR_URI,
+      $dirUri,
       FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
     );
-    // `tempnam`-style: build a unique filename inside the protected dir.
     $filename = 'pkg_' . bin2hex(random_bytes(8)) . '.zip';
-    $uri = self::TEMP_DIR_URI . '/' . $filename;
+    $uri = $dirUri . '/' . $filename;
     return (string) $this->fileSystem->realpath($uri);
   }
 
