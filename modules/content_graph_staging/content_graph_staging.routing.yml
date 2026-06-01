@@ -14,3 +14,12 @@ content_graph_staging.send_entity:
   requirements:
     _permission: 'send content graph to staging'
     uuid: '[a-f0-9-]{8,128}'
+
+content_graph_staging.dispatch_status:
+  path: '/admin/content/content-graph/dispatches/{dispatch_id}/status'
+  defaults:
+    _controller: 'Drupal\content_graph_staging\Controller\DispatchLogController::status'
+    _title: 'Dispatch status'
+  requirements:
+    _permission: 'send content graph to staging+administer content graph staging'
+    dispatch_id: '\d+'
