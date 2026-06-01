@@ -47,4 +47,29 @@ interface StagingDispatcherInterface {
     ?string $operatorUuid = NULL,
   ): DispatchResult;
 
+  /**
+   * Builds a package from the same roots and asks the remote to
+   * run the planner in dry-run, returning the result.
+   *
+   * Same security gates as dispatch() (destination must exist + be
+   * protected-permission-cleared if applicable, current user must
+   * have view-access to each root). Difference: no log row is
+   * written, no queue insert happens on the remote, and the package
+   * is discarded on both ends after the planner runs.
+   *
+   * Intended for "preview before commit" confirm-form flows.
+   *
+   * @return array
+   *   Verbatim planner result from the remote: package_uuid,
+   *   validation, preflight, counts_by_status, can_apply, items.
+   *
+   * @throws \InvalidArgumentException|\RuntimeException
+   *   Same shape as dispatch().
+   */
+  public function preview(
+    array $roots,
+    string $destinationId,
+    ?string $operatorUuid = NULL,
+  ): array;
+
 }

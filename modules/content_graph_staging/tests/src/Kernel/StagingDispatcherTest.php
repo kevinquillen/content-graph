@@ -239,6 +239,52 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertStringContainsString('REDACTED', (string) $result->error);
   }
 
+  public function testPreviewReturnsRemotePayloadWithoutLogging(): void {
+    $previewPayload = [
+      'package_uuid' => 'pkg-uuid-stub',
+      'validation' => ['valid' => TRUE, 'errors' => [], 'warnings' => []],
+      'preflight' => ['passed' => TRUE, 'findings' => []],
+      'counts_by_status' => ['create' => 1],
+      'can_apply' => TRUE,
+      'items' => [
+        ['entity_type' => 'node', 'uuid' => 'x', 'bundle' => 'page', 'status' => 'create', 'reason' => NULL],
+      ],
+    ];
+    $this->stubRemoteClient()->setNextPreviewResponse($previewPayload);
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->preview(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+    );
+    $this->assertSame('pkg-uuid-stub', $result['package_uuid']);
+    $this->assertTrue($result['can_apply']);
+    $this->assertSame(['create' => 1], $result['counts_by_status']);
+
+    // No log row was written — preview must not touch the audit log.
+    $rows = $this->dispatchLog()->recent(5);
+    $this->assertCount(0, $rows);
+  }
+
+  public function testPreviewAppliesAccessAndProtectedChecks(): void {
+    // Anonymous user, unpublished node — access check refuses
+    // exactly like dispatch() does.
+    $unpublished = \Drupal\node\Entity\Node::create([
+      'type' => 'page',
+      'title' => 'Draft',
+      'status' => 0,
+    ]);
+    $unpublished->save();
+    $anon = new \Drupal\Core\Session\AnonymousUserSession();
+    $this->container->get('current_user')->setAccount($anon);
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/Access denied/');
+    $this->container->get(StagingDispatcherInterface::class)->preview(
+      [['entity_type' => 'node', 'uuid' => (string) $unpublished->uuid()]],
+      'staging_a',
+    );
+  }
+
   public function testSkippedCountIsSurfacedOnSuccess(): void {
     $this->stubRemoteClient()->setNextResponse([
       'job_uuid' => 'job-skip',

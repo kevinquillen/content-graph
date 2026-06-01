@@ -87,12 +87,51 @@ final class SendEntityForm extends FormBase {
       '#rows' => 2,
     ];
 
+    // Two-step preview flow: when a preview result is stashed in
+    // form_state (from a previous "Preview" submit), render the
+    // diff above the actions and swap "Send" for "Confirm send".
+    $preview = $form_state->get('preview_result');
+    if (is_array($preview)) {
+      $form['preview'] = $this->renderPreview($preview);
+      $form['actions'] = [
+        '#type' => 'actions',
+        'confirm' => [
+          '#type' => 'submit',
+          '#value' => $this->t('Confirm send'),
+          '#button_type' => 'primary',
+          '#submit' => ['::submitForm'],
+          '#name' => 'op_confirm',
+        ],
+        'reset' => [
+          '#type' => 'submit',
+          '#value' => $this->t('Change selection'),
+          '#submit' => ['::resetPreview'],
+          '#limit_validation_errors' => [],
+          '#name' => 'op_reset',
+        ],
+        'cancel' => [
+          '#type' => 'link',
+          '#title' => $this->t('Cancel'),
+          '#url' => $entity->toUrl('canonical'),
+          '#attributes' => ['class' => ['button']],
+        ],
+      ];
+      return $form;
+    }
+
     $form['actions'] = [
       '#type' => 'actions',
       'submit' => [
         '#type' => 'submit',
         '#value' => $this->t('Send'),
         '#button_type' => 'primary',
+        '#name' => 'op_send',
+      ],
+      'preview' => [
+        '#type' => 'submit',
+        '#value' => $this->t('Preview'),
+        '#submit' => ['::submitPreview'],
+        '#name' => 'op_preview',
       ],
       'cancel' => [
         '#type' => 'link',
@@ -106,13 +145,113 @@ final class SendEntityForm extends FormBase {
   }
 
   /**
+   * Submit handler for the Preview button.
+   *
+   * Runs the dispatcher in preview mode, stashes the result + the
+   * current form values in form_state, and rebuilds so buildForm
+   * renders the diff plus a Confirm-send button.
+   */
+  public function submitPreview(array &$form, FormStateInterface $form_state): void {
+    $entityType = (string) $form_state->get('entity_type');
+    $uuid = (string) $form_state->get('uuid');
+    $destinationId = (string) $form_state->getValue('destination_id', '');
+    $note = (string) $form_state->getValue('note', '');
+    try {
+      $preview = $this->dispatcher->preview(
+        [['entity_type' => $entityType, 'uuid' => $uuid]],
+        $destinationId,
+      );
+    }
+    catch (\InvalidArgumentException | \RuntimeException $e) {
+      $this->messenger()->addError($this->t('Preview failed: @msg', ['@msg' => $e->getMessage()]));
+      return;
+    }
+    $form_state->set('preview_result', $preview);
+    $form_state->set('preview_destination_id', $destinationId);
+    $form_state->set('preview_note', $note);
+    $form_state->setRebuild(TRUE);
+  }
+
+  /**
+   * Submit handler for the "Change selection" button — drops the
+   * stashed preview so buildForm renders the picker again.
+   */
+  public function resetPreview(array &$form, FormStateInterface $form_state): void {
+    $form_state->set('preview_result', NULL);
+    $form_state->setRebuild(TRUE);
+  }
+
+  /**
+   * Renders a preview result as a small report block.
+   *
+   * @param array<string, mixed> $preview
+   */
+  private function renderPreview(array $preview): array {
+    $counts = is_array($preview['counts_by_status'] ?? NULL) ? $preview['counts_by_status'] : [];
+    $canApply = !empty($preview['can_apply']);
+    $rows = [];
+    foreach ($counts as $status => $count) {
+      $rows[] = [$status, $count];
+    }
+    $build = [
+      '#type' => 'details',
+      '#title' => $this->t('Dispatch preview'),
+      '#open' => TRUE,
+    ];
+    $build['summary'] = [
+      '#markup' => '<p>' . ($canApply
+        ? $this->t('Target accepts this package. Counts by status below; click <strong>Confirm send</strong> to commit.')
+        : '<strong style="color:#c00">' . $this->t('Target REFUSES this package — preflight or validation failed. See findings below.') . '</strong>') . '</p>',
+    ];
+    if ($rows !== []) {
+      $build['counts'] = [
+        '#type' => 'table',
+        '#header' => [$this->t('Status'), $this->t('Count')],
+        '#rows' => $rows,
+      ];
+    }
+    $findings = $preview['preflight']['findings'] ?? [];
+    if (is_array($findings) && $findings !== []) {
+      $build['findings'] = [
+        '#type' => 'table',
+        '#header' => [$this->t('Severity'), $this->t('Code'), $this->t('Message')],
+        '#rows' => array_map(
+          static fn (array $f) => [
+            $f['severity'] ?? '?',
+            $f['code'] ?? '?',
+            $f['message'] ?? '',
+          ],
+          $findings,
+        ),
+      ];
+    }
+    $validationErrors = $preview['validation']['errors'] ?? [];
+    if (is_array($validationErrors) && $validationErrors !== []) {
+      $build['validation_errors'] = [
+        '#markup' => '<p><strong>' . $this->t('Validation errors:') . '</strong></p><ul><li>' . implode('</li><li>', array_map('htmlspecialchars', $validationErrors)) . '</li></ul>',
+      ];
+    }
+    return $build;
+  }
+
+  /**
    * {@inheritdoc}
    */
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     $entityType = (string) $form_state->get('entity_type');
     $uuid = (string) $form_state->get('uuid');
-    $destinationId = (string) $form_state->getValue('destination_id', '');
-    $note = (string) $form_state->getValue('note', '');
+    // Confirm-send (step 2) uses the values stashed when Preview ran;
+    // initial Send (step 1) uses whatever's on the form right now.
+    $previewDest = (string) $form_state->get('preview_destination_id', '');
+    $previewNote = (string) $form_state->get('preview_note', '');
+    if ($previewDest !== '') {
+      $destinationId = $previewDest;
+      $note = $previewNote;
+    }
+    else {
+      $destinationId = (string) $form_state->getValue('destination_id', '');
+      $note = (string) $form_state->getValue('note', '');
+    }
 
     try {
       $result = $this->dispatcher->dispatch(

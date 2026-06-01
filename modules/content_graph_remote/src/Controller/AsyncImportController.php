@@ -8,7 +8,9 @@ use Drupal\content_graph\Import\Async\ImportJob;
 use Drupal\content_graph\Import\Async\ImportJobDispatcherInterface;
 use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
+use Drupal\content_graph\Import\ImportPlannerInterface;
 use Drupal\content_graph\Messaging\ImportPackageReceivedMessage;
+use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
@@ -85,6 +87,8 @@ final class AsyncImportController implements ContainerInjectionInterface {
     private readonly FileSystemInterface $fileSystem,
     private readonly AccountInterface $currentUser,
     private readonly LoggerChannelFactoryInterface $loggerFactory,
+    private readonly ImportPlannerInterface $importPlanner,
+    private readonly PackageReaderInterface $packageReader,
   ) {
   }
 
@@ -100,6 +104,8 @@ final class AsyncImportController implements ContainerInjectionInterface {
       $container->get('file_system'),
       $container->get('current_user'),
       $container->get('logger.factory'),
+      $container->get(ImportPlannerInterface::class),
+      $container->get(PackageReaderInterface::class),
     );
   }
 
@@ -252,6 +258,107 @@ final class AsyncImportController implements ContainerInjectionInterface {
     }
 
     return new JsonResponse($this->postSuccessPayload($job, $request), 202);
+  }
+
+  /**
+   * POST: receive a package, run the planner in dry-run, return the
+   * plan WITHOUT queueing.
+   *
+   * Same auth + replay protection + sha verification as `receive()`,
+   * same multipart shape. The difference: after persisting to a temp
+   * path under private://, we open the package, run the planner, and
+   * delete the file. Nothing reaches the queue and the dispatch log
+   * stays untouched.
+   *
+   * Returns the plan's summary (counts by status, preflight findings,
+   * validation errors). The caller — typically a Send-to-remote
+   * confirmation form on the source — renders the result so the
+   * editor can decide whether to commit.
+   *
+   * Auth / replay / sha checks duplicate receive() inline rather than
+   * extracting a shared helper; the duplication is shorter than the
+   * helper-with-7-out-params would be, and keeps the two endpoints
+   * independently auditable. If the auth flow diverges between them
+   * later, splitting helps; merging now would couple them.
+   */
+  public function preview(Request $request): JsonResponse {
+    $uploadedFile = $request->files->get('package');
+    if ($uploadedFile === NULL || !$uploadedFile->isValid()) {
+      return $this->errorResponse(400, 'missing_package', 'Missing or invalid "package" multipart field.');
+    }
+    $packageSha256 = (string) $request->request->get('package_sha256', '');
+    if (!preg_match('/^[a-f0-9]{64}$/', $packageSha256)) {
+      return $this->errorResponse(400, 'invalid_sha256', 'package_sha256 must be 64 lowercase hex characters.');
+    }
+    $timestampRaw = $request->request->get('request_timestamp');
+    if ($timestampRaw === NULL || !ctype_digit((string) $timestampRaw)) {
+      return $this->errorResponse(400, 'missing_timestamp', 'request_timestamp must be a Unix epoch integer.');
+    }
+    $skew = abs($this->time->getCurrentTime() - (int) $timestampRaw);
+    if ($skew > self::REPLAY_WINDOW_SECONDS) {
+      return $this->errorResponse(422, 'replay_window_exceeded', sprintf(
+        'request_timestamp outside the +/- %d second window (skew: %d).',
+        self::REPLAY_WINDOW_SECONDS,
+        $skew,
+      ));
+    }
+
+    $packagingDir = self::PACKAGE_DIRECTORY;
+    if (!$this->fileSystem->prepareDirectory(
+      $packagingDir,
+      FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
+    )) {
+      return $this->errorResponse(503, 'private_filesystem_unavailable', 'Target site\'s private filesystem is not writable.');
+    }
+    $previewUuid = $this->uuidGenerator->generate();
+    $packageUri = self::PACKAGE_DIRECTORY . '/preview-' . $previewUuid . '.zip';
+    $packagePath = $this->fileSystem->realpath($packageUri);
+    if ($packagePath === FALSE) {
+      $dirPath = $this->fileSystem->realpath(self::PACKAGE_DIRECTORY);
+      if ($dirPath === FALSE) {
+        return $this->errorResponse(503, 'private_filesystem_unavailable', 'Could not resolve private filesystem path.');
+      }
+      $packagePath = $dirPath . '/preview-' . $previewUuid . '.zip';
+    }
+    try {
+      $uploadedFile->move(dirname($packagePath), basename($packagePath));
+    }
+    catch (\Throwable $e) {
+      return $this->errorResponse(500, 'storage_failed', 'Failed to persist the uploaded package.');
+    }
+    $actualSha = hash_file('sha256', $packagePath);
+    if (!hash_equals($packageSha256, $actualSha)) {
+      @unlink($packagePath);
+      return $this->errorResponse(422, 'sha256_mismatch', 'Computed sha256 of the upload does not match package_sha256.');
+    }
+
+    try {
+      $plan = $this->importPlanner->plan($packagePath);
+    }
+    catch (\Throwable $e) {
+      @unlink($packagePath);
+      $this->loggerFactory->get('content_graph_remote')->warning('Preview planner failed: @msg', ['@msg' => $e->getMessage()]);
+      return $this->errorResponse(500, 'planner_failed', 'Planner failed to evaluate the package.');
+    }
+    @unlink($packagePath);
+
+    return new JsonResponse([
+      'package_uuid' => $plan->packageUuid,
+      'validation' => $plan->validation,
+      'preflight' => $plan->preflight,
+      'counts_by_status' => $plan->countsByStatus(),
+      'can_apply' => $plan->canApply(),
+      'items' => array_map(
+        static fn ($item) => [
+          'entity_type' => $item->entityType,
+          'uuid' => $item->uuid,
+          'bundle' => $item->bundle,
+          'status' => $item->status->value,
+          'reason' => $item->reason,
+        ],
+        $plan->items,
+      ),
+    ], 200);
   }
 
   /**

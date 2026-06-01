@@ -33,6 +33,55 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
   /**
    * {@inheritdoc}
    */
+  public function previewAsync(
+    string $packagePath,
+    string $remoteBaseUrl,
+    string $username,
+    string $password,
+    float $timeoutSeconds = 600.0,
+  ): array {
+    if (!is_file($packagePath)) {
+      throw new \InvalidArgumentException(sprintf('Package not found at %s.', $packagePath));
+    }
+    $url = rtrim($remoteBaseUrl, '/') . '/content-graph/import-preview';
+    $sha256 = hash_file('sha256', $packagePath);
+    $stream = Utils::tryFopen($packagePath, 'r');
+    $multipart = [
+      ['name' => 'package', 'contents' => $stream, 'filename' => basename($packagePath)],
+      ['name' => 'package_sha256', 'contents' => $sha256],
+      ['name' => 'request_timestamp', 'contents' => (string) time()],
+    ];
+    try {
+      $response = $this->httpClient->request('POST', $url, [
+        'auth' => [$username, $password],
+        'multipart' => $multipart,
+        'timeout' => $timeoutSeconds,
+        'http_errors' => FALSE,
+        'headers' => ['Accept' => 'application/json'],
+      ]);
+    }
+    catch (GuzzleException $e) {
+      throw new \RuntimeException(sprintf('Preview push to %s failed at transport level: %s', $url, $e->getMessage()), 0, $e);
+    }
+    $status = $response->getStatusCode();
+    $body = $this->decodeJson((string) $response->getBody(), $url);
+    if ($status !== 200) {
+      $error = is_array($body) ? ($body['error'] ?? 'unknown') : 'unknown';
+      $message = is_array($body) ? ($body['message'] ?? '') : '';
+      throw new \RuntimeException(sprintf(
+        'Preview push to %s rejected (HTTP %d, error=%s): %s',
+        $url,
+        $status,
+        $error,
+        $message,
+      ));
+    }
+    return $body;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function postAsync(
     string $packagePath,
     string $remoteBaseUrl,
