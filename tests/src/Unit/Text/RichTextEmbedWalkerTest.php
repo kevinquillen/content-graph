@@ -1,0 +1,176 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\content_graph\Unit\Text;
+
+use Drupal\content_graph\Text\RichTextEmbedWalker;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Unit tests for the rich-text embed walker.
+ *
+ * Walker is stateless and pure — no Drupal bootstrap. Tests cover:
+ * canonical drupal-media + drupal-entity tag extraction, both
+ * self-closing and container forms, attribute order independence,
+ * quote-style variation, dedup, prefix-only fast path, malformed
+ * markup tolerance, mixed embed types in one text.
+ */
+#[Group('content_graph')]
+final class RichTextEmbedWalkerTest extends TestCase {
+
+  private RichTextEmbedWalker $walker;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    $this->walker = new RichTextEmbedWalker();
+  }
+
+  public function testEmptyHtmlYieldsEmptyOutput(): void {
+    $this->assertSame([], $this->walker->extractEmbeds(''));
+  }
+
+  public function testPlainHtmlYieldsEmptyOutput(): void {
+    $html = '<p>Just text. No embeds. <strong>Bold!</strong></p>';
+    $this->assertSame([], $this->walker->extractEmbeds($html));
+  }
+
+  /**
+   * Canonical container-form drupal-media embed.
+   */
+  public function testExtractsContainerFormDrupalMedia(): void {
+    $html = '<p>Before</p><drupal-media data-entity-type="media" data-entity-uuid="aaaaaaaa-1111-2222-3333-444444444444" data-align="left"></drupal-media><p>After</p>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('media', $result[0]['entity_type']);
+    $this->assertSame('aaaaaaaa-1111-2222-3333-444444444444', $result[0]['uuid']);
+  }
+
+  /**
+   * Self-closing form is equally valid HTML.
+   */
+  public function testExtractsSelfClosingDrupalMedia(): void {
+    $html = '<drupal-media data-entity-type="media" data-entity-uuid="bbbbbbbb-1111-2222-3333-444444444444" />';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('bbbbbbbb-1111-2222-3333-444444444444', $result[0]['uuid']);
+  }
+
+  /**
+   * drupal-entity tag (older entity_embed contrib module) works too.
+   */
+  public function testExtractsDrupalEntityTag(): void {
+    $html = '<drupal-entity data-entity-type="node" data-entity-uuid="cccccccc-1111-2222-3333-444444444444"></drupal-entity>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('node', $result[0]['entity_type']);
+    $this->assertSame('cccccccc-1111-2222-3333-444444444444', $result[0]['uuid']);
+  }
+
+  /**
+   * Attribute order doesn't matter — the walker reads each
+   * attribute independently from the tag's attribute block.
+   */
+  public function testAttributeOrderIsIrrelevant(): void {
+    $html1 = '<drupal-media data-entity-uuid="dddddddd-1111-2222-3333-444444444444" data-entity-type="media"></drupal-media>';
+    $html2 = '<drupal-media data-align="center" data-entity-type="media" data-caption="hello" data-entity-uuid="dddddddd-1111-2222-3333-444444444444"></drupal-media>';
+    foreach ([$html1, $html2] as $variant) {
+      $r = $this->walker->extractEmbeds($variant);
+      $this->assertCount(1, $r);
+      $this->assertSame('media', $r[0]['entity_type']);
+      $this->assertSame('dddddddd-1111-2222-3333-444444444444', $r[0]['uuid']);
+    }
+  }
+
+  /**
+   * Single quotes around values are tolerated (rare but possible
+   * when content is pasted from non-Drupal editors).
+   */
+  public function testSingleQuotedAttributesAreAccepted(): void {
+    $html = "<drupal-media data-entity-type='media' data-entity-uuid='eeeeeeee-1111-2222-3333-444444444444'></drupal-media>";
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('eeeeeeee-1111-2222-3333-444444444444', $result[0]['uuid']);
+  }
+
+  /**
+   * Multiple embeds in one text all surface.
+   */
+  public function testExtractsMultipleEmbedsFromOneText(): void {
+    $html = '<p>Hero</p><drupal-media data-entity-type="media" data-entity-uuid="aaaa1111-1111-2222-3333-444444444444"></drupal-media><p>Body</p><drupal-media data-entity-type="media" data-entity-uuid="bbbb2222-1111-2222-3333-444444444444"></drupal-media><drupal-entity data-entity-type="node" data-entity-uuid="cccc3333-1111-2222-3333-444444444444"></drupal-entity>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(3, $result);
+    $uuids = array_column($result, 'uuid');
+    $this->assertContains('aaaa1111-1111-2222-3333-444444444444', $uuids);
+    $this->assertContains('bbbb2222-1111-2222-3333-444444444444', $uuids);
+    $this->assertContains('cccc3333-1111-2222-3333-444444444444', $uuids);
+  }
+
+  /**
+   * Same UUID referenced multiple times collapses to one tuple.
+   */
+  public function testRepeatedEmbedsOfSameUuidDeduplicate(): void {
+    $tag = '<drupal-media data-entity-type="media" data-entity-uuid="same-uuid-1111-2222-3333-444444444444"></drupal-media>';
+    $html = $tag . $tag . $tag;
+    $this->assertCount(1, $this->walker->extractEmbeds($html));
+  }
+
+  /**
+   * Tag missing required attributes is silently skipped.
+   *
+   * A tag with no data-entity-uuid can't be resolved; emitting it
+   * as a reference would clutter the closure walker with broken
+   * targets.
+   */
+  public function testTagMissingRequiredAttributesIsSkipped(): void {
+    $html = '<drupal-media data-entity-type="media" data-align="left"></drupal-media>';
+    $this->assertSame([], $this->walker->extractEmbeds($html));
+    $html2 = '<drupal-media data-entity-uuid="ffffffff-1111-2222-3333-444444444444"></drupal-media>';
+    $this->assertSame([], $this->walker->extractEmbeds($html2));
+  }
+
+  /**
+   * Surrounding markup that looks-ish like embed text doesn't
+   * trigger false positives.
+   *
+   * Pre-filter on `drupal-` substring skips most plain HTML
+   * cheaply. The regex itself is anchored to the actual tag form.
+   */
+  public function testMentionsOfDrupalInPlainTextDontFalsePositive(): void {
+    $html = '<p>I love Drupal CMS. Some say drupal-media is cool but this is just text.</p>';
+    $this->assertSame([], $this->walker->extractEmbeds($html));
+  }
+
+  /**
+   * UUID values are lowercased for consistency with the rest of
+   * the closure-walker's identity contract.
+   *
+   * Drupal stores UUIDs lowercase but content pasted from external
+   * sources sometimes has uppercase letters. Normalize so dedup
+   * works correctly.
+   */
+  public function testUuidsAreLowercased(): void {
+    $html = '<drupal-media data-entity-type="media" data-entity-uuid="AAAA1111-2222-3333-4444-555555555555"></drupal-media>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('aaaa1111-2222-3333-4444-555555555555', $result[0]['uuid']);
+  }
+
+  /**
+   * Tags inside attribute values (uncommon but possible) don't
+   * confuse the parser.
+   *
+   * E.g. someone's caption text might contain an angle bracket;
+   * the regex needs to terminate cleanly at the actual tag close.
+   */
+  public function testEmbedAttributeValueContainingAngleBracketDoesntBreakParser(): void {
+    $html = '<drupal-media data-entity-type="media" data-entity-uuid="11111111-2222-3333-4444-555555555555" data-caption="Width &lt; 100px"></drupal-media>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+  }
+
+}

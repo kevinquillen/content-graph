@@ -7,6 +7,7 @@ namespace Drupal\content_graph_site_studio\Plugin\ContentGraphProvider;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\Plugin\ContentGraphProvider\DefaultEntityProvider;
+use Drupal\content_graph\Text\RichTextEmbedWalkerInterface;
 use Drupal\content_graph_site_studio\Json\CohesionJsonReferenceWalker;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -102,6 +103,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
     ContentEntitySerializerInterface $packageSerializer,
     private readonly CohesionJsonReferenceWalker $referenceWalker,
     private readonly LoggerChannelInterface $logger,
+    ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
   ) {
     parent::__construct(
       $configuration,
@@ -109,6 +111,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
       $plugin_definition,
       $entityTypeManager,
       $packageSerializer,
+      $richTextEmbedWalker,
     );
   }
 
@@ -124,6 +127,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
       $container->get(ContentEntitySerializerInterface::class),
       $container->get('content_graph_site_studio.json_reference_walker'),
       $container->get('logger.factory')->get('content_graph_site_studio'),
+      $container->get(RichTextEmbedWalkerInterface::class),
     );
   }
 

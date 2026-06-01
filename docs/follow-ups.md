@@ -285,6 +285,41 @@ The pattern is now well-established across three submodules
 (LB, Paragraphs, Site Studio). Canvas should be ~800-1000 lines
 total once we have ground truth.
 
+### 2.2.6 Generic RichTextEmbedWalker ✓ DONE
+
+Shipped on `feat/rich-text-embed-walker` (replaces task #76).
+Cross-cutting walker in main `content_graph` module that
+discovers `<drupal-media>` and `<drupal-entity>` HTML embeds in
+rich-text values.
+
+`RichTextEmbedWalker` (+ Interface):
+- Regex-based extraction; handles container and self-closing
+  tag forms, single/double/unquoted attributes, attribute
+  order variance
+- Deduplicates by (entity_type, uuid)
+- Lowercases UUIDs for consistency with the rest of the
+  closure walker's identity contract
+- Cheap prefix-only pre-filter (`drupal-` substring check)
+  short-circuits the regex on plain HTML
+
+Integration in `DefaultEntityProvider`:
+- Added as optional constructor arg (`?RichTextEmbedWalkerInterface`,
+  default NULL) to keep out-of-tree subclasses backward-compatible
+- `discoverEdges()` walks `text` / `text_long` / `text_with_summary`
+  / `string_long` fields when the walker is present
+- Surfaces edges with `edge_kind: rich_text_embed`, distinct
+  `delta` per embed (item_delta * 1000 + per-item offset) so
+  multiple embeds in one field item don't collide
+
+UUIDs are native to the tag — no rewriting needed in either
+direction. Cross-site portability is solved by Drupal's choice
+to use UUIDs in `data-entity-uuid`. This walker is structurally
+simpler than the others (Site Studio's regex shapes, Canvas's
+schema-driven walking) because it doesn't need to translate
+target_id ↔ target_uuid.
+
+Coverage: 13 unit tests + 4 kernel tests / 41 assertions.
+
 ### 2.3 Real-site validation of the async pipeline
 
 Now that the pipeline is feature-complete, exercise it end-to-end
