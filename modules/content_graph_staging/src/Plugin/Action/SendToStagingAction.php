@@ -32,7 +32,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 #[Action(
   id: 'content_graph_staging_send',
   label: new TranslatableMarkup('Send to Staging'),
-  type: 'node',
+  action_label: new TranslatableMarkup('Send to Staging'),
+  deriver: \Drupal\content_graph_staging\Plugin\Action\Derivative\SendToStagingDeriver::class,
 )]
 final class SendToStagingAction extends ConfigurableActionBase implements ContainerFactoryPluginInterface {
 

@@ -7,9 +7,9 @@
 
 declare(strict_types=1);
 
+use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Url;
-use Drupal\node\NodeInterface;
 
 /**
  * Implements hook_entity_operation().
@@ -23,7 +23,11 @@ use Drupal\node\NodeInterface;
  * extended past node-only.
  */
 function content_graph_staging_entity_operation(EntityInterface $entity): array {
-  if (!$entity instanceof NodeInterface) {
+  // Any content entity with a uuid is dispatchable — the package
+  // builder doesn't care about bundle/type, just that the closure
+  // walker can find references. Config entities ship via drush cim,
+  // not this pipeline.
+  if (!$entity instanceof ContentEntityInterface || $entity->uuid() === NULL) {
     return [];
   }
   if (!\Drupal::currentUser()->hasPermission('send content graph to staging')) {
