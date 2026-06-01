@@ -15,6 +15,30 @@ use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 final class StubPackageBuilder implements ContentPackageBuilderInterface {
 
   /**
+   * @var list<array{entity_type: string, uuid: string, reason: string}>
+   */
+  private array $nextSkipped = [];
+
+  /**
+   * @var list<string>
+   */
+  private array $nextWarnings = [];
+
+  /**
+   * @param list<array{entity_type: string, uuid: string, reason: string}> $skipped
+   */
+  public function setNextSkipped(array $skipped): void {
+    $this->nextSkipped = $skipped;
+  }
+
+  /**
+   * @param list<string> $warnings
+   */
+  public function setNextWarnings(array $warnings): void {
+    $this->nextWarnings = $warnings;
+  }
+
+  /**
    * {@inheritdoc}
    */
   public function build(
@@ -25,12 +49,16 @@ final class StubPackageBuilder implements ContentPackageBuilderInterface {
     ?callable $progress = NULL,
   ): array {
     file_put_contents($outputPath, "PK\x03\x04");
+    $skipped = $this->nextSkipped;
+    $warnings = $this->nextWarnings;
+    $this->nextSkipped = [];
+    $this->nextWarnings = [];
     return [
       'package_uuid' => 'pkg-uuid-stub',
       'output_path' => $outputPath,
       'counts' => ['entities' => count($roots), 'edges' => 0, 'assets' => 0],
-      'warnings' => [],
-      'skipped' => [],
+      'warnings' => $warnings,
+      'skipped' => $skipped,
     ];
   }
 

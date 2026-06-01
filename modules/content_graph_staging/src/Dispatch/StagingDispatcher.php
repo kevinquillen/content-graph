@@ -140,8 +140,26 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     try {
       $report = $this->builder->build($roots, $packagePath, $operatorUuid, []);
       $packageUuid = (string) ($report['package_uuid'] ?? '');
-      $warnings = $report['warnings'] ?? [];
+      $warnings = is_array($report['warnings'] ?? NULL) ? $report['warnings'] : [];
+      $skipped = is_array($report['skipped'] ?? NULL) ? $report['skipped'] : [];
       $bytes = is_file($packagePath) ? (int) filesize($packagePath) : 0;
+      // Visibility: when the builder skipped roots or emitted
+      // warnings, the dispatch still proceeds (a partial package is
+      // often the operator's intent — "ship what you can"), but log
+      // both so the issue surfaces in dblog rather than disappearing.
+      if ($skipped !== []) {
+        $this->logger->warning('Build for %dest skipped %count root(s): %list', [
+          '%dest' => $destinationId,
+          '%count' => count($skipped),
+          '%list' => $this->summarizeSkipped($skipped),
+        ]);
+      }
+      foreach ($warnings as $w) {
+        $this->logger->notice('Build warning for %dest: %msg', [
+          '%dest' => $destinationId,
+          '%msg' => is_string($w) ? $w : json_encode($w),
+        ]);
+      }
     }
     catch (\Throwable $e) {
       $this->safeUnlink($packagePath);
@@ -223,7 +241,28 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       bytesUploaded: $bytes,
       statusToken: $statusToken !== '' ? $statusToken : NULL,
       statusUrl: $statusUrl !== '' ? $statusUrl : NULL,
+      skippedCount: count($skipped),
     );
+  }
+
+  /**
+   * One-line description of the first few skipped entries for the log.
+   *
+   * @param list<array{entity_type: string, uuid: string, reason: string}> $skipped
+   */
+  private function summarizeSkipped(array $skipped): string {
+    $first = array_slice($skipped, 0, 5);
+    $parts = array_map(
+      static fn (array $s) => sprintf(
+        '%s/%s (%s)',
+        $s['entity_type'] ?? '?',
+        $s['uuid'] ?? '?',
+        $s['reason'] ?? 'unknown',
+      ),
+      $first,
+    );
+    $tail = count($skipped) > 5 ? sprintf(' +%d more', count($skipped) - 5) : '';
+    return implode(', ', $parts) . $tail;
   }
 
   /**

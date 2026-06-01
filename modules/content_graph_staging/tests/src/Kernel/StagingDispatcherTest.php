@@ -239,6 +239,27 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertStringContainsString('REDACTED', (string) $result->error);
   }
 
+  public function testSkippedCountIsSurfacedOnSuccess(): void {
+    $this->stubRemoteClient()->setNextResponse([
+      'job_uuid' => 'job-skip',
+      'status_token' => 't',
+      'status_url' => 'https://staging.example.com/x',
+    ]);
+    /** @var StubPackageBuilder $builder */
+    $builder = $this->container->get(ContentPackageBuilderInterface::class);
+    $builder->setNextSkipped([
+      ['entity_type' => 'node', 'uuid' => 'a', 'reason' => 'missing_field'],
+      ['entity_type' => 'node', 'uuid' => 'b', 'reason' => 'no_access'],
+    ]);
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+    );
+    $this->assertTrue($result->isSuccess());
+    $this->assertSame(2, $result->skippedCount);
+  }
+
   public function testProtectedDestinationRequiresPermission(): void {
     StagingDestination::create([
       'id' => 'staging_prod',

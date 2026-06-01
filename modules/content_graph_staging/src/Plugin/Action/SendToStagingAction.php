@@ -180,6 +180,12 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
         '@pkg' => $result->packageUuid,
       ],
     ));
+    if ($result->skippedCount > 0) {
+      $this->messengerService->addWarning($this->t(
+        '@count root(s) were skipped during the build and did not ship — see dblog for details.',
+        ['@count' => $result->skippedCount],
+      ));
+    }
   }
 
   /**
