@@ -13,7 +13,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * One-entity Send to Staging form.
+ * One-entity Send to remote form.
  *
  * Reached from the per-entity operation link. Shows the destination
  * picker + note field; on submit, dispatches the single entity
@@ -57,7 +57,7 @@ final class SendEntityForm extends FormBase {
     $destinations = $this->loadDestinationOptions();
 
     $form['summary'] = [
-      '#markup' => '<p>' . $this->t('Send <strong>@label</strong> (@type) and its closure to a staging destination.', [
+      '#markup' => '<p>' . $this->t('Send <strong>@label</strong> (@type) and its closure to a remote destination.', [
         '@label' => $entity->label(),
         '@type' => $entity->getEntityTypeId(),
       ]) . '</p>',
@@ -65,7 +65,7 @@ final class SendEntityForm extends FormBase {
 
     if ($destinations === []) {
       $form['no_destinations'] = [
-        '#markup' => '<p>' . $this->t('No staging destinations are configured. <a href=":url">Add one</a> first.', [
+        '#markup' => '<p>' . $this->t('No remote destinations are configured. <a href=":url">Add one</a> first.', [
           ':url' => Url::fromRoute('entity.staging_destination.collection')->toString(),
         ]) . '</p>',
       ];
@@ -122,7 +122,7 @@ final class SendEntityForm extends FormBase {
       );
     }
     catch (\InvalidArgumentException | \RuntimeException $e) {
-      $this->messenger()->addError($this->t('Send to staging failed before push: @msg', ['@msg' => $e->getMessage()]));
+      $this->messenger()->addError($this->t('Send to remote failed before push: @msg', ['@msg' => $e->getMessage()]));
       return;
     }
 

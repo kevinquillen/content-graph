@@ -28,7 +28,7 @@ final class StagingDestinationForm extends EntityForm {
       '#title' => $this->t('Label'),
       '#default_value' => $entity->label() ?? '',
       '#required' => TRUE,
-      '#description' => $this->t('Shown to editors in the destination picker. e.g. "Acme staging".'),
+      '#description' => $this->t('Shown to editors in the destination picker. e.g. "Production", "Acme staging", "QA".'),
     ];
 
     $form['id'] = [

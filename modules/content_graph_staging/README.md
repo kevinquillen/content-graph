@@ -1,8 +1,13 @@
-# Content Graph Staging
+# Content Graph Remote Dispatch
 
-Source-side affordances for pushing `content_graph` packages to staging
-environments — destinations, dispatcher, audit log, and a Send to
-Staging bulk action.
+Source-side affordances for pushing `content_graph` packages to remote
+destinations (staging, QA, peer production — anywhere a content_graph
+receiver lives). Provides remote destination config entities, a
+dispatcher service, an audit log, and a Send-to-remote bulk action.
+
+> The module's machine name is `content_graph_staging` for historical
+> reasons. User-facing labels are destination-neutral; nothing in this
+> pipeline assumes the receiver is a non-production environment.
 
 ## Mental model
 
@@ -94,7 +99,7 @@ the `file` provider (reads from a path outside the repo).
 The dispatcher also verifies the current user has `view`-access to
 each root entity before serializing. Editors with `send content
 graph to staging` but restricted view-access (e.g. department-
-scoped roles) cannot exfiltrate hidden content via Send to Staging.
+scoped roles) cannot exfiltrate hidden content via Send to remote.
 
 ## Sensitive field handling
 
@@ -115,7 +120,7 @@ secrets. See the class docblock for details.
 
 ### Bulk action
 
-`/admin/content` → tick rows → "Send to Staging" → Apply.
+`/admin/content` → tick rows → "Send to a remote destination" → Apply.
 
 Drupal shows the action's configuration form: destination picker
 plus an optional note (forwarded to the remote import job listing).
@@ -128,11 +133,11 @@ rows reference them.
 
 ### Per-entity operation
 
-Every content entity's operations menu carries a "Send to staging"
-link (for users with the send permission). Works for nodes, media,
-taxonomy terms, users, paragraphs — any content entity type with
-UUIDs. Routes to a confirm form with destination picker + note,
-dispatches one entity.
+Every content entity's operations menu carries a "Send to a remote
+destination" link (for users with the send permission). Works for
+nodes, media, taxonomy terms, users, paragraphs — any content
+entity type with UUIDs. Routes to a confirm form with destination
+picker + note, dispatches one entity.
 
 ### Drush
 
