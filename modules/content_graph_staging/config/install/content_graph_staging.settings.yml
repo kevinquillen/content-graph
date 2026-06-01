@@ -1,0 +1,5 @@
+# Maximum size of a built outbound package, in bytes. 0 disables
+# the check. Default 500 MB — covers most realistic staging
+# payloads while catching accidental "select all 5000 rows"
+# dispatches before they tie up the queue.
+max_package_bytes: 524288000
