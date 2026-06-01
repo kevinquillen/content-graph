@@ -1,0 +1,48 @@
+<?php
+
+/**
+ * @file
+ * Hooks for content_graph_staging.
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\Core\Url;
+use Drupal\node\NodeInterface;
+
+/**
+ * Implements hook_entity_operation().
+ *
+ * Surfaces a "Send to staging" link on each node's operations menu
+ * (admin/content row, node-collection lists, etc.) for users with
+ * the send permission.
+ *
+ * Scoped to nodes for now — Send to Staging's first-class entity
+ * type. Other content entity types can be added when the action is
+ * extended past node-only.
+ */
+function content_graph_staging_entity_operation(EntityInterface $entity): array {
+  if (!$entity instanceof NodeInterface) {
+    return [];
+  }
+  /** @var \Drupal\Core\Session\AccountInterface $account */
+  $account = \Drupal::currentUser();
+  if (!$account->hasPermission('send content graph to staging')) {
+    return [];
+  }
+  return [
+    'content_graph_staging_send' => [
+      'title' => t('Send to staging'),
+      'weight' => 100,
+      'url' => Url::fromRoute(
+        'content_graph_staging.send_entity',
+        [
+          'entity_type' => $entity->getEntityTypeId(),
+          'uuid' => (string) $entity->uuid(),
+        ],
+      ),
+    ],
+  ];
+}
