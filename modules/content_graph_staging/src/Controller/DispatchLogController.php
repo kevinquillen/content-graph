@@ -57,13 +57,24 @@ final class DispatchLogController extends ControllerBase {
           Url::fromRoute('content_graph_staging.dispatch_status', ['dispatch_id' => (int) $row['id']]),
         )->toRenderable()
         : ($jobUuid ?: '—');
+      $links = [];
       $rootsJson = (string) ($row['roots_json'] ?? '');
-      $retryCell = $rootsJson !== ''
-        ? Link::fromTextAndUrl(
+      if ($rootsJson !== '') {
+        $links[] = Link::fromTextAndUrl(
           new TranslatableMarkup('Retry'),
           Url::fromRoute('content_graph_staging.dispatch_retry', ['dispatch_id' => (int) $row['id']]),
-        )->toRenderable()
-        : '';
+        )->toRenderable();
+      }
+      // Cancel only makes sense when the remote actually received the
+      // job; failed dispatches and dispatches missing a token are
+      // not cancellable.
+      if ($jobUuid !== '' && $statusToken !== '' && ($row['status'] ?? '') === 'sent') {
+        $links[] = ['#markup' => ' | '];
+        $links[] = Link::fromTextAndUrl(
+          new TranslatableMarkup('Cancel'),
+          Url::fromRoute('content_graph_staging.dispatch_cancel', ['dispatch_id' => (int) $row['id']]),
+        )->toRenderable();
+      }
       $tableRows[] = [
         $this->dateFormatter->format((int) ($row['dispatched_at'] ?? 0), 'short'),
         $row['destination_id'] ?? '',
@@ -73,7 +84,7 @@ final class DispatchLogController extends ControllerBase {
         (int) ($row['root_count'] ?? 0),
         $this->formatBytes((int) ($row['bytes_uploaded'] ?? 0)),
         $row['error'] ? mb_strimwidth((string) $row['error'], 0, 80, '…') : '',
-        ['data' => $retryCell],
+        ['data' => $links],
       ];
     }
 

@@ -32,3 +32,12 @@ content_graph_staging.dispatch_retry:
   requirements:
     _permission: 'send content graph to staging'
     dispatch_id: '\d+'
+
+content_graph_staging.dispatch_cancel:
+  path: '/admin/content/content-graph/dispatches/{dispatch_id}/cancel'
+  defaults:
+    _form: 'Drupal\content_graph_staging\Form\CancelDispatchForm'
+    _title: 'Cancel remote job'
+  requirements:
+    _permission: 'send content graph to staging'
+    dispatch_id: '\d+'
