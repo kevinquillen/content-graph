@@ -1,0 +1,15 @@
+services:
+  content_graph_canvas.component_schema_reader:
+    class: Drupal\content_graph_canvas\Schema\CanvasComponentSchemaReader
+    arguments:
+      - '@entity_type.manager'
+  Drupal\content_graph_canvas\Schema\CanvasComponentSchemaReaderInterface: '@content_graph_canvas.component_schema_reader'
+
+  content_graph_canvas.rehydrator.component_tree:
+    class: Drupal\content_graph_canvas\Rehydrator\ComponentTreeFieldRehydrator
+    arguments:
+      - '@content_graph.import.entity_matcher'
+      - '@content_graph_canvas.component_schema_reader'
+      - '@logger.factory'
+    tags:
+      - { name: content_graph.field_rehydrator }
