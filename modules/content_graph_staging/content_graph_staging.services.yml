@@ -1,0 +1,16 @@
+services:
+  logger.channel.content_graph_staging:
+    parent: logger.channel_base
+    arguments: ['content_graph_staging']
+
+  content_graph_staging.dispatcher:
+    class: Drupal\content_graph_staging\Dispatch\StagingDispatcher
+    arguments:
+      - '@content_graph.package.builder'
+      - '@content_graph.import.async.remote_client'
+      - '@key.repository'
+      - '@file_system'
+      - '@current_user'
+      - '@entity_type.manager'
+      - '@logger.channel.content_graph_staging'
+  Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface: '@content_graph_staging.dispatcher'
