@@ -20,6 +20,17 @@ content_graph_remote.import_async:
     no_cache: TRUE
     _auth: [basic_auth, cookie]
 
+content_graph_remote.import_preview:
+  path: '/content-graph/import-preview'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\AsyncImportController::preview'
+  methods: [POST]
+  requirements:
+    _permission: 'apply content graph imports'
+  options:
+    no_cache: TRUE
+    _auth: [basic_auth, cookie]
+
 # Status read uses the X-Content-Graph-Status-Token header for auth
 # rather than a Drupal session — callers (typically a remote source-
 # site cron) don't keep an interactive session. The route is

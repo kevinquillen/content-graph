@@ -19,6 +19,20 @@ final class StubAsyncRemoteImportClient implements AsyncRemoteImportClientInterf
 
   private ?\Throwable $nextException = NULL;
 
+  private ?array $nextPreviewResponse = NULL;
+
+  private ?\Throwable $nextPreviewException = NULL;
+
+  public function setNextPreviewResponse(array $response): void {
+    $this->nextPreviewResponse = $response;
+    $this->nextPreviewException = NULL;
+  }
+
+  public function setNextPreviewException(\Throwable $e): void {
+    $this->nextPreviewException = $e;
+    $this->nextPreviewResponse = NULL;
+  }
+
   public function setNextResponse(array $response): void {
     $this->nextResponse = $response;
     $this->nextException = NULL;
@@ -52,6 +66,29 @@ final class StubAsyncRemoteImportClient implements AsyncRemoteImportClientInterf
     }
     $response = $this->nextResponse;
     $this->nextResponse = NULL;
+    return $response;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function previewAsync(
+    string $packagePath,
+    string $remoteBaseUrl,
+    string $username,
+    string $password,
+    float $timeoutSeconds = 600.0,
+  ): array {
+    if ($this->nextPreviewException !== NULL) {
+      $e = $this->nextPreviewException;
+      $this->nextPreviewException = NULL;
+      throw $e;
+    }
+    if ($this->nextPreviewResponse === NULL) {
+      throw new \LogicException('StubAsyncRemoteImportClient: no preview response armed.');
+    }
+    $response = $this->nextPreviewResponse;
+    $this->nextPreviewResponse = NULL;
     return $response;
   }
 

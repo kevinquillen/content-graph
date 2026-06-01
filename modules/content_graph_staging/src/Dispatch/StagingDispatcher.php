@@ -121,6 +121,59 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
   }
 
   /**
+   * {@inheritdoc}
+   */
+  public function preview(
+    array $roots,
+    string $destinationId,
+    ?string $operatorUuid = NULL,
+  ): array {
+    $destination = StagingDestination::load($destinationId);
+    if ($destination === NULL) {
+      throw new \InvalidArgumentException(sprintf('StagingDestination "%s" not found.', $destinationId));
+    }
+    if ($destination->getBaseUrl() === '' || $destination->getAuthUsername() === '' || $destination->getKeyId() === '') {
+      throw new \InvalidArgumentException(sprintf('StagingDestination "%s" is incomplete.', $destinationId));
+    }
+    if ($destination->isProtected() && !$this->currentUser->hasPermission('dispatch to protected destinations')) {
+      throw new \InvalidArgumentException(sprintf(
+        'Preview denied: destination "%s" is protected.',
+        $destinationId,
+      ));
+    }
+    $password = $this->resolveKeyValue($destination->getKeyId());
+    if ($password === NULL || $password === '') {
+      throw new \RuntimeException(sprintf('Key "%s" resolved empty.', $destination->getKeyId()));
+    }
+    $this->assertRootAccess($roots);
+
+    $operatorUuid ??= $this->currentUserUuid();
+    $packagePath = $this->reserveTempPath();
+    try {
+      $this->builder->build($roots, $packagePath, $operatorUuid, []);
+      $bytes = is_file($packagePath) ? (int) filesize($packagePath) : 0;
+      $maxBytes = $this->maxPackageBytes();
+      if ($maxBytes > 0 && $bytes > $maxBytes) {
+        throw new \RuntimeException(sprintf(
+          'Package size %d bytes exceeds configured max_package_bytes %d.',
+          $bytes,
+          $maxBytes,
+        ));
+      }
+      return $this->remoteClient->previewAsync(
+        packagePath: $packagePath,
+        remoteBaseUrl: $destination->getBaseUrl(),
+        username: $destination->getAuthUsername(),
+        password: $password,
+        timeoutSeconds: (float) $destination->getTimeoutSeconds(),
+      );
+    }
+    finally {
+      $this->safeUnlink($packagePath);
+    }
+  }
+
+  /**
    * Builds the package and posts it, returning a DispatchResult.
    *
    * Split out so dispatch() can wrap a single log write around the

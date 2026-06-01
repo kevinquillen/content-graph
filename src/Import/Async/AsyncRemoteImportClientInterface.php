@@ -15,6 +15,33 @@ namespace Drupal\content_graph\Import\Async;
 interface AsyncRemoteImportClientInterface {
 
   /**
+   * POSTs a package to the remote's /content-graph/import-preview
+   * endpoint and returns the planner result.
+   *
+   * Preview mode runs validation + structural / content preflight +
+   * per-entity planning AGAINST the target site, then discards the
+   * package. Nothing reaches the queue; the dispatch log on the
+   * source side is unaffected; the target's import_job table is
+   * untouched.
+   *
+   * Returned shape: ['package_uuid' => ..., 'validation' => [...],
+   * 'preflight' => [...], 'counts_by_status' => [...],
+   * 'can_apply' => bool, 'items' => [...]] — verbatim what the
+   * remote's preview endpoint produced.
+   *
+   * @throws \RuntimeException
+   *   When the transport call fails or the remote responds with a
+   *   non-200 status.
+   */
+  public function previewAsync(
+    string $packagePath,
+    string $remoteBaseUrl,
+    string $username,
+    string $password,
+    float $timeoutSeconds = 600.0,
+  ): array;
+
+  /**
    * Streams a package to the remote's /content-graph/import-async endpoint.
    *
    * Returns the job ticket from the 202: job_uuid + status_token +
