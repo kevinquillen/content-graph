@@ -242,48 +242,77 @@ Reasons to switch to calling Cohesion's API later:
 Not currently a priority — the regex approach works for ECT's
 data shape and the trade-off is consciously chosen.
 
-### 2.2.5 Drupal Canvas provider
+### 2.2.5 Drupal Canvas provider ✓ DONE
 
-Same shape as Site Studio submodule. Waiting on a real Canvas
-site to inspect against. Owner has indicated they'll provide one
-soon.
+Shipped on `feat/canvas` against drupalcms 2.1 install. Three
+files:
 
-**Two motivations**:
+- `CanvasPageProvider` (priority 40) claims `canvas_page`
+  entities. Walks each component_tree item's `inputs` JSON,
+  consults the Component schema reader, rewrites local
+  target_ids to portable target_uuids on serialize, emits
+  edges for each reference.
+- `ComponentTreeFieldRehydrator` for the `component_tree` field
+  type. Reverse direction: translates each item's `inputs`
+  back to local target_ids via the EntityMatcher.
+- `CanvasComponentSchemaReader` (interface + implementation):
+  reads `Component` config entity's
+  `versioned_properties.active.settings.prop_field_definitions`
+  to learn which input props are entity_reference and to
+  which target_type. Cached per component_id within a
+  process.
 
-1. **Canvas→Canvas promotion.** Stage-to-prod content push for
-   sites built on Canvas. Same scenario as PTELS with Layout
-   Builder — content_graph handles the structure, Canvas
-   handles the rendering on the target.
-2. **Consistent graphing.** Without a Canvas provider, Canvas-
-   built nodes appear in the projection (via the default node
-   provider) but their **internal references aren't discovered
-   by the closure walker**. Result: a Canvas node exports
-   successfully but ships missing whatever Canvas references
-   inside it. Same silent breakage that Site Studio had before
-   its provider existed, Paragraphs had before its provider
-   existed, LB had before its provider existed. The default
-   provider stops at the node boundary; the Canvas provider
-   teaches the walker about Canvas's storage shape.
+8 unit tests / 26 assertions cover the rehydrator's eight
+behavioral paths (happy path, multi-value, missing Component
+config, unresolvable UUID, non-reference props, malformed JSON,
+empty inputs).
 
-**Build plan when site is available**:
+Canvas was structurally cleaner to support than Site Studio
+because:
 
-1. Inspect a representative NID via drush (same as
-   energize-ct-redesign node 36 inspection for Site Studio).
-   Identify: what entity type holds the Canvas data, what field
-   type the host uses to reference it, what reference patterns
-   live inside, what derived fields can be stripped.
-2. Scaffold `content_graph_canvas` submodule mirroring the
-   site_studio shape.
-3. Provider plugin claiming the Canvas storage entity, with
-   `discoverEdges()` walking Canvas's internal references.
-4. Field rehydrator if Canvas uses a custom ERR-style field
-   type (likely; same pattern as Cohesion's
-   `cohesion_entity_reference_revisions`).
-5. Unit tests + real-site validation.
+- Tree is normalized into field items, not stuffed in one JSON
+  blob → no regex walking needed
+- Component config declares prop schemas explicitly via
+  field_type + field_storage_settings → walker doesn't guess
+- One field type to rehydrate (`component_tree`) — fully
+  generic; future entity types adopting `component_tree` get
+  rehydration for free
 
-The pattern is now well-established across three submodules
-(LB, Paragraphs, Site Studio). Canvas should be ~800-1000 lines
-total once we have ground truth.
+Same deploy discipline as Site Studio: Component config must
+deploy via `drush cim` BEFORE pushing content. Without it, the
+schema reader returns empty maps and reference props apply
+unchanged (still in target_uuid shape), and components render
+broken until config catches up.
+
+Real-site validation against drupalcms 2.1 is the next step;
+the existing site-studio-validation-runbook gives the right
+template — needs a Canvas-specific version that exercises
+component versioning and rich text format references.
+
+#### Walker enhancement: inline drupal-media in rich text
+
+Canvas's `text_long` props store rich text with `<drupal-media
+data-entity-uuid="...">` inline embeds. The walker currently
+doesn't catch these; they'd silently fail to ship the
+referenced media. Add an HTML-tag walker to the provider when
+a customer site exercises this pattern.
+
+#### Walker enhancement: text_format references
+
+Each `text_long` value carries a `format` key (e.g.
+`canvas_html_block`). text_format is a config entity (deploys
+via cim), not currently surfaced as an edge. Diagnostic
+preflight could verify required text_formats exist on the
+target — same pattern as Site Studio's componentId preflight.
+
+#### Component versioning drift detection
+
+Canvas instances pin to a `component_version` xxh64 hash. The
+provider preserves the source's hash; if target's Component
+config has a different hash, Canvas's runtime behavior is its
+own concern. A diagnostic preflight could compare the
+hashes per-instance and warn on drift — same pattern as the
+Site Studio field-UUID drift item.
 
 ### 2.2.6 Generic RichTextEmbedWalker ✓ DONE
 
