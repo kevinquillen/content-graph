@@ -198,9 +198,24 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
    */
   private function loadDestinationOptions(): array {
     $storage = $this->entityTypeManager->getStorage('staging_destination');
+    $hasProtected = $this->currentUser->hasPermission('dispatch to protected destinations');
     $options = [];
     foreach ($storage->loadMultiple() as $id => $destination) {
-      $options[(string) $id] = (string) $destination->label();
+      // Hide destinations the user can't actually dispatch to — picking
+      // them would just fail at submit time, which is a worse UX than
+      // not seeing the option at all. Operators with both permissions
+      // see everything.
+      if ($destination->isProtected() && !$hasProtected) {
+        continue;
+      }
+      $label = (string) $destination->label();
+      if ($destination->isProtected()) {
+        $label .= ' [PROTECTED]';
+      }
+      if ($destination->isInsecureAllowed()) {
+        $label .= ' [INSECURE]';
+      }
+      $options[(string) $id] = $label;
     }
     asort($options);
     return $options;
