@@ -78,7 +78,11 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   public function testSuccessfulDispatchWritesSentLogRow(): void {
-    $this->stubRemoteClient()->setNextResponse(['job_uuid' => 'job-aaa']);
+    $this->stubRemoteClient()->setNextResponse([
+      'job_uuid' => 'job-aaa',
+      'status_token' => 'tok-aaa',
+      'status_url' => 'https://staging.example.com/content-graph/import-job/job-aaa',
+    ]);
 
     $dispatcher = $this->container->get(StagingDispatcherInterface::class);
     $result = $dispatcher->dispatch(
@@ -89,6 +93,7 @@ final class StagingDispatcherTest extends KernelTestBase {
 
     $this->assertTrue($result->isSuccess());
     $this->assertSame('job-aaa', $result->remoteJobUuid);
+    $this->assertSame('tok-aaa', $result->statusToken);
     $this->assertSame('pkg-uuid-stub', $result->packageUuid);
 
     $rows = $this->dispatchLog()->recent(5);
@@ -96,8 +101,12 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertSame('sent', $rows[0]['status']);
     $this->assertSame('staging_a', $rows[0]['destination_id']);
     $this->assertSame('job-aaa', $rows[0]['remote_job_uuid']);
+    $this->assertSame('tok-aaa', $rows[0]['status_token']);
     $this->assertSame(1, (int) $rows[0]['root_count']);
     $this->assertSame('first push', $rows[0]['note']);
+    $this->assertNotEmpty($rows[0]['roots_json']);
+    $decodedRoots = json_decode((string) $rows[0]['roots_json'], TRUE);
+    $this->assertSame([['entity_type' => 'node', 'uuid' => 'node-uuid-1']], $decodedRoots);
   }
 
   public function testTransportFailureWritesFailedLogRow(): void {
