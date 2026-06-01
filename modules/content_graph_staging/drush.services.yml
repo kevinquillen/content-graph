@@ -1,0 +1,8 @@
+services:
+  content_graph_staging.commands:
+    class: Drupal\content_graph_staging\Commands\StagingCommands
+    arguments:
+      - '@content_graph_staging.dispatcher'
+      - '@content_graph_staging.dispatch_log'
+    tags:
+      - { name: drush.command }
