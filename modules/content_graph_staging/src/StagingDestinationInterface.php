@@ -56,4 +56,15 @@ interface StagingDestinationInterface extends ConfigEntityInterface {
    */
   public function isInsecureAllowed(): bool;
 
+  /**
+   * Whether dispatching to this destination requires the additional
+   * `dispatch to protected destinations` permission.
+   *
+   * Defaults to FALSE. Operators flip this on for production-grade
+   * destinations to keep editors with the basic send permission from
+   * routing content there. The basic send permission is still
+   * required; this is layered on top.
+   */
+  public function isProtected(): bool;
+
 }

@@ -80,6 +80,27 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       throw new \InvalidArgumentException(sprintf('StagingDestination "%s" is incomplete (base_url / auth_username / key_id required).', $destinationId));
     }
 
+    // Protected destinations require the additional permission. We
+    // check BEFORE resolving the key so an unauthorized caller can't
+    // probe for which destinations have which keys configured by
+    // watching error message shapes.
+    if ($destination->isProtected() && !$this->currentUser->hasPermission('dispatch to protected destinations')) {
+      throw new \InvalidArgumentException(sprintf(
+        'Dispatch denied: destination "%s" is protected; the "dispatch to protected destinations" permission is required.',
+        $destinationId,
+      ));
+    }
+
+    // Loud-log every dispatch to an insecure destination so operators
+    // notice the persistent presence of an insecure config in the
+    // log feed. Goes to dblog at warning level.
+    if ($destination->isInsecureAllowed()) {
+      $this->logger->warning(
+        'Insecure dispatch: destination %dest is configured with insecure_allowed=TRUE. Traffic may travel without TLS verification.',
+        ['%dest' => $destinationId],
+      );
+    }
+
     $password = $this->resolveKeyValue($destination->getKeyId());
     if ($password === NULL || $password === '') {
       throw new \RuntimeException(sprintf('Key "%s" resolved to empty value — check Key module configuration.', $destination->getKeyId()));

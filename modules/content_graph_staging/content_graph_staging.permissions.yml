@@ -6,3 +6,7 @@ administer content graph staging:
 send content graph to staging:
   title: 'Send content to staging'
   description: 'Use the Send to Staging bulk action and per-node operation to dispatch packages to configured destinations.'
+
+dispatch to protected destinations:
+  title: 'Dispatch to protected destinations'
+  description: 'Required in addition to the basic send permission for any destination marked as protected (e.g. production environments). Restrict to release managers / senior editors.'

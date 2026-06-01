@@ -35,6 +35,7 @@ use Drupal\Core\StringTranslation\TranslatableMarkup;
     'key_id',
     'timeout_seconds',
     'insecure_allowed',
+    'protected',
   ],
   handlers: [
     'list_builder' => 'Drupal\content_graph_staging\StagingDestinationListBuilder',
@@ -99,6 +100,12 @@ final class StagingDestination extends ConfigEntityBase implements StagingDestin
   protected bool $insecure_allowed = FALSE;
 
   /**
+   * Whether this destination requires the protected-destinations
+   * permission to dispatch to.
+   */
+  protected bool $protected = FALSE;
+
+  /**
    * {@inheritdoc}
    */
   public function getBaseUrl(): string {
@@ -131,6 +138,13 @@ final class StagingDestination extends ConfigEntityBase implements StagingDestin
    */
   public function isInsecureAllowed(): bool {
     return $this->insecure_allowed;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function isProtected(): bool {
+    return $this->protected;
   }
 
 }

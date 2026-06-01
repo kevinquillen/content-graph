@@ -84,6 +84,13 @@ final class StagingDestinationForm extends EntityForm {
       '#description' => $this->t('Skip TLS verification. Only enable for trusted local environments. ADR 0002 §7 documents the security consequences.'),
     ];
 
+    $form['protected'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Protected destination'),
+      '#default_value' => $entity->isProtected(),
+      '#description' => $this->t('When enabled, dispatching to this destination requires the <em>dispatch to protected destinations</em> permission in addition to the basic send permission. Use for production-grade environments.'),
+    ];
+
     return $form;
   }
 
