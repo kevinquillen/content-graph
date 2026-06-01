@@ -138,6 +138,12 @@ final class SendEntityForm extends FormBase {
         '@job' => $result->remoteJobUuid,
         '@pkg' => $result->packageUuid,
       ]));
+      if ($result->skippedCount > 0) {
+        $this->messenger()->addWarning($this->t(
+          '@count root(s) were skipped during the build — see dblog for details.',
+          ['@count' => $result->skippedCount],
+        ));
+      }
     }
     $form_state->setRedirect('content_graph_staging.dispatch_log');
   }

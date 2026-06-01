@@ -33,6 +33,10 @@ final readonly class DispatchResult {
    *   calls. NULL on failure before the 202.
    * @param string|null $statusUrl
    *   Full status URL the remote echoed back. NULL on failure.
+   * @param int $skippedCount
+   *   Number of roots the builder skipped (missing fields, broken
+   *   refs, unsupported types). Operators should be told when this
+   *   is non-zero; the dispatch still went out but is partial.
    */
   public function __construct(
     public string $destinationId,
@@ -43,6 +47,7 @@ final readonly class DispatchResult {
     public int $bytesUploaded = 0,
     public ?string $statusToken = NULL,
     public ?string $statusUrl = NULL,
+    public int $skippedCount = 0,
   ) {
   }
 
