@@ -3,6 +3,13 @@ services:
     parent: logger.channel_base
     arguments: ['content_graph_staging']
 
+  content_graph_staging.dispatch_log:
+    class: Drupal\content_graph_staging\Dispatch\DispatchLog
+    arguments:
+      - '@database'
+      - '@datetime.time'
+  Drupal\content_graph_staging\Dispatch\DispatchLogInterface: '@content_graph_staging.dispatch_log'
+
   content_graph_staging.dispatcher:
     class: Drupal\content_graph_staging\Dispatch\StagingDispatcher
     arguments:
@@ -12,5 +19,6 @@ services:
       - '@file_system'
       - '@current_user'
       - '@entity_type.manager'
+      - '@content_graph_staging.dispatch_log'
       - '@logger.channel.content_graph_staging'
   Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface: '@content_graph_staging.dispatcher'

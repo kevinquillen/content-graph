@@ -47,6 +47,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     private FileSystemInterface $fileSystem,
     private AccountInterface $currentUser,
     private EntityTypeManagerInterface $entityTypeManager,
+    private DispatchLogInterface $dispatchLog,
     private LoggerChannelInterface $logger,
   ) {
   }
@@ -75,14 +76,30 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
 
     $operatorUuid ??= $this->currentUserUuid();
     $packagePath = $this->reserveTempPath();
+    $result = $this->runDispatch($destination, $roots, $password, $packagePath, $note, $operatorUuid);
+    $this->dispatchLog->record($result, (int) $this->currentUser->id(), count($roots), $note);
+    return $result;
+  }
 
+  /**
+   * Builds the package and posts it, returning a DispatchResult.
+   *
+   * Split out so dispatch() can wrap a single log write around the
+   * outcome regardless of which code path produced it.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   */
+  private function runDispatch(
+    StagingDestination $destination,
+    array $roots,
+    string $password,
+    string $packagePath,
+    ?string $note,
+    ?string $operatorUuid,
+  ): DispatchResult {
+    $destinationId = (string) $destination->id();
     try {
-      $report = $this->builder->build(
-        $roots,
-        $packagePath,
-        $operatorUuid,
-        [],
-      );
+      $report = $this->builder->build($roots, $packagePath, $operatorUuid, []);
       $packageUuid = (string) ($report['package_uuid'] ?? '');
       $warnings = $report['warnings'] ?? [];
       $bytes = is_file($packagePath) ? (int) filesize($packagePath) : 0;
