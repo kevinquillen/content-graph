@@ -126,11 +126,13 @@ Closure traversal is the package builder's job, so shared
 dependencies (taxonomies, media) ship once even when 20 selected
 rows reference them.
 
-### Per-node operation
+### Per-entity operation
 
-Each node row's operations menu carries a "Send to staging" link
-(for users with the send permission). Routes to a confirm form with
-destination picker + note, dispatches one entity.
+Every content entity's operations menu carries a "Send to staging"
+link (for users with the send permission). Works for nodes, media,
+taxonomy terms, users, paragraphs — any content entity type with
+UUIDs. Routes to a confirm form with destination picker + note,
+dispatches one entity.
 
 ### Drush
 
