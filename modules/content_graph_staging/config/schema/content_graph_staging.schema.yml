@@ -5,6 +5,9 @@ content_graph_staging.settings:
     max_package_bytes:
       type: integer
       label: 'Max package size in bytes (0 = unlimited)'
+    dispatch_log_retention_seconds:
+      type: integer
+      label: 'Dispatch log row retention in seconds (0 = forever)'
 
 content_graph_staging.destination.*:
   type: config_entity

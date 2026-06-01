@@ -72,4 +72,13 @@ final readonly class DispatchLog implements DispatchLogInterface {
     return is_array($rows) ? $rows : [];
   }
 
+  /**
+   * {@inheritdoc}
+   */
+  public function purgeOlderThan(int $cutoff): int {
+    return (int) $this->database->delete('content_graph_staging_dispatch')
+      ->condition('dispatched_at', $cutoff, '<')
+      ->execute();
+  }
+
 }

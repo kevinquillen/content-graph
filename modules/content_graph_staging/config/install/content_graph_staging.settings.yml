@@ -3,3 +3,9 @@
 # payloads while catching accidental "select all 5000 rows"
 # dispatches before they tie up the queue.
 max_package_bytes: 524288000
+
+# Dispatch log rows older than this are purged on cron. 0 disables
+# (rows kept forever). Default 90 days = 7776000 seconds. Operators
+# tracking quarterly audit windows can raise this; sites that just
+# want recent troubleshooting context can lower it.
+dispatch_log_retention_seconds: 7776000

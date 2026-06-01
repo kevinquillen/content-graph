@@ -44,4 +44,12 @@ interface DispatchLogInterface {
    */
   public function recent(int $limit = 50): array;
 
+  /**
+   * Deletes rows with `dispatched_at` strictly less than $cutoff.
+   *
+   * @return int
+   *   Number of rows deleted.
+   */
+  public function purgeOlderThan(int $cutoff): int;
+
 }
