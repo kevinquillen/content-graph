@@ -15,61 +15,44 @@ Last updated 2026-05-28 — async pipeline merged through Phase 7.
 
 ---
 
-## 1. Open ADR 0002 commitments
+## 1. ADR 0002 commitments ✓ DONE
 
-These were promised in the async-pipeline security posture ADR but
-haven't been wired into code. Each one is small but materially
-affects the security claims of the pipeline.
+Audited 2026-06-01. All three items shipped — this section was
+stale.
 
-### 1.1 Zip-bomb mitigations in the package validator
+### 1.1 Zip-bomb mitigations ✓ DONE
 
-ADR 0002 §3 commits to:
+`PackageValidator` enforces all four limits (`maxTotalBytes`,
+`maxEntryBytes`, `maxFileCount`, `maxCompressionRatio`) via the
+central directory before any decompression. Defaults match the
+ADR: 2 GB / 2 GB / 50,000 / 1000:1. Operator-overridable through
+`content_graph.async` config keys `package_max_file_count` and
+`package_max_compression_ratio`. Covered by
+`testZipBombHighCompressionRatioIsRejected` and
+`testZipBombHighFileCountIsRejected` in PackageValidatorTest.
 
-- Max decompressed size: 2 GB (config-overridable)
-- Max file count: 50,000 entries
-- Max compression ratio refuse > 1000:1
-- Stream-decompress per-entry; never extract the full zip to disk
+### 1.2 Path traversal canonicalization ✓ DONE
 
-Today the validator probably trusts the zip's announced sizes.
-A maliciously crafted 200 KB zip can decompress to terabytes,
-filling disk before the apply even starts. Needed in the
-package validator's pre-apply step before any entity work.
+Three layers of defense in `PackageValidator`:
 
-**Where:** `src/Import/PackageValidator.php` (or its equivalent —
-audit which class actually owns format validation).
-**Tests:** synthetic zip bomb fixture (small file, claimed huge
-decompressed size) → 422 reject.
+- Entry-name traversal (`testPathTraversalEntryIsRejected` — rejects
+  `entities/../escape.json` shapes).
+- Entity-payload URI traversal (`testEntityPayloadWithTraversalUriIsRejected`
+  — rejects `private://../../etc/passwd` in file uri fields).
+- Unsafe URI scheme rejection (`testEntityPayloadWithUnsafeSchemeIsRejected`
+  — rejects `php://filter/...` and similar).
 
-### 1.2 Path traversal canonicalization
+All three surface as `unsafe entry name` / `unsafe URI` errors and
+fail validation before the planner sees the payload.
 
-ADR 0002 §4 commits to canonicalizing asset URIs and entity
-payload paths at receive time, rejecting anything resolving
-outside the configured private:// parking directory or asset
-roots.
+### 1.3 Sensitive-field redactor checklist ✓ DONE
 
-`AsyncImportController::receive()` builds `package_uri` server-
-side from `job_uuid`, so the parking-path side is safe. The
-GAP is at apply time: an attacker-controlled package could
-contain entity payloads with file URIs that escape the asset
-root.
-
-**Where:** `EntityApplier` when binding File entities, or in the
-package validator if we want to catch it earlier.
-**Tests:** package with a file payload claiming `../../etc/passwd`
-or a `php://` URI → reject with `path_traversal_attempt`.
-
-### 1.3 Sensitive-field redactor checklist doc
-
-ADR 0002 §8 says the sensitive field redactor is opt-out via
-config, with a documented checklist for site builders to follow
-when adopting the module: enumerate fields, classify which are
-secrets, extend `content_graph.sensitive_fields`.
-
-The MECHANISM exists; the DOC doesn't. Site builders adopting
-the module need a 1-page guide.
-
-**Where:** `docs/sensitive-field-checklist.md` or inline in the
-main README.
+`SensitiveFieldRedactor::fromConfig()` reads the denylist from
+`content_graph.redactor:field_names` (config-sync friendly).
+Default is `[pass]`; the class docblock and content_graph_staging
+README document the extension pattern and call out the field
+types operators most commonly need to add (API tokens, OAuth
+refresh tokens, encrypted-field ciphertext).
 
 ---
 
