@@ -7,12 +7,16 @@ namespace Drupal\content_graph_staging\Controller;
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph_staging\Dispatch\DispatchLogInterface;
 use Drupal\content_graph_staging\Entity\StagingDestination;
+use Drupal\content_graph_staging\Form\DispatchFilterForm;
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\PagerSelectExtender;
 use Drupal\Core\Datetime\DateFormatterInterface;
 use Drupal\Core\Link;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -25,6 +29,8 @@ final class DispatchLogController extends ControllerBase {
     private readonly DispatchLogInterface $dispatchLog,
     private readonly DateFormatterInterface $dateFormatter,
     private readonly AsyncRemoteImportClientInterface $remoteClient,
+    private readonly Connection $database,
+    private readonly RequestStack $requestStack,
   ) {
   }
 
@@ -36,14 +42,39 @@ final class DispatchLogController extends ControllerBase {
       $container->get(DispatchLogInterface::class),
       $container->get('date.formatter'),
       $container->get(AsyncRemoteImportClientInterface::class),
+      $container->get('database'),
+      $container->get('request_stack'),
     );
   }
 
   /**
-   * Lists recent dispatches.
+   * Lists dispatches with filters and pagination.
+   *
+   * Filters come from the URL query string (GET form). Pager uses
+   * Drupal's standard PagerSelectExtender so links and "showing N of
+   * M" rendering Just Works.
    */
   public function listDispatches(): array {
-    $rows = $this->dispatchLog->recent(100);
+    $query = $this->requestStack->getCurrentRequest()->query;
+    $destinationId = (string) $query->get('destination_id', '');
+    $status = (string) $query->get('status', '');
+    $uid = $query->get('uid') !== NULL && $query->get('uid') !== '' ? (int) $query->get('uid') : NULL;
+
+    $select = $this->database->select('content_graph_staging_dispatch', 'd')
+      ->fields('d')
+      ->orderBy('id', 'DESC')
+      ->extend(PagerSelectExtender::class)
+      ->limit(50);
+    if ($destinationId !== '') {
+      $select->condition('destination_id', $destinationId);
+    }
+    if ($status === 'sent' || $status === 'failed') {
+      $select->condition('status', $status);
+    }
+    if ($uid !== NULL && $uid >= 0) {
+      $select->condition('dispatched_by_uid', $uid);
+    }
+    $rows = $select->execute()->fetchAll(\PDO::FETCH_ASSOC);
 
     $tableRows = [];
     foreach ($rows as $row) {
@@ -89,20 +120,26 @@ final class DispatchLogController extends ControllerBase {
     }
 
     return [
-      '#type' => 'table',
-      '#header' => [
-        new TranslatableMarkup('Dispatched'),
-        new TranslatableMarkup('Destination'),
-        new TranslatableMarkup('Package UUID'),
-        new TranslatableMarkup('Remote job UUID'),
-        new TranslatableMarkup('Status'),
-        new TranslatableMarkup('Roots'),
-        new TranslatableMarkup('Size'),
-        new TranslatableMarkup('Error'),
-        new TranslatableMarkup('Actions'),
+      'filter' => $this->formBuilder()->getForm(DispatchFilterForm::class),
+      'table' => [
+        '#type' => 'table',
+        '#header' => [
+          new TranslatableMarkup('Dispatched'),
+          new TranslatableMarkup('Destination'),
+          new TranslatableMarkup('Package UUID'),
+          new TranslatableMarkup('Remote job UUID'),
+          new TranslatableMarkup('Status'),
+          new TranslatableMarkup('Roots'),
+          new TranslatableMarkup('Size'),
+          new TranslatableMarkup('Error'),
+          new TranslatableMarkup('Actions'),
+        ],
+        '#rows' => $tableRows,
+        '#empty' => new TranslatableMarkup('No dispatches match these filters.'),
       ],
-      '#rows' => $tableRows,
-      '#empty' => new TranslatableMarkup('No dispatches recorded yet.'),
+      'pager' => [
+        '#type' => 'pager',
+      ],
       '#cache' => ['max-age' => 0],
     ];
   }
