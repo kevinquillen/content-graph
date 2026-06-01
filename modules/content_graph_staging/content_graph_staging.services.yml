@@ -22,3 +22,10 @@ services:
       - '@content_graph_staging.dispatch_log'
       - '@logger.channel.content_graph_staging'
   Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface: '@content_graph_staging.dispatcher'
+
+  content_graph_staging.retention:
+    class: Drupal\content_graph_staging\Dispatch\StagingRetentionService
+    arguments:
+      - '@file_system'
+      - '@datetime.time'
+      - '@logger.channel.content_graph_staging'

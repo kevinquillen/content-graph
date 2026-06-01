@@ -38,6 +38,18 @@ final class StagingDispatcherTest extends KernelTestBase {
   /**
    * {@inheritdoc}
    */
+  protected function setUpFilesystem(): void {
+    parent::setUpFilesystem();
+    // private:// is mandatory for the dispatcher; wire it up before
+    // setUp() asks for any container services that touch the
+    // filesystem.
+    $privateDir = $this->siteDirectory . '/private';
+    if (!is_dir($privateDir)) {
+      mkdir($privateDir, 0775, TRUE);
+    }
+    $this->setSetting('file_private_path', $privateDir);
+  }
+
   protected function setUp(): void {
     parent::setUp();
     $this->installSchema('content_graph_staging', ['content_graph_staging_dispatch']);

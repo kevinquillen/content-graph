@@ -75,37 +75,73 @@ main README.
 
 ## 2. Major next pieces
 
-### 2.1 "Send to Staging" editor bulk action
+### 2.1 "Send to Staging" editor bulk action ✓ DONE
 
-The reason the async pipeline exists. Editor selects rows in any
-Views bulk-ops surface, hits one button, content + closure pushes
-to a configured staging environment. Detailed sketch lives at the
-end of `.plan/content-graph-async-import.md`. Pieces:
+Shipped on `feat/stage-push` as the `content_graph_staging`
+submodule. Foundations + four follow-ups (per-node operation,
+Drush command, status proxy, retry) all landed:
 
-- **Remote target config entity** — admin defines named targets
-  (`{ label, base_url, credentials_provider }`). One flagged
-  default. Credentials managed via a provider plugin (key module,
-  oauth, env var).
-- **`PushToRemoteAction`** — Drupal core action so it appears in
-  every bulk-ops view. Resolves selected rows to root selectors,
-  hands off to the package builder, then the async client.
-- **Confirmation form** — closure preview ("4 articles + 23
-  paragraphs + 12 media + 6 taxonomy terms = 53 entities"),
-  diff hints per row (new / will update / unchanged / conflict),
-  rollback toggle. Diff hints come from running the planner in
-  dry-run against the chosen target.
-- **Outbound jobs table** — source-side mirror of every async
-  push. Stores remote `status_token` so the dashboard polls
-  without an admin session. The async client already returns
-  enough to populate this on POST.
-- **Polling cron task** — refresh in-flight outbound jobs at a
-  cheap interval (1 min). Editor dashboard reads the local
-  mirror, never the remote directly.
-- **Permission split** — `push content to remote` (editor) vs
-  `configure remote staging targets` (admin).
+- `StagingDestination` config entity + admin CRUD with Key module
+  credential storage.
+- `StagingDispatcher` service wrapping ContentPackageBuilder +
+  AsyncRemoteImportClient.
+- `content_graph_staging_dispatch` log table (who/where/what/when
+  + status_token + status_url + roots_json for retry).
+- Bulk action (`SendToStagingAction`) — ConfigurableActionBase
+  with destination picker + note.
+- Per-node "Send to staging" operation link.
+- `drush content-graph:dispatch` + `content-graph:dispatch-log`.
+- Status proxy at `/admin/content/content-graph/dispatches/{id}/status`
+  — calls remote's `/content-graph/import-job/<uuid>` with stored
+  token, renders status JSON.
+- Retry from the admin listing — re-dispatches with same roots +
+  destination + note.
+- Storage in `private://content_graph_staging/outbound/` (hard
+  requirement — refuses to fall back if not configured).
+- `StagingRetentionService` on hook_cron sweeps stragglers older
+  than 10 minutes.
 
-Effort: probably 2 focused weeks. Largest single user-facing
-feature still open.
+#### Send to Staging: open security follow-ups
+
+These were surfaced during ad-hoc threat-modeling after the
+foundations merged. None are blocking for first use, but each
+is real and worth fixing before scaling beyond a small group of
+trusted editors:
+
+1. **Per-entity view-access check on roots.** Does the package
+   builder verify the operator has `access('view')` on each root
+   before serializing? If not, an editor with `send content
+   graph to staging` could exfiltrate any UUID they happen to
+   know — even content the access system would block them from
+   reading directly. Verify; if missing, add to the builder
+   (not the dispatcher — same gap affects Drush + manual builds).
+2. **`insecure_allowed` is too quiet.** Flipping it for one-off
+   debugging then forgetting leaves push traffic plaintext
+   forever. Add a red badge in the destinations listing, a
+   warning at dispatch time, and a per-dispatch log entry
+   identifying the destination as insecure.
+3. **No per-destination authorization.** Anyone with the send
+   permission can route to any configured destination. An admin
+   setting up "test-server" for a contractor leaves a possible
+   exfiltration path. Options: per-destination permission gate,
+   or an "approval required" flag on destinations marked as
+   production-grade.
+4. **Guzzle error messages may echo URL with creds.** When
+   `postAsync` throws at the transport layer, the exception
+   message we log might include the full URL — and basic-auth
+   credentials in URLs end up in stack traces. Scrub before
+   logging (regex strip `://user:pass@`).
+5. **No source-side size cap.** A 5000-row bulk selection with
+   media closure can produce a multi-GB package, filling disk
+   before the push starts. Soft cap with an "I really mean it"
+   confirmation. Useful operationally too — surprise multi-GB
+   pushes lock up editor browsers.
+6. **Redactor coverage audit on export.** `SensitiveFieldRedactor`
+   exists; verify it scrubs user password hashes, encrypted-field
+   storage values, and any API-key fields in common contrib
+   modules (key, webform, commerce). Coverage is operator-
+   extensible but defaults matter — most operators won't
+   customize before first use.
 
 ### 2.2 Site Studio provider submodule ✓ DONE
 
