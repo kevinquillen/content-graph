@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
+
 /**
  * Centralized denylist for fields that must never leave the source site.
  *
@@ -17,10 +19,30 @@ namespace Drupal\content_graph;
  * The redactor does not touch the normalizer's hashing pipeline. Hashes are
  * computed over the unredacted payload so that changes to sensitive fields
  * still bump the content hash and trigger re-indexing.
+ *
+ * Extending the denylist:
+ * - **Preferred** — `drush config:set content_graph.redactor field_names`
+ *   to a list including your custom field machine names (e.g.
+ *   `['pass', 'field_api_token', 'field_oauth_refresh']`).
+ *   Config-sync friendly; survives rebuilds.
+ * - **Service override** — register a service decoration that calls
+ *   `SensitiveFieldRedactor::__construct` with the explicit list.
+ *   Use this only when config-sync is not the right channel.
+ *
+ * Sites with custom fields holding tokens, API keys, encrypted-field
+ * ciphertext, or oauth credentials MUST extend the denylist — the
+ * defaults only cover the user password.
  */
 final readonly class SensitiveFieldRedactor {
 
   public const PLACEHOLDER = '***redacted***';
+
+  /**
+   * Default denylist when neither constructor arg nor config supply one.
+   *
+   * Limited to the user password — anything else is operator-specific.
+   */
+  public const DEFAULT_FIELD_NAMES = ['pass'];
 
   /**
    * @var array<string, true>
@@ -32,8 +54,30 @@ final readonly class SensitiveFieldRedactor {
    * @param string[] $fieldNames
    *   Field names to redact. Defaults to the user password field.
    */
-  public function __construct(array $fieldNames = ['pass']) {
+  public function __construct(array $fieldNames = self::DEFAULT_FIELD_NAMES) {
     $this->denylist = array_fill_keys($fieldNames, TRUE);
+  }
+
+  /**
+   * Factory that pulls the denylist from `content_graph.redactor:field_names`,
+   * falling back to the default when the config is unset or empty.
+   *
+   * The config-driven list REPLACES the default (it doesn't merge). To
+   * keep `pass` in the denylist alongside your additions, include it
+   * explicitly in the config value.
+   */
+  public static function fromConfig(ConfigFactoryInterface $configFactory): self {
+    $configured = $configFactory->get('content_graph.redactor')->get('field_names');
+    if (is_array($configured) && $configured !== []) {
+      $names = array_values(array_filter(
+        array_map('strval', $configured),
+        static fn (string $n): bool => $n !== '',
+      ));
+      if ($names !== []) {
+        return new self($names);
+      }
+    }
+    return new self(self::DEFAULT_FIELD_NAMES);
   }
 
   /**

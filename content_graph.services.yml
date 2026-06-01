@@ -22,6 +22,9 @@ services:
 
   content_graph.sensitive_field_redactor:
     class: Drupal\content_graph\SensitiveFieldRedactor
+    factory: ['Drupal\content_graph\SensitiveFieldRedactor', 'fromConfig']
+    arguments:
+      - '@config.factory'
   Drupal\content_graph\SensitiveFieldRedactor: '@content_graph.sensitive_field_redactor'
 
   content_graph.text.rich_text_embed_walker:

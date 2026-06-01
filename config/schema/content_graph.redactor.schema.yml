@@ -1,0 +1,10 @@
+content_graph.redactor:
+  type: config_object
+  label: 'Content Graph sensitive field redactor'
+  mapping:
+    field_names:
+      type: sequence
+      label: 'Field names to redact from outbound payloads'
+      sequence:
+        type: string
+        label: 'Field name'
