@@ -57,6 +57,13 @@ final class DispatchLogController extends ControllerBase {
           Url::fromRoute('content_graph_staging.dispatch_status', ['dispatch_id' => (int) $row['id']]),
         )->toRenderable()
         : ($jobUuid ?: '—');
+      $rootsJson = (string) ($row['roots_json'] ?? '');
+      $retryCell = $rootsJson !== ''
+        ? Link::fromTextAndUrl(
+          new TranslatableMarkup('Retry'),
+          Url::fromRoute('content_graph_staging.dispatch_retry', ['dispatch_id' => (int) $row['id']]),
+        )->toRenderable()
+        : '';
       $tableRows[] = [
         $this->dateFormatter->format((int) ($row['dispatched_at'] ?? 0), 'short'),
         $row['destination_id'] ?? '',
@@ -66,6 +73,7 @@ final class DispatchLogController extends ControllerBase {
         (int) ($row['root_count'] ?? 0),
         $this->formatBytes((int) ($row['bytes_uploaded'] ?? 0)),
         $row['error'] ? mb_strimwidth((string) $row['error'], 0, 80, '…') : '',
+        ['data' => $retryCell],
       ];
     }
 
@@ -80,6 +88,7 @@ final class DispatchLogController extends ControllerBase {
         new TranslatableMarkup('Roots'),
         new TranslatableMarkup('Size'),
         new TranslatableMarkup('Error'),
+        new TranslatableMarkup('Actions'),
       ],
       '#rows' => $tableRows,
       '#empty' => new TranslatableMarkup('No dispatches recorded yet.'),

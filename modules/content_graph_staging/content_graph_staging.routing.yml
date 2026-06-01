@@ -23,3 +23,12 @@ content_graph_staging.dispatch_status:
   requirements:
     _permission: 'send content graph to staging+administer content graph staging'
     dispatch_id: '\d+'
+
+content_graph_staging.dispatch_retry:
+  path: '/admin/content/content-graph/dispatches/{dispatch_id}/retry'
+  defaults:
+    _form: 'Drupal\content_graph_staging\Form\RetryDispatchForm'
+    _title: 'Retry dispatch'
+  requirements:
+    _permission: 'send content graph to staging'
+    dispatch_id: '\d+'
