@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\Tests\content_graph\Unit\Import;
+
+use Drupal\content_graph\Import\ContentPreflightAggregator;
+use Drupal\content_graph\Import\ContentPreflightInterface;
+use Drupal\content_graph\Package\PackageReaderInterface;
+use Drupal\Tests\UnitTestCase;
+use PHPUnit\Framework\Attributes\Group;
+
+/**
+ * @covers \Drupal\content_graph\Import\ContentPreflightAggregator
+ */
+#[Group('content_graph')]
+final class ContentPreflightAggregatorTest extends UnitTestCase {
+
+  public function testEmptyAggregatorReturnsNoFindings(): void {
+    $aggregator = new ContentPreflightAggregator();
+    $reader = $this->createStub(PackageReaderInterface::class);
+    $this->assertSame([], $aggregator->check($reader));
+  }
+
+  public function testMergesFindingsFromAllChecks(): void {
+    $aggregator = new ContentPreflightAggregator();
+    $aggregator->addCheck($this->checkReturning([
+      ['code' => 'a', 'message' => 'first', 'severity' => 'warning'],
+    ]));
+    $aggregator->addCheck($this->checkReturning([
+      ['code' => 'b', 'message' => 'second', 'severity' => 'error'],
+      ['code' => 'c', 'message' => 'third', 'severity' => 'warning'],
+    ]));
+
+    $findings = $aggregator->check($this->createStub(PackageReaderInterface::class));
+    $this->assertCount(3, $findings);
+    $this->assertSame(['a', 'b', 'c'], array_map(static fn ($f) => $f['code'], $findings));
+  }
+
+  public function testThrowingCheckIsCapturedAsWarning(): void {
+    $aggregator = new ContentPreflightAggregator();
+    $aggregator->addCheck($this->checkReturning([
+      ['code' => 'ok', 'message' => 'before', 'severity' => 'warning'],
+    ]));
+    $aggregator->addCheck(new class implements ContentPreflightInterface {
+      public function check(PackageReaderInterface $reader): array {
+        throw new \RuntimeException('boom');
+      }
+    });
+    $aggregator->addCheck($this->checkReturning([
+      ['code' => 'after', 'message' => 'still runs', 'severity' => 'warning'],
+    ]));
+
+    $findings = $aggregator->check($this->createStub(PackageReaderInterface::class));
+    $this->assertCount(3, $findings);
+    $codes = array_map(static fn ($f) => $f['code'], $findings);
+    $this->assertSame(['ok', 'preflight_internal_error', 'after'], $codes);
+    // The captured exception finding is a warning, not an error — one
+    // misbehaving check shouldn't auto-block apply.
+    $this->assertSame('warning', $findings[1]['severity']);
+  }
+
+  public function testFindingsPassedReturnsFalseOnAnyError(): void {
+    $this->assertTrue(ContentPreflightAggregator::findingsPassed([]));
+    $this->assertTrue(ContentPreflightAggregator::findingsPassed([
+      ['code' => 'a', 'message' => 'x', 'severity' => 'warning'],
+      ['code' => 'b', 'message' => 'y', 'severity' => 'warning'],
+    ]));
+    $this->assertFalse(ContentPreflightAggregator::findingsPassed([
+      ['code' => 'a', 'message' => 'x', 'severity' => 'warning'],
+      ['code' => 'b', 'message' => 'y', 'severity' => 'error'],
+    ]));
+  }
+
+  /**
+   * @param list<array{code: string, message: string, severity: string}> $findings
+   */
+  private function checkReturning(array $findings): ContentPreflightInterface {
+    return new class($findings) implements ContentPreflightInterface {
+      public function __construct(private array $findings) {}
+      public function check(PackageReaderInterface $reader): array {
+        return $this->findings;
+      }
+    };
+  }
+
+}

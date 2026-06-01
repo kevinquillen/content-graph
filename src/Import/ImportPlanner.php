@@ -46,6 +46,7 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
     private EntityTypeManagerInterface $entityTypeManager,
     private GraphDatabaseInterface $graphDatabase,
     private ImportLogInterface $importLog,
+    private ?ContentPreflightInterface $contentPreflight = NULL,
   ) {
   }
 
@@ -71,6 +72,20 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
       $manifest = $this->reader->getManifest();
       $graph = $this->reader->getGraph();
       $preflight = $this->preflight->check($manifest['requires'] ?? []);
+
+      // Content-level preflight: each submodule contributes its own
+      // walker (Site Studio's componentId check, Canvas's component
+      // version drift check, etc.). Findings merge into the same
+      // preflight result; any `error`-severity finding flips passed
+      // to FALSE.
+      if ($this->contentPreflight !== NULL) {
+        $contentFindings = $this->contentPreflight->check($this->reader);
+        if ($contentFindings !== []) {
+          $preflight['findings'] = array_merge($preflight['findings'] ?? [], $contentFindings);
+          $preflight['passed'] = ($preflight['passed'] ?? TRUE)
+            && ContentPreflightAggregator::findingsPassed($contentFindings);
+        }
+      }
 
       $packagedHashes = $this->indexPackagedHashes($graph);
       $bundlesByKey = $this->indexBundles($graph);

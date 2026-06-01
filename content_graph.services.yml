@@ -76,6 +76,12 @@ services:
       - '@config.factory'
   Drupal\content_graph\Import\PackageValidatorInterface: '@content_graph.import.validator'
 
+  content_graph.import.content_preflight_aggregator:
+    class: Drupal\content_graph\Import\ContentPreflightAggregator
+    tags:
+      - { name: service_collector, tag: content_graph.content_preflight, call: addCheck }
+  Drupal\content_graph\Import\ContentPreflightInterface: '@content_graph.import.content_preflight_aggregator'
+
   content_graph.import.structural_preflight:
     class: Drupal\content_graph\Import\StructuralPreflight
     arguments:
@@ -182,6 +188,7 @@ services:
       - '@entity_type.manager'
       - '@content_graph.database'
       - '@content_graph.import.log'
+      - '@content_graph.import.content_preflight_aggregator'
   Drupal\content_graph\Import\ImportPlannerInterface: '@content_graph.import.planner'
 
   content_graph.package.builder:
