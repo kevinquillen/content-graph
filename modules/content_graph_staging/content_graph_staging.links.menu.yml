@@ -1,0 +1,5 @@
+content_graph_staging.destinations:
+  title: 'Content Graph staging destinations'
+  description: 'Configure where content_graph packages can be pushed.'
+  route_name: entity.staging_destination.collection
+  parent: system.admin_config_services

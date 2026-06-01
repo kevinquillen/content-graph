@@ -1,0 +1,31 @@
+content_graph_staging.destination.*:
+  type: config_entity
+  label: 'Staging destination'
+  mapping:
+    id:
+      type: machine_name
+      label: 'Machine name'
+    label:
+      type: label
+      label: 'Label'
+    base_url:
+      type: string
+      label: 'Base URL'
+      constraints:
+        NotBlank: ~
+    auth_username:
+      type: string
+      label: 'Auth username'
+      constraints:
+        NotBlank: ~
+    key_id:
+      type: string
+      label: 'Auth password key'
+      constraints:
+        NotBlank: ~
+    timeout_seconds:
+      type: integer
+      label: 'Push timeout (seconds)'
+    insecure_allowed:
+      type: boolean
+      label: 'Allow insecure TLS'
