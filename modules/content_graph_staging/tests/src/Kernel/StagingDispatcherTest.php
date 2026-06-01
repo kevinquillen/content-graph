@@ -30,10 +30,16 @@ final class StagingDispatcherTest extends KernelTestBase {
   protected static $modules = [
     'system',
     'user',
+    'field',
+    'text',
+    'filter',
+    'node',
     'key',
     'content_graph',
     'content_graph_staging',
   ];
+
+  private string $nodeUuid;
 
   /**
    * {@inheritdoc}
@@ -53,8 +59,27 @@ final class StagingDispatcherTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->installSchema('content_graph_staging', ['content_graph_staging_dispatch']);
-    $this->installConfig(['key']);
+    $this->installConfig(['key', 'content_graph_staging', 'filter', 'node']);
     $this->installEntitySchema('user');
+    $this->installEntitySchema('node');
+    $this->installEntitySchema('node_type');
+    \Drupal\node\Entity\NodeType::create(['type' => 'page', 'name' => 'Page'])->save();
+
+    // Switch to user 1 so the access check passes; the dispatcher
+    // invokes EntityInterface::access() against current_user.
+    $admin = \Drupal\user\Entity\User::create([
+      'name' => 'admin',
+      'uid' => 1,
+    ]);
+    $admin->save();
+    $this->container->get('current_user')->setAccount($admin);
+
+    $node = \Drupal\node\Entity\Node::create([
+      'type' => 'page',
+      'title' => 'Hello',
+    ]);
+    $node->save();
+    $this->nodeUuid = (string) $node->uuid();
 
 
     // Create a Key entity holding the password.
@@ -98,7 +123,7 @@ final class StagingDispatcherTest extends KernelTestBase {
 
     $dispatcher = $this->container->get(StagingDispatcherInterface::class);
     $result = $dispatcher->dispatch(
-      [['entity_type' => 'node', 'uuid' => 'node-uuid-1']],
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
       'staging_a',
       'first push',
     );
@@ -118,7 +143,7 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertSame('first push', $rows[0]['note']);
     $this->assertNotEmpty($rows[0]['roots_json']);
     $decodedRoots = json_decode((string) $rows[0]['roots_json'], TRUE);
-    $this->assertSame([['entity_type' => 'node', 'uuid' => 'node-uuid-1']], $decodedRoots);
+    $this->assertSame([['entity_type' => 'node', 'uuid' => $this->nodeUuid]], $decodedRoots);
   }
 
   public function testTransportFailureWritesFailedLogRow(): void {
@@ -126,7 +151,7 @@ final class StagingDispatcherTest extends KernelTestBase {
 
     $dispatcher = $this->container->get(StagingDispatcherInterface::class);
     $result = $dispatcher->dispatch(
-      [['entity_type' => 'node', 'uuid' => 'node-uuid-1']],
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
       'staging_a',
       NULL,
     );
@@ -162,9 +187,75 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('Key "ghost_key" resolved to empty value');
     $this->container->get(StagingDispatcherInterface::class)->dispatch(
-      [['entity_type' => 'node', 'uuid' => 'x']],
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
       'staging_b',
     );
+  }
+
+  public function testMissingRootEntityThrows(): void {
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/Root not found/');
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => '00000000-0000-0000-0000-000000000000']],
+      'staging_a',
+    );
+  }
+
+  public function testAnonymousUserCannotDispatch(): void {
+    // Switch to anonymous; node access denies view for unpublished
+    // or non-public content. The page node we created is published,
+    // so it would normally be viewable — to make the test deterministic
+    // we explicitly use an unpublished node.
+    $unpublished = \Drupal\node\Entity\Node::create([
+      'type' => 'page',
+      'title' => 'Draft',
+      'status' => 0,
+    ]);
+    $unpublished->save();
+
+    $anon = new \Drupal\Core\Session\AnonymousUserSession();
+    $this->container->get('current_user')->setAccount($anon);
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/Access denied/');
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => (string) $unpublished->uuid()]],
+      'staging_a',
+    );
+  }
+
+  public function testCredentialsAreScrubbedFromLoggedError(): void {
+    $this->stubRemoteClient()->setNextException(new \RuntimeException(
+      'cURL error 6: Could not resolve host. URL: https://editor:hunter2@staging.example.com/content-graph/import-async'
+    ));
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+    );
+
+    $this->assertFalse($result->isSuccess());
+    $this->assertStringNotContainsString('hunter2', (string) $result->error);
+    $this->assertStringContainsString('REDACTED', (string) $result->error);
+  }
+
+  public function testOversizedPackageIsRefusedBeforePush(): void {
+    // Set a tiny cap so the stub's 4-byte package exceeds it.
+    $this->config('content_graph_staging.settings')
+      ->set('max_package_bytes', 1)
+      ->save();
+    $this->stubRemoteClient()->setNextResponse(['job_uuid' => 'should-not-get-here']);
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+    );
+
+    $this->assertFalse($result->isSuccess());
+    $this->assertStringContainsString('exceeds configured max_package_bytes', (string) $result->error);
+    // Log row should still be written.
+    $rows = $this->dispatchLog()->recent(5);
+    $this->assertSame('failed', $rows[0]['status']);
   }
 
   private function dispatchLog(): DispatchLogInterface {

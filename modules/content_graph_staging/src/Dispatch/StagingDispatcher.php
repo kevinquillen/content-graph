@@ -7,6 +7,8 @@ namespace Drupal\content_graph_staging\Dispatch;
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph_staging\Entity\StagingDestination;
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
@@ -56,6 +58,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     private AccountInterface $currentUser,
     private EntityTypeManagerInterface $entityTypeManager,
     private DispatchLogInterface $dispatchLog,
+    private ConfigFactoryInterface $configFactory,
     private LoggerChannelInterface $logger,
   ) {
   }
@@ -81,6 +84,13 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     if ($password === NULL || $password === '') {
       throw new \RuntimeException(sprintf('Key "%s" resolved to empty value — check Key module configuration.', $destination->getKeyId()));
     }
+
+    // Verify the current user has view-access to each declared root.
+    // The package builder doesn't check — it can't, since it's also
+    // used by the indexer/rebuilder which legitimately walk everything
+    // as a system task. The access gate belongs on the dispatch path,
+    // because that's where the operator's identity matters.
+    $this->assertRootAccess($roots);
 
     $operatorUuid ??= $this->currentUserUuid();
     $packagePath = $this->reserveTempPath();
@@ -116,15 +126,35 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       $this->safeUnlink($packagePath);
       $this->logger->error('Staging package build failed for destination %dest: %msg', [
         '%dest' => $destinationId,
-        '%msg' => $e->getMessage(),
+        '%msg' => $this->scrubMessage($e->getMessage()),
       ]);
       return new DispatchResult(
         destinationId: $destinationId,
         packageUuid: '',
         remoteJobUuid: NULL,
         warnings: [],
-        error: 'Package build failed: ' . $e->getMessage(),
+        error: 'Package build failed: ' . $this->scrubMessage($e->getMessage()),
         bytesUploaded: 0,
+      );
+    }
+
+    // Refuse oversized packages before the push so we don't pay the
+    // upload cost only to time out — protects target disk too.
+    $maxBytes = $this->maxPackageBytes();
+    if ($maxBytes > 0 && $bytes > $maxBytes) {
+      $this->safeUnlink($packagePath);
+      $this->logger->warning('Staging package %pkg exceeds max_package_bytes (%bytes > %max)', [
+        '%pkg' => $packageUuid,
+        '%bytes' => $bytes,
+        '%max' => $maxBytes,
+      ]);
+      return new DispatchResult(
+        destinationId: $destinationId,
+        packageUuid: $packageUuid,
+        remoteJobUuid: NULL,
+        warnings: $warnings,
+        error: sprintf('Package size %d bytes exceeds configured max_package_bytes %d. Reduce the selection or raise the cap.', $bytes, $maxBytes),
+        bytesUploaded: $bytes,
       );
     }
 
@@ -141,17 +171,18 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       );
     }
     catch (\Throwable $e) {
+      $scrubbed = $this->scrubMessage($e->getMessage());
       $this->logger->warning('Staging push failed to %dest (package %pkg): %msg', [
         '%dest' => $destinationId,
         '%pkg' => $packageUuid,
-        '%msg' => $e->getMessage(),
+        '%msg' => $scrubbed,
       ]);
       return new DispatchResult(
         destinationId: $destinationId,
         packageUuid: $packageUuid,
         remoteJobUuid: NULL,
         warnings: $warnings,
-        error: $e->getMessage(),
+        error: $scrubbed,
         bytesUploaded: $bytes,
       );
     }
@@ -241,6 +272,74 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     }
     $user = $this->entityTypeManager->getStorage('user')->load($id);
     return $user !== NULL ? (string) $user->uuid() : NULL;
+  }
+
+  /**
+   * Verifies the current user has view-access to every declared root.
+   *
+   * Throws \InvalidArgumentException on the first failure — refuses
+   * to dispatch partial selections. The check loads each root via
+   * UUID; missing entities surface as a separate error (the closure
+   * walker would also surface them, but failing fast here is clearer).
+   *
+   * Drush invocations: when running under uid 1 (`drush --user=1`),
+   * Drupal's access system grants everything, so this passes silently.
+   * When running as an unprivileged user, the check fires the same as
+   * the web UI.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   */
+  private function assertRootAccess(array $roots): void {
+    foreach ($roots as $root) {
+      $entityType = (string) ($root['entity_type'] ?? '');
+      $uuid = (string) ($root['uuid'] ?? '');
+      if ($entityType === '' || $uuid === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
+        throw new \InvalidArgumentException(sprintf('Invalid root: entity_type="%s" uuid="%s".', $entityType, $uuid));
+      }
+      $matches = $this->entityTypeManager->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
+      $entity = $matches !== [] ? reset($matches) : NULL;
+      if (!$entity instanceof EntityInterface) {
+        throw new \InvalidArgumentException(sprintf('Root not found: %s/%s.', $entityType, $uuid));
+      }
+      if (!$entity->access('view', $this->currentUser)) {
+        // Surface in a way that's diagnostic for the operator but
+        // doesn't leak which UUID belongs to a hidden entity — we
+        // only got here because they passed it in, so they already
+        // know it exists.
+        throw new \InvalidArgumentException(sprintf(
+          'Access denied: current user lacks view-access to %s/%s.',
+          $entityType,
+          $uuid,
+        ));
+      }
+    }
+  }
+
+  /**
+   * Removes URL-embedded basic-auth credentials from a log/error
+   * message before persisting or logging.
+   *
+   * Guzzle and PHP error messages occasionally include the full
+   * request URL in their text, which for basic-auth pushes can be
+   * `https://user:password@host/path`. The regex catches the
+   * userinfo segment in any scheme://user:pass@host form and
+   * replaces it with `:REDACTED@`.
+   */
+  private function scrubMessage(string $message): string {
+    return (string) preg_replace(
+      '#(?<scheme>https?|ftp)://[^/@\s:]+:([^/@\s]+)@#i',
+      '${scheme}://REDACTED:REDACTED@',
+      $message,
+    );
+  }
+
+  /**
+   * Returns the configured max package size in bytes, or 0 for no cap.
+   */
+  private function maxPackageBytes(): int {
+    return max(0, (int) $this->configFactory
+      ->get('content_graph_staging.settings')
+      ->get('max_package_bytes') ?? 0);
   }
 
 }
