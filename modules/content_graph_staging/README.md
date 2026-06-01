@@ -71,7 +71,9 @@ the `file` provider (reads from a path outside the repo).
   external endpoints.
 - `send content graph to staging` — use the bulk action.
 
-## Bulk action
+## Dispatch surfaces
+
+### Bulk action
 
 `/admin/content` → tick rows → "Send to Staging" → Apply.
 
@@ -83,6 +85,44 @@ closure → single push → message displays the remote `job_uuid`.
 Closure traversal is the package builder's job, so shared
 dependencies (taxonomies, media) ship once even when 20 selected
 rows reference them.
+
+### Per-node operation
+
+Each node row's operations menu carries a "Send to staging" link
+(for users with the send permission). Routes to a confirm form with
+destination picker + note, dispatches one entity.
+
+### Drush
+
+```
+drush content-graph:dispatch staging_a <uuid> [<uuid> ...] \
+  [--entity-type=node] [--note='feature/X RC']
+
+drush content-graph:dispatch-log [--limit=25]
+```
+
+Aliases: `cgd`, `cgdl`.
+
+## Dispatches admin page
+
+`/admin/content/content-graph/dispatches` lists every dispatch with
+its remote job UUID, status, package size, error (when failed),
+and an inline Retry link.
+
+### Status proxy
+
+Clicking a remote job UUID in the listing calls the remote's
+`/content-graph/import-job/<uuid>` status endpoint using the stored
+status token and renders the response. No need to log into the
+remote to check job state.
+
+### Retry
+
+The Retry link on any row re-dispatches with the same roots +
+destination + note. Available for failed AND successful dispatches
+— operators may legitimately want to re-push a successful dispatch
+when source content has shifted between the original and now.
+Each retry writes its own log row; the original is never modified.
 
 ## Programmatic dispatch
 
@@ -111,5 +151,6 @@ Transport errors return a DispatchResult with `error` set.
   and the target pulls.
 - One destination per dispatch. Multiple destinations require
   separate dispatcher calls (and the bulk action only accepts one).
-- No retry. Transport failures are recorded; the operator decides
-  whether to retry.
+- No automatic retry on transport failure. The operator clicks
+  Retry on the admin listing (or re-runs the drush command) when
+  appropriate.
