@@ -24,6 +24,7 @@ final class SendEntityForm extends FormBase {
   public function __construct(
     private readonly StagingDispatcherInterface $dispatcher,
     private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly \Drupal\Core\Session\AccountInterface $currentUser,
   ) {
   }
 
@@ -34,6 +35,7 @@ final class SendEntityForm extends FormBase {
     return new static(
       $container->get(StagingDispatcherInterface::class),
       $container->get('entity_type.manager'),
+      $container->get('current_user'),
     );
   }
 
@@ -161,9 +163,20 @@ final class SendEntityForm extends FormBase {
    */
   private function loadDestinationOptions(): array {
     $storage = $this->entityTypeManager->getStorage('staging_destination');
+    $hasProtected = $this->currentUser->hasPermission('dispatch to protected destinations');
     $options = [];
     foreach ($storage->loadMultiple() as $id => $destination) {
-      $options[(string) $id] = (string) $destination->label();
+      if ($destination->isProtected() && !$hasProtected) {
+        continue;
+      }
+      $label = (string) $destination->label();
+      if ($destination->isProtected()) {
+        $label .= ' [PROTECTED]';
+      }
+      if ($destination->isInsecureAllowed()) {
+        $label .= ' [INSECURE]';
+      }
+      $options[(string) $id] = $label;
     }
     asort($options);
     return $options;
