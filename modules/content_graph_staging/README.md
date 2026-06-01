@@ -87,6 +87,29 @@ the `file` provider (reads from a path outside the repo).
   to operators only; lets the holder direct content to arbitrary
   external endpoints.
 - `send content graph to staging` — use the bulk action.
+- `dispatch to protected destinations` — additionally required when
+  a destination is marked Protected (production-grade environments).
+  Restrict to release managers / senior editors.
+
+The dispatcher also verifies the current user has `view`-access to
+each root entity before serializing. Editors with `send content
+graph to staging` but restricted view-access (e.g. department-
+scoped roles) cannot exfiltrate hidden content via Send to Staging.
+
+## Sensitive field handling
+
+`SensitiveFieldRedactor` (in the main `content_graph` module)
+redacts named fields from every outbound payload. Default denylist
+is `[pass]` (user password hash only). Extend via config-sync:
+
+```
+drush config:set content_graph.redactor field_names \
+  "[pass, field_api_token, field_oauth_refresh]"
+```
+
+Custom fields holding API keys, encrypted ciphertext, or OAuth
+credentials MUST be added — the defaults don't cover site-specific
+secrets. See the class docblock for details.
 
 ## Dispatch surfaces
 

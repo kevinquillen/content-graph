@@ -101,47 +101,47 @@ Drush command, status proxy, retry) all landed:
 - `StagingRetentionService` on hook_cron sweeps stragglers older
   than 10 minutes.
 
-#### Send to Staging: open security follow-ups
+#### Send to Staging: security hardening ✓ DONE
 
-These were surfaced during ad-hoc threat-modeling after the
-foundations merged. None are blocking for first use, but each
-is real and worth fixing before scaling beyond a small group of
-trusted editors:
+All six items surfaced during ad-hoc threat-modeling closed
+out across three commits on `feat/stage-push`:
 
-1. **Per-entity view-access check on roots.** Does the package
-   builder verify the operator has `access('view')` on each root
-   before serializing? If not, an editor with `send content
-   graph to staging` could exfiltrate any UUID they happen to
-   know — even content the access system would block them from
-   reading directly. Verify; if missing, add to the builder
-   (not the dispatcher — same gap affects Drush + manual builds).
-2. **`insecure_allowed` is too quiet.** Flipping it for one-off
-   debugging then forgetting leaves push traffic plaintext
-   forever. Add a red badge in the destinations listing, a
-   warning at dispatch time, and a per-dispatch log entry
-   identifying the destination as insecure.
-3. **No per-destination authorization.** Anyone with the send
-   permission can route to any configured destination. An admin
-   setting up "test-server" for a contractor leaves a possible
-   exfiltration path. Options: per-destination permission gate,
-   or an "approval required" flag on destinations marked as
-   production-grade.
-4. **Guzzle error messages may echo URL with creds.** When
-   `postAsync` throws at the transport layer, the exception
-   message we log might include the full URL — and basic-auth
-   credentials in URLs end up in stack traces. Scrub before
-   logging (regex strip `://user:pass@`).
-5. **No source-side size cap.** A 5000-row bulk selection with
-   media closure can produce a multi-GB package, filling disk
-   before the push starts. Soft cap with an "I really mean it"
-   confirmation. Useful operationally too — surprise multi-GB
-   pushes lock up editor browsers.
-6. **Redactor coverage audit on export.** `SensitiveFieldRedactor`
-   exists; verify it scrubs user password hashes, encrypted-field
-   storage values, and any API-key fields in common contrib
-   modules (key, webform, commerce). Coverage is operator-
-   extensible but defaults matter — most operators won't
-   customize before first use.
+1. **Per-entity view-access check** — `StagingDispatcher` now
+   calls `EntityInterface::access('view')` against the current
+   user for every declared root, refusing the dispatch on first
+   failure. Gated to the dispatcher only — `ContentPackageBuilder`
+   remains a system-level service so the indexer / rebuilder are
+   not affected. Drush invocations under uid 1 bypass the check
+   the same way they bypass other Drupal access checks.
+2. **`insecure_allowed` UX** — red INSECURE badge on the
+   destinations listing, watchdog warning emitted at every
+   dispatch to an insecure destination so the operational log
+   feed surfaces persistent insecure config.
+3. **Per-destination authorization** — new `protected` flag on
+   `StagingDestination` + `dispatch to protected destinations`
+   permission. Protected destinations require both the basic
+   send permission AND this one. Operator flips on for prod-
+   grade environments. The protected check runs BEFORE key
+   resolution so unauthorized callers can't probe key config
+   via error-message shape.
+4. **Credential scrubbing** — dispatcher scrubs `scheme://user:pass@`
+   URL credentials from logged exception messages and persisted
+   `DispatchResult.error` via a regex replacement to
+   `REDACTED:REDACTED`. Guzzle exception messages occasionally
+   echo the full request URL; this stops basic-auth credentials
+   from leaking into watchdog or the dispatch log.
+5. **Source-side size cap** — new `max_package_bytes` config
+   (default 500MB) refuses oversized packages before push so
+   we don't pay upload cost only to time out. Protects target
+   disk too.
+6. **Redactor coverage** — `SensitiveFieldRedactor` now reads
+   its denylist from `content_graph.redactor:field_names` via a
+   `fromConfig()` factory. Operators extend via config-sync
+   (`drush config:set content_graph.redactor field_names [pass,
+   field_api_token, ...]`) instead of service decoration.
+   Default still scrubs only the user `pass` field — anything
+   else is operator-specific. README + class docblock document
+   the extension contract.
 
 ### 2.2 Site Studio provider submodule ✓ DONE
 

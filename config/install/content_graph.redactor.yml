@@ -1,0 +1,13 @@
+## Field names redacted from every payload that leaves the source site
+## (HTTP responses, log lines, graph projection, package exports, remote
+## pushes). Replace this list — it does NOT merge with the built-in
+## default — to extend coverage. Keep `pass` in any custom list unless
+## you have an explicit reason to remove it.
+##
+## Common candidates to add for sites that use them:
+## - field_api_token
+## - field_oauth_access_token
+## - field_oauth_refresh_token
+## - encrypted_field machine names
+field_names:
+  - pass
