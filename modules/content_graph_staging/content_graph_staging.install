@@ -1,0 +1,37 @@
+<?php
+
+/**
+ * @file
+ * Install / schema hooks for content_graph_staging.
+ */
+
+declare(strict_types=1);
+
+/**
+ * Implements hook_schema().
+ */
+function content_graph_staging_schema(): array {
+  $schema['content_graph_staging_dispatch'] = [
+    'description' => 'Source-side audit log of packages dispatched to staging destinations.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'dispatched_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+      'dispatched_by_uid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'destination_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'package_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'remote_job_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      // 'sent' = push accepted by remote; 'failed' = transport/build error.
+      'status' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
+      'bytes_uploaded' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'root_count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'note' => ['type' => 'varchar', 'length' => 512],
+      'error' => ['type' => 'text', 'size' => 'medium'],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'destination_lookup' => ['destination_id', 'dispatched_at'],
+      'recent' => ['dispatched_at'],
+    ],
+  ];
+  return $schema;
+}
