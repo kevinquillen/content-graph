@@ -24,7 +24,7 @@ final readonly class DispatchLog implements DispatchLogInterface {
   public function record(
     DispatchResult $result,
     int $userId,
-    int $rootCount,
+    array $roots,
     ?string $note,
   ): int {
     return (int) $this->database->insert('content_graph_staging_dispatch')
@@ -34,13 +34,28 @@ final readonly class DispatchLog implements DispatchLogInterface {
         'destination_id' => $result->destinationId,
         'package_uuid' => $result->packageUuid,
         'remote_job_uuid' => $result->remoteJobUuid ?? '',
+        'status_token' => $result->statusToken ?? '',
+        'status_url' => $result->statusUrl ?? '',
         'status' => $result->isSuccess() ? 'sent' : 'failed',
         'bytes_uploaded' => $result->bytesUploaded,
-        'root_count' => $rootCount,
+        'root_count' => count($roots),
+        'roots_json' => json_encode(array_values($roots), JSON_UNESCAPED_SLASHES),
         'note' => $note !== NULL ? mb_substr($note, 0, 512) : NULL,
         'error' => $result->error,
       ])
       ->execute();
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function load(int $id): ?array {
+    $row = $this->database->select('content_graph_staging_dispatch', 'd')
+      ->fields('d')
+      ->condition('id', $id)
+      ->execute()
+      ->fetchAssoc();
+    return is_array($row) ? $row : NULL;
   }
 
   /**

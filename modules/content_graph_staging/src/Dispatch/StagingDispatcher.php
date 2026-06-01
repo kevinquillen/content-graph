@@ -78,7 +78,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     $operatorUuid ??= $this->currentUserUuid();
     $packagePath = $this->reserveTempPath();
     $result = $this->runDispatch($destination, $roots, $password, $packagePath, $note, $operatorUuid);
-    $this->dispatchLog->record($result, (int) $this->currentUser->id(), count($roots), $note);
+    $this->dispatchLog->record($result, (int) $this->currentUser->id(), $roots, $note);
     return $result;
   }
 
@@ -152,7 +152,9 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       $this->safeUnlink($packagePath);
     }
 
-    $remoteJobUuid = is_array($response) ? (string) ($response['job_uuid'] ?? '') : '';
+    $remoteJobUuid = (string) ($response['job_uuid'] ?? '');
+    $statusToken = (string) ($response['status_token'] ?? '');
+    $statusUrl = (string) ($response['status_url'] ?? '');
     return new DispatchResult(
       destinationId: $destinationId,
       packageUuid: $packageUuid,
@@ -160,6 +162,8 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       warnings: $warnings,
       error: NULL,
       bytesUploaded: $bytes,
+      statusToken: $statusToken !== '' ? $statusToken : NULL,
+      statusUrl: $statusUrl !== '' ? $statusUrl : NULL,
     );
   }
 

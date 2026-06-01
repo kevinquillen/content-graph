@@ -28,6 +28,11 @@ final readonly class DispatchResult {
    *   Human-readable error when the push failed. NULL on success.
    * @param int $bytesUploaded
    *   Size of the package file in bytes (for log + admin display).
+   * @param string|null $statusToken
+   *   Token returned by the remote for subsequent status / cancel
+   *   calls. NULL on failure before the 202.
+   * @param string|null $statusUrl
+   *   Full status URL the remote echoed back. NULL on failure.
    */
   public function __construct(
     public string $destinationId,
@@ -36,6 +41,8 @@ final readonly class DispatchResult {
     public array $warnings = [],
     public ?string $error = NULL,
     public int $bytesUploaded = 0,
+    public ?string $statusToken = NULL,
+    public ?string $statusUrl = NULL,
   ) {
   }
 

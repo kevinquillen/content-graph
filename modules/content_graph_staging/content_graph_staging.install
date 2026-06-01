@@ -20,10 +20,22 @@ function content_graph_staging_schema(): array {
       'destination_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
       'package_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
       'remote_job_uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      // Returned in the 202 body alongside job_uuid; required to GET
+      // the status endpoint (constant-time-compared on the remote).
+      // Empty when the dispatch failed before the remote responded.
+      'status_token' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      // Full status URL (scheme+host+path) the remote tells us about.
+      // Stored verbatim so future status proxy doesn't need to
+      // reconstruct from base_url + /content-graph/import-job/<uuid>.
+      'status_url' => ['type' => 'varchar', 'length' => 512, 'not null' => TRUE, 'default' => ''],
       // 'sent' = push accepted by remote; 'failed' = transport/build error.
       'status' => ['type' => 'varchar', 'length' => 32, 'not null' => TRUE],
       'bytes_uploaded' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
       'root_count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      // JSON-encoded list<{entity_type,uuid}> — the roots passed to
+      // the dispatcher. Stored so a failed dispatch can be retried
+      // from the admin listing without re-selecting the source rows.
+      'roots_json' => ['type' => 'text', 'size' => 'medium'],
       'note' => ['type' => 'varchar', 'length' => 512],
       'error' => ['type' => 'text', 'size' => 'medium'],
     ],
