@@ -38,6 +38,14 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    *   The entity type manager, used to resolve link field entity URIs.
    * @param \Drupal\content_graph\Package\ContentEntitySerializerInterface $packageSerializer
    *   The package serializer used for promotion exports.
+   * @param \Drupal\content_graph\Text\RichTextEmbedWalkerInterface|null $richTextEmbedWalker
+   *   Walks `<drupal-media>` / `<drupal-entity>` HTML embeds inside
+   *   rich-text field values so the closure walker pulls embedded
+   *   entities into the export. Optional for backward compatibility
+   *   with out-of-tree subclasses that override the constructor;
+   *   when NULL, rich-text embed discovery is a no-op for that
+   *   provider's entities. The container injects the real service
+   *   into providers that use the inherited create() factory.
    */
   public function __construct(
     array $configuration,
@@ -45,6 +53,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
     mixed $plugin_definition,
     protected readonly EntityTypeManagerInterface $entityTypeManager,
     protected readonly ContentEntitySerializerInterface $packageSerializer,
+    protected readonly ?\Drupal\content_graph\Text\RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -59,6 +68,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
       $plugin_definition,
       $container->get('entity_type.manager'),
       $container->get(ContentEntitySerializerInterface::class),
+      $container->get(\Drupal\content_graph\Text\RichTextEmbedWalkerInterface::class),
     );
   }
 
@@ -152,10 +162,103 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
         foreach ($this->discoverLinkEdges($entity, $field_name, $definition, $source_revision_id) as $edge) {
           $edges[] = $edge;
         }
+        continue;
+      }
+      if ($this->richTextEmbedWalker !== NULL && in_array($field_type, ['text', 'text_long', 'text_with_summary', 'string_long'], TRUE)) {
+        foreach ($this->discoverRichTextEmbedEdges($entity, $field_name, $definition, $field_type, $source_revision_id) as $edge) {
+          $edges[] = $edge;
+        }
       }
     }
     usort($edges, fn (array $a, array $b): int => [$a['field_name'], $a['delta']] <=> [$b['field_name'], $b['delta']]);
     return $edges;
+  }
+
+  /**
+   * Builds edges for `<drupal-media>` / `<drupal-entity>` embeds inside
+   * rich-text field values.
+   *
+   * Each text-shaped field item is scanned via the injected
+   * RichTextEmbedWalker. Both the `value` and any `summary` column
+   * (for text_with_summary) are walked. Found embeds resolve to
+   * their local entity via the entity_type+uuid pair, then emit one
+   * edge per (item delta, embed offset) — same shape the closure
+   * walker uses for any other reference.
+   *
+   * `data-entity-uuid` is already a UUID, so no rewriting is needed
+   * (unlike Canvas's `target_id` references). The reference travels
+   * verbatim inside the HTML; the closure walker just needs to
+   * KNOW it's there so the embedded entity ships in the package.
+   *
+   * @return list<array<string, mixed>>
+   */
+  private function discoverRichTextEmbedEdges(
+    ContentEntityInterface $entity,
+    string $field_name,
+    FieldDefinitionInterface $definition,
+    string $field_type,
+    int|string|null $source_revision_id,
+  ): array {
+    $edges = [];
+    foreach ($entity->get($field_name) as $delta => $item) {
+      $itemValues = $item->getValue();
+      $sources = [];
+      if (isset($itemValues['value']) && is_string($itemValues['value'])) {
+        $sources[] = $itemValues['value'];
+      }
+      if (isset($itemValues['summary']) && is_string($itemValues['summary'])) {
+        $sources[] = $itemValues['summary'];
+      }
+      // string_long is single-value: getValue() returns ['value' => '...'].
+      // text / text_long / text_with_summary same shape per item.
+      if ($sources === []) {
+        continue;
+      }
+      $offset = 0;
+      foreach ($sources as $html) {
+        foreach ($this->richTextEmbedWalker->extractEmbeds($html) as $embed) {
+          $targetId = $this->resolveLocalIdByUuid($embed['entity_type'], $embed['uuid']);
+          $edges[] = [
+            'source_entity_type' => $entity->getEntityTypeId(),
+            'source_uuid' => (string) $entity->uuid(),
+            'source_revision_id' => $source_revision_id !== NULL ? (string) $source_revision_id : NULL,
+            'source_langcode' => $entity->language()->getId(),
+            'field_name' => $field_name,
+            'field_type' => $field_type,
+            // Mash item delta + per-item offset so concurrent embeds
+            // in one item don't collide on (field_name, delta).
+            'delta' => (int) $delta * 1000 + $offset,
+            'target_entity_type' => $embed['entity_type'],
+            'target_uuid' => $embed['uuid'],
+            'target_id' => $targetId,
+            'target_revision_id' => NULL,
+            'edge_kind' => 'rich_text_embed',
+            'required' => $definition->isRequired() ? 1 : 0,
+          ];
+          $offset++;
+        }
+      }
+    }
+    return $edges;
+  }
+
+  /**
+   * Resolves a UUID-shaped reference to a local id, or NULL.
+   *
+   * Walker-discovered embeds carry the canonical UUID; resolving
+   * to local id is convenience for downstream callers that prefer
+   * target_id. The closure walker uses UUID as the primary key,
+   * so a missing local resolution doesn't break anything — it
+   * just leaves target_id NULL.
+   */
+  private function resolveLocalIdByUuid(string $entityType, string $uuid): ?string {
+    if (!$this->entityTypeManager->hasDefinition($entityType)) {
+      return NULL;
+    }
+    $matches = $this->entityTypeManager->getStorage($entityType)
+      ->loadByProperties(['uuid' => $uuid]);
+    $entity = $matches !== [] ? reset($matches) : NULL;
+    return $entity instanceof EntityInterface ? (string) $entity->id() : NULL;
   }
 
   /**

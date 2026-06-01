@@ -24,6 +24,10 @@ services:
     class: Drupal\content_graph\SensitiveFieldRedactor
   Drupal\content_graph\SensitiveFieldRedactor: '@content_graph.sensitive_field_redactor'
 
+  content_graph.text.rich_text_embed_walker:
+    class: Drupal\content_graph\Text\RichTextEmbedWalker
+  Drupal\content_graph\Text\RichTextEmbedWalkerInterface: '@content_graph.text.rich_text_embed_walker'
+
   content_graph.package.entity_serializer:
     class: Drupal\content_graph\Package\ContentEntitySerializer
     arguments:
