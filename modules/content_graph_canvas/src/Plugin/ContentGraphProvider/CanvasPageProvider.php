@@ -76,6 +76,8 @@ final class CanvasPageProvider extends DefaultEntityProvider {
     ContentEntitySerializerInterface $packageSerializer,
     private readonly CanvasComponentSchemaReaderInterface $schemaReader,
     private readonly LoggerChannelInterface $logger,
+    ?\Drupal\content_graph\Text\RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
+    ?\Drupal\content_graph\Field\FieldTypeClassifier $fieldTypeClassifier = NULL,
   ) {
     parent::__construct(
       $configuration,
@@ -83,6 +85,8 @@ final class CanvasPageProvider extends DefaultEntityProvider {
       $plugin_definition,
       $entityTypeManager,
       $packageSerializer,
+      $richTextEmbedWalker,
+      $fieldTypeClassifier,
     );
   }
 
@@ -98,6 +102,8 @@ final class CanvasPageProvider extends DefaultEntityProvider {
       $container->get(ContentEntitySerializerInterface::class),
       $container->get('content_graph_canvas.component_schema_reader'),
       $container->get('logger.factory')->get('content_graph_canvas'),
+      $container->get(\Drupal\content_graph\Text\RichTextEmbedWalkerInterface::class),
+      $container->get(\Drupal\content_graph\Field\FieldTypeClassifier::class),
     );
   }
 

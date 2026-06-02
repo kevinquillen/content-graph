@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Plugin\ContentGraphProvider;
 
 use Drupal\content_graph\Attribute\ContentGraphProvider;
+use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -54,6 +55,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
     protected readonly EntityTypeManagerInterface $entityTypeManager,
     protected readonly ContentEntitySerializerInterface $packageSerializer,
     protected readonly ?\Drupal\content_graph\Text\RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
+    protected readonly ?FieldTypeClassifier $fieldTypeClassifier = NULL,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -69,6 +71,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
       $container->get('entity_type.manager'),
       $container->get(ContentEntitySerializerInterface::class),
       $container->get(\Drupal\content_graph\Text\RichTextEmbedWalkerInterface::class),
+      $container->get(FieldTypeClassifier::class),
     );
   }
 
@@ -152,8 +155,14 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
         continue;
       }
       $field_type = $definition->getType();
-      if (in_array($field_type, ['entity_reference', 'entity_reference_revisions', 'file', 'image'], TRUE)) {
-        foreach ($this->discoverReferenceEdges($entity, $field_name, $definition, $field_type, $source_revision_id) as $edge) {
+      // Classify the field type via inheritance — catches custom field
+      // types like Site Studio's cohesion_entity_reference_revisions
+      // that extend Drupal's EntityReferenceRevisionsItem. The
+      // canonical type drives the edge_kind mapping; the raw
+      // $field_type goes into the edge row for diagnostics.
+      $canonical = $this->canonicalReferenceType($field_type);
+      if ($canonical !== NULL) {
+        foreach ($this->discoverReferenceEdges($entity, $field_name, $definition, $canonical, $source_revision_id) as $edge) {
           $edges[] = $edge;
         }
         continue;
@@ -387,6 +396,26 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    */
   private function targetTypeFromField(string $field_type): string {
     return in_array($field_type, ['file', 'image'], TRUE) ? 'file' : '';
+  }
+
+  /**
+   * Returns the canonical reference shape for a field type ID, or NULL
+   * when the field isn't reference-like.
+   *
+   * Prefers the FieldTypeClassifier when injected (catches custom
+   * types via class inheritance — Site Studio's
+   * `cohesion_entity_reference_revisions` is the motivating case).
+   * Falls back to the legacy hardcoded list when no classifier is
+   * present, keeping out-of-tree subclasses that override the
+   * constructor working.
+   */
+  private function canonicalReferenceType(string $fieldType): ?string {
+    if ($this->fieldTypeClassifier !== NULL) {
+      return $this->fieldTypeClassifier->classify($fieldType);
+    }
+    return in_array($fieldType, ['entity_reference', 'entity_reference_revisions', 'file', 'image'], TRUE)
+      ? $fieldType
+      : NULL;
   }
 
   /**
