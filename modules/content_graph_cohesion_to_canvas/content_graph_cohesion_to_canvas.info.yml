@@ -1,0 +1,13 @@
+name: Content Graph Cohesion → Canvas
+type: module
+description: 'One-way data-portability tool for migrating Site Studio (Cohesion) content to Drupal Canvas. Provides a per-component mapping registry and (in later phases) a content converter that produces canvas_page entities from cohesion_layout sources with verifiable per-page integrity.'
+package: Content
+# Drupal Canvas requires Drupal 11+, and this submodule depends on
+# Canvas — so the migration tool itself only runs on 11+. The rest of
+# content_graph supports ^10.2 || ^11 || ^12, but this submodule
+# narrows that intentionally.
+core_version_requirement: ^11 || ^12
+dependencies:
+  - content_graph:content_graph
+  - content_graph:content_graph_site_studio
+  - content_graph:content_graph_canvas

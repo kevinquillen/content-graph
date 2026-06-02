@@ -1,0 +1,4 @@
+administer cohesion to canvas mappings:
+  title: 'Administer Cohesion → Canvas migration mappings'
+  description: 'Create, edit, and delete the per-component mapping registry used by the Cohesion → Canvas converter. The mappings are operator-authored translation rules from Cohesion component data to Canvas SDC props.'
+  restrict access: TRUE
