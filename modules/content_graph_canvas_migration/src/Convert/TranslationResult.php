@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_cohesion_to_canvas\Convert;
+namespace Drupal\content_graph_canvas_migration\Convert;
 
 /**
  * Outcome of translating one Cohesion model value.

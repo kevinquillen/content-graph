@@ -498,14 +498,24 @@ Pure read against the existing graph. No new tables, no Canvas
 dependency. Ships first; lets the customer scoping conversation
 use real numbers.
 
-**Phase 1 — Foundations** (~3 days)
+**Phase 1 — Foundations** (~3 days) ✓ DONE (generalized shape)
 
-- `CohesionToCanvasMapping` config entity (id, source componentId,
-  target Canvas component_id, field_mapping, slot_mapping, prop_defaults,
-  component_content_target_strategy)
-- Admin CRUD UI under `/admin/config/content-graph/migration-mappings`
-- `CohesionToCanvasMappingRegistry` service for lookups
-- Schema + tests
+- `CanvasMigrationMapping` config entity in the
+  `content_graph_canvas_migration` submodule. Fields: id, label,
+  **source_builder** (cohesion / layout_builder / paragraphs /
+  bricks — discriminator), source_type_id, canvas_component_id,
+  field_mapping, slot_mapping, prop_defaults,
+  component_content_target_strategy. v1 only supports
+  `source_builder=cohesion`; other walkers are deferred until each
+  source builder's walker lands, no schema changes needed when they
+  do.
+- Admin CRUD UI at `/admin/config/content-graph/migration-mappings`.
+- `CanvasMigrationMappingRegistry` service with
+  `findBySource($builder, $typeId)`, `allFor($builder)`, and
+  `missingFor($builder, $referencedIds)`. Two-level index keyed by
+  `(source_builder, source_type_id)` so different builders can have
+  identically-named source types without colliding.
+- 9 unit tests covering builder-scoped lookups + diff logic.
 
 **Phase 2 — Field-level converter** (~4-5 days)
 

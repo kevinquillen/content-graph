@@ -1,0 +1,14 @@
+services:
+  content_graph_canvas_migration.mapping_registry:
+    class: Drupal\content_graph_canvas_migration\Mapping\CohesionToCanvasMappingRegistry
+    arguments:
+      - '@entity_type.manager'
+  Drupal\content_graph_canvas_migration\Mapping\CohesionToCanvasMappingRegistryInterface: '@content_graph_canvas_migration.mapping_registry'
+
+  content_graph_canvas_migration.reference_translator:
+    class: Drupal\content_graph_canvas_migration\Convert\ReferenceValueTranslator
+
+  content_graph_canvas_migration.instance_converter:
+    class: Drupal\content_graph_canvas_migration\Convert\InstanceConverter
+    arguments:
+      - '@content_graph_canvas_migration.reference_translator'

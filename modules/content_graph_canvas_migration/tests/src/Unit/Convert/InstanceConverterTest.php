@@ -2,18 +2,18 @@
 
 declare(strict_types=1);
 
-namespace Drupal\Tests\content_graph_cohesion_to_canvas\Unit\Convert;
+namespace Drupal\Tests\content_graph_canvas_migration\Unit\Convert;
 
-use Drupal\content_graph_cohesion_to_canvas\Convert\InstanceConverter;
-use Drupal\content_graph_cohesion_to_canvas\Convert\ReferenceValueTranslator;
-use Drupal\content_graph_cohesion_to_canvas\Mapping\CohesionToCanvasMappingInterface;
+use Drupal\content_graph_canvas_migration\Convert\InstanceConverter;
+use Drupal\content_graph_canvas_migration\Convert\ReferenceValueTranslator;
+use Drupal\content_graph_canvas_migration\Mapping\CanvasMigrationMappingInterface;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
- * @covers \Drupal\content_graph_cohesion_to_canvas\Convert\InstanceConverter
+ * @covers \Drupal\content_graph_canvas_migration\Convert\InstanceConverter
  */
-#[Group('content_graph_cohesion_to_canvas')]
+#[Group('content_graph_canvas_migration')]
 final class InstanceConverterTest extends TestCase {
 
   private const HEADING_UUID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -170,8 +170,8 @@ final class InstanceConverterTest extends TestCase {
    * @param array<string, string> $fields
    * @param array<string, mixed> $defaults
    */
-  private function mappingWith(array $fields, array $defaults = []): CohesionToCanvasMappingInterface {
-    $m = $this->createMock(CohesionToCanvasMappingInterface::class);
+  private function mappingWith(array $fields, array $defaults = []): CanvasMigrationMappingInterface {
+    $m = $this->createMock(CanvasMigrationMappingInterface::class);
     $m->method('getFieldMapping')->willReturn($fields);
     $m->method('getPropDefaults')->willReturn($defaults);
     $m->method('getSlotMapping')->willReturn([]);

@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_cohesion_to_canvas\Convert;
+namespace Drupal\content_graph_canvas_migration\Convert;
 
-use Drupal\content_graph_cohesion_to_canvas\Mapping\CohesionToCanvasMappingInterface;
+use Drupal\content_graph_canvas_migration\Mapping\CanvasMigrationMappingInterface;
 
 /**
  * Converts one Cohesion component instance into a Canvas inputs JSON.
@@ -39,10 +39,10 @@ final readonly class InstanceConverter {
    *
    * @param array<string, mixed> $model
    *   Field-UUID-keyed map from `model[<instance_uuid>]`.
-   * @param CohesionToCanvasMappingInterface $mapping
+   * @param CanvasMigrationMappingInterface $mapping
    *   The component's mapping record.
    */
-  public function convert(array $model, CohesionToCanvasMappingInterface $mapping): InstanceConversionResult {
+  public function convert(array $model, CanvasMigrationMappingInterface $mapping): InstanceConversionResult {
     $fieldMapping = $mapping->getFieldMapping();
     $propDefaults = $mapping->getPropDefaults();
     $inputs = [];

@@ -1,6 +1,0 @@
-content_graph_cohesion_to_canvas.mappings:
-  title: 'Cohesion → Canvas mappings'
-  description: 'Per-component translation rules for the Site Studio → Canvas data migration tool.'
-  route_name: entity.cohesion_canvas_mapping.collection
-  parent: content_graph.admin_config
-  weight: 50

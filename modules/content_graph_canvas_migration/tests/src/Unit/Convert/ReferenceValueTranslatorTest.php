@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Drupal\Tests\content_graph_cohesion_to_canvas\Unit\Convert;
+namespace Drupal\Tests\content_graph_canvas_migration\Unit\Convert;
 
-use Drupal\content_graph_cohesion_to_canvas\Convert\ReferenceValueTranslator;
+use Drupal\content_graph_canvas_migration\Convert\ReferenceValueTranslator;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
- * @covers \Drupal\content_graph_cohesion_to_canvas\Convert\ReferenceValueTranslator
+ * @covers \Drupal\content_graph_canvas_migration\Convert\ReferenceValueTranslator
  */
-#[Group('content_graph_cohesion_to_canvas')]
+#[Group('content_graph_canvas_migration')]
 final class ReferenceValueTranslatorTest extends TestCase {
 
   private const MEDIA_UUID = '11111111-1111-4111-8111-111111111111';

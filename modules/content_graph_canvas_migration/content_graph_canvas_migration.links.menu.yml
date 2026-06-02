@@ -1,0 +1,6 @@
+content_graph_canvas_migration.mappings:
+  title: 'Canvas migration mappings'
+  description: 'Per-component translation rules for migrating any supported source page builder (Cohesion today; Layout Builder, Paragraphs, Bricks later) onto Drupal Canvas.'
+  route_name: entity.canvas_migration_mapping.collection
+  parent: content_graph.admin_config
+  weight: 50

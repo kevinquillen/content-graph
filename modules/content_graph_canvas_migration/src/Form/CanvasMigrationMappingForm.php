@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_cohesion_to_canvas\Form;
+namespace Drupal\content_graph_canvas_migration\Form;
 
-use Drupal\content_graph_cohesion_to_canvas\Mapping\CohesionToCanvasMappingInterface;
+use Drupal\content_graph_canvas_migration\Mapping\CanvasMigrationMappingInterface;
 use Drupal\Core\Entity\EntityForm;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormStateInterface;
@@ -21,7 +21,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * AJAX-driven row repeater. Operators who automate this via
  * config-sync edit YAML directly anyway.
  */
-final class CohesionToCanvasMappingForm extends EntityForm {
+final class CanvasMigrationMappingForm extends EntityForm {
 
   public function __construct(
     private readonly EntityTypeManagerInterface $etm,
@@ -41,7 +41,7 @@ final class CohesionToCanvasMappingForm extends EntityForm {
   public function form(array $form, FormStateInterface $form_state): array {
     $form = parent::form($form, $form_state);
     $entity = $this->entity;
-    if (!$entity instanceof CohesionToCanvasMappingInterface) {
+    if (!$entity instanceof CanvasMigrationMappingInterface) {
       return $form;
     }
 
@@ -57,17 +57,31 @@ final class CohesionToCanvasMappingForm extends EntityForm {
       '#type' => 'machine_name',
       '#default_value' => $entity->id() ?? '',
       '#machine_name' => [
-        'exists' => '\\Drupal\\content_graph_cohesion_to_canvas\\Entity\\CohesionToCanvasMapping::load',
+        'exists' => '\\Drupal\\content_graph_canvas_migration\\Entity\\CanvasMigrationMapping::load',
       ],
       '#disabled' => !$entity->isNew(),
     ];
 
-    $form['cohesion_component_id'] = [
-      '#type' => 'textfield',
-      '#title' => $this->t('Source Cohesion componentId'),
-      '#default_value' => $entity->getCohesionComponentId(),
+    $form['source_builder'] = [
+      '#type' => 'select',
+      '#title' => $this->t('Source page builder'),
+      '#options' => [
+        CanvasMigrationMappingInterface::SOURCE_COHESION => $this->t('Site Studio (Cohesion)'),
+        CanvasMigrationMappingInterface::SOURCE_LAYOUT_BUILDER => $this->t('Layout Builder (not yet implemented)'),
+        CanvasMigrationMappingInterface::SOURCE_PARAGRAPHS => $this->t('Paragraphs (not yet implemented)'),
+        CanvasMigrationMappingInterface::SOURCE_BRICKS => $this->t('Bricks (not yet implemented)'),
+      ],
+      '#default_value' => $entity->getSourceBuilder() ?: CanvasMigrationMappingInterface::SOURCE_COHESION,
       '#required' => TRUE,
-      '#description' => $this->t('Machine name from cohesion_component. e.g. <code>cpt_ect_hero</code>.'),
+      '#description' => $this->t('Which page builder this mapping translates from. v1 only supports Cohesion; other walkers land later.'),
+    ];
+
+    $form['source_type_id'] = [
+      '#type' => 'textfield',
+      '#title' => $this->t('Source type identifier'),
+      '#default_value' => $entity->getSourceTypeId(),
+      '#required' => TRUE,
+      '#description' => $this->t('Builder-specific identifier. Cohesion: componentId machine name (e.g. <code>cpt_ect_hero</code>). Paragraphs: paragraph bundle. Layout Builder: layout plugin id or inline block bundle.'),
     ];
 
     $form['canvas_component_id'] = [
@@ -84,7 +98,7 @@ final class CohesionToCanvasMappingForm extends EntityForm {
       '#type' => 'textarea',
       '#title' => $this->t('Field mapping'),
       '#default_value' => $this->renderKeyValueLines($entity->getFieldMapping()),
-      '#description' => $this->t('One mapping per line: <code>&lt;cohesion-field-uuid&gt;: &lt;canvas-prop-name&gt;</code>.'),
+      '#description' => $this->t('One mapping per line: <code>&lt;source-field-id&gt;: &lt;canvas-prop-name&gt;</code>. Source field id is builder-specific (Cohesion: field UUID; Paragraphs: field name; LB: block field name).'),
       '#rows' => 8,
     ];
 
@@ -108,9 +122,9 @@ final class CohesionToCanvasMappingForm extends EntityForm {
       '#type' => 'radios',
       '#title' => $this->t('component_content target strategy'),
       '#options' => [
-        CohesionToCanvasMappingInterface::STRATEGY_INLINE => $this->t('Inline — dereference into each host page (default, simplest post-migration data)'),
-        CohesionToCanvasMappingInterface::STRATEGY_PATTERN => $this->t('Pattern — create Canvas Pattern config entities (reusable, config-sync deployable, not editor-editable)'),
-        CohesionToCanvasMappingInterface::STRATEGY_CANVAS_PAGE => $this->t('canvas_page — create separate canvas_page entities (reusable, editor-editable, more entity rows)'),
+        CanvasMigrationMappingInterface::STRATEGY_INLINE => $this->t('Inline — dereference into each host page (default, simplest post-migration data)'),
+        CanvasMigrationMappingInterface::STRATEGY_PATTERN => $this->t('Pattern — create Canvas Pattern config entities (reusable, config-sync deployable, not editor-editable)'),
+        CanvasMigrationMappingInterface::STRATEGY_CANVAS_PAGE => $this->t('canvas_page — create separate canvas_page entities (reusable, editor-editable, more entity rows)'),
       ],
       '#default_value' => $entity->getComponentContentTargetStrategy(),
       '#description' => $this->t('Only applies when the source is a Cohesion <code>component_content</code> rather than a <code>cohesion_layout</code>. Ignored for layout sources.'),
@@ -125,7 +139,7 @@ final class CohesionToCanvasMappingForm extends EntityForm {
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     parent::submitForm($form, $form_state);
     // Re-parse text-area edits back into structured arrays.
-    /** @var CohesionToCanvasMappingInterface $entity */
+    /** @var CanvasMigrationMappingInterface $entity */
     $entity = $this->entity;
     $entity->set('field_mapping', $this->parseKeyValueLines((string) $form_state->getValue('field_mapping')));
     $entity->set('slot_mapping', $this->parseKeyValueLines((string) $form_state->getValue('slot_mapping')));
