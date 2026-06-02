@@ -25,6 +25,14 @@ services:
       - '@plugin.manager.field.field_type'
   Drupal\content_graph\Field\FieldTypeClassifier: '@content_graph.field_type_classifier'
 
+  content_graph.inventory_generator:
+    class: Drupal\content_graph\Inventory\InventoryGenerator
+    arguments:
+      - '@database'
+      - '@entity_type.manager'
+      - '@module_handler'
+  Drupal\content_graph\Inventory\InventoryGeneratorInterface: '@content_graph.inventory_generator'
+
   content_graph.normalizer:
     class: Drupal\content_graph\GraphNormalizer
     arguments:

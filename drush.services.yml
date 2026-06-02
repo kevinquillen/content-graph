@@ -23,8 +23,6 @@ services:
   content_graph.inventory_commands:
     class: Drupal\content_graph\Commands\InventoryCommands
     arguments:
-      - '@database'
-      - '@entity_type.manager'
-      - '@module_handler'
+      - '@content_graph.inventory_generator'
     tags:
       - { name: drush.command }

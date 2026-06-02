@@ -45,6 +45,14 @@ content_graph.import_upload_dashboard:
   requirements:
     _permission: 'apply content graph imports'
 
+content_graph.inventory:
+  path: '/admin/config/content-graph/inventory'
+  defaults:
+    _controller: '\Drupal\content_graph\Controller\InventoryController::render'
+    _title: 'Page-builder inventory'
+  requirements:
+    _permission: 'view content graph'
+
 content_graph.import_upload_delete:
   path: '/admin/config/content-graph/uploads/{fid}/delete'
   defaults:
