@@ -30,3 +30,9 @@ content_graph.import:
   route_name: content_graph.import
   parent: content_graph.admin_config
   weight: 21
+content_graph.import_upload_dashboard:
+  title: 'Pending import uploads'
+  description: 'Review or delete uploaded import packages that have not yet been applied.'
+  route_name: content_graph.import_upload_dashboard
+  parent: content_graph.admin_config
+  weight: 22

@@ -1,4 +1,8 @@
 services:
+  logger.channel.content_graph:
+    parent: logger.channel_base
+    arguments: ['content_graph']
+
   plugin.manager.content_graph_provider:
     class: Drupal\content_graph\ContentGraphProviderManager
     parent: default_plugin_manager
