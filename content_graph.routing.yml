@@ -1,3 +1,18 @@
+# Landing page for the consolidated Configuration section.
+# `systemAdminMenuBlockPage` renders all direct children of the
+# active menu link as a flat card list — what we want for a section
+# with no sub-categories. (`overview` would render two-level
+# hierarchy and skip blocks whose children have no children, which
+# would leave this page blank.) Each child link's per-route access
+# check filters visibility independently.
+content_graph.admin_config:
+  path: '/admin/config/content-graph'
+  defaults:
+    _controller: '\Drupal\system\Controller\SystemController::systemAdminMenuBlockPage'
+    _title: 'Content Graph'
+  requirements:
+    _permission: 'access administration pages'
+
 content_graph.preview:
   path: '/admin/content/content-graph'
   defaults:

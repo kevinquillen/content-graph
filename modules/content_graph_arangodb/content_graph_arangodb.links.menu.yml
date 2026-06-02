@@ -1,6 +1,6 @@
 content_graph_arangodb.settings:
-  title: 'Content Graph ArangoDB'
+  title: 'ArangoDB settings'
   description: 'Configure the ArangoDB mirror — connection status, sync mode, entity-type allowlist.'
   route_name: content_graph_arangodb.settings
-  parent: system.admin_config_services
-  weight: 11
+  parent: content_graph.admin_config
+  weight: 41
