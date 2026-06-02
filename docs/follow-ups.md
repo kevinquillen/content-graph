@@ -394,6 +394,115 @@ Verify: per-translation `field_body` lands correctly, parent
 pointers rebind across translations, non-translatable fields
 share storage as expected.
 
+### 2.5 Site Studio → Drupal Canvas migration submodule
+
+**Status:** planned, not started. Scoped against an active client
+with ~few hundred Site Studio pages who wants to exit Cohesion
+intact onto Canvas.
+
+#### Why this is feasible
+
+The existing content_graph projection already carries everything
+the conversion needs to discover: every `cohesion_layout` and
+`component_content` entity is indexed, the Site Studio walker
+understands the four reference shapes (bracket-form,
+componentContentId, link-form, paired-key), and reference edges
+are tracked for media / content / componentId / custom_style.
+That means scoping + execution can both be data-driven from the
+graph rather than crawling json_values blobs ad-hoc.
+
+#### What this submodule covers vs what's manual
+
+**Automatable in the submodule:**
+- Inventory / audit (which components are used, frequency, dead components)
+- Mapping registry (Cohesion field UUID → Canvas SDC prop name, per-component)
+- Content converter (cohesion_layout → canvas_page with component_tree)
+- Drush command with --dry-run and per-page reporting
+- Verification pass after conversion
+
+**Manual, irreducible theme work (per Cohesion component):**
+- Author the SDC Twig template
+- Author the Component config entity (prop_field_definitions)
+- Port CSS / JS / behavioral styles from Cohesion theme
+- Resolve Cohesion-specific tokens (spacing, icons, responsive
+  values) that have no SDC equivalent
+
+The mapping is a one-time per-component-pair cost; the converter
+runs N times until clean.
+
+#### Proposed build order (~2 weeks of focused tooling)
+
+1. **`drush content-graph:cohesion-inventory`** (1-2 days) — audit
+   report from the existing graph: total cohesion_layout count,
+   distinct componentIds + frequency, custom_style + template
+   references + frequency, field-type signatures, orphan
+   components (configured but unused). Ships first because it
+   works against any client's current site immediately with no
+   themer dependency — gives real scoping numbers ("23 active
+   components, 4 account for 78% of usage") instead of estimates.
+2. **`CohesionToCanvasMapping` config entity** (~2 days) — schema,
+   admin UI, validation that referenced Canvas Component configs
+   exist. Themer populates this as they build each Canvas
+   component pair. Config-syncable across environments.
+3. **`CohesionToCanvasConverter` service** (4-5 days) — takes a
+   cohesion_layout's json_values + mapping, produces a canvas_page
+   with component_tree items. Reference translation
+   (`[media-reference:media:UUID]` → `{target_uuid, target_entity_type}`).
+   Tree → parent_uuid + slot resolution. Unit + kernel tests
+   using fixtures (don't need real Canvas components to test the
+   transformation logic).
+4. **`drush content-graph:cohesion-convert`** (1-2 days) — batch
+   wrapper, --dry-run, --limit, per-page reporting. Side-by-side
+   mode (new canvas_page next to source) vs in-place mode
+   (replaces source) as a flag.
+5. **Verification command** (1 day) — runs after conversion: every
+   component_tree item references a Canvas Component that exists,
+   no orphan UUIDs, prop names line up with target schema.
+
+#### Open decision: side-by-side vs in-place conversion
+
+- **Side-by-side**: create `canvas_page` entities next to existing
+  `cohesion_layout` content. Safer (A/B compare, cutover when
+  satisfied) but doubles storage during the migration window. Default.
+- **In-place**: replace the cohesion content with canvas content
+  under the same node. Clean but no rollback.
+
+Default to side-by-side; in-place can be a config flag for sites
+that want it.
+
+#### Pitch to a client
+
+> "We can give you a tool that automates the content-side conversion
+> completely — every cohesion_layout becomes a canvas_page
+> automatically — but the visual conversion of each component is
+> manual theme work. The tool reduces what would be a 6-month manual
+> migration to maybe 2 months."
+
+The tool moves their content; their themer moves their look.
+
+#### Realistic project shape
+
+For a customer with ~30 active components and ~few hundred pages:
+
+| Phase | Effort | Owner |
+|-------|--------|-------|
+| Build conversion submodule | ~2 weeks | Module dev |
+| Author SDC templates + styles | 4-20 hours per component | Themer |
+| Map fields + run convert | 2-4 hours per component | Build engineer |
+| QA / visual regression | Per-page basis | QA |
+
+Total ~2-3 months end-to-end for a real customer, of which only
+the first 2 weeks is "build the tool." The rest is theme work
+that no tool can short-circuit.
+
+#### When to start
+
+Defer until the active client engagement is scoped. Run the
+inventory command (step 1) first on their site to produce real
+numbers — that's a 1-2 day investment that pays for itself by
+turning client scoping conversations from "depends" into "23
+components, here's the port order."
+
 ---
 
 ## 3. Background roadmap
