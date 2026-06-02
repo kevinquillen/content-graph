@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph;
 
+use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -18,9 +19,15 @@ final readonly class GraphNormalizer {
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
+   * @param \Drupal\content_graph\Field\FieldTypeClassifier|null $classifier
+   *   Optional field type classifier. NULL falls back to a hardcoded
+   *   list of base reference field types — kept for backward compat
+   *   with out-of-tree subclasses or tests that instantiate manually.
+   *   In normal use the container injects a real instance.
    */
   public function __construct(
     private EntityTypeManagerInterface $entityTypeManager,
+    private ?FieldTypeClassifier $classifier = NULL,
   ) {
   }
 
@@ -58,7 +65,12 @@ final readonly class GraphNormalizer {
         continue;
       }
       $type = $definition->getType();
-      if (in_array($type, ['entity_reference', 'file', 'image', 'entity_reference_revisions'], TRUE)) {
+      if ($this->isReferenceField($type)) {
+        // Reference-like fields are recorded as edges by providers;
+        // skipping the body here prevents duplicating that data in the
+        // document. The classifier catches custom field types like
+        // cohesion_entity_reference_revisions that extend the standard
+        // base classes.
         continue;
       }
       $values = [];
@@ -89,6 +101,21 @@ final readonly class GraphNormalizer {
   public function hash(array $payload): string {
     $this->sortRecursive($payload);
     return hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
+  }
+
+  /**
+   * Returns TRUE when the field type is reference-like.
+   *
+   * Prefers the classifier (catches custom field types via class
+   * inheritance) and falls back to the original hardcoded list when
+   * no classifier is injected — keeps direct instantiation working
+   * for tests or out-of-tree extension points.
+   */
+  private function isReferenceField(string $type): bool {
+    if ($this->classifier !== NULL) {
+      return $this->classifier->isReferenceLike($type);
+    }
+    return in_array($type, ['entity_reference', 'file', 'image', 'entity_reference_revisions'], TRUE);
   }
 
   /**

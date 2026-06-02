@@ -58,6 +58,7 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
   public function __construct(
     private EntityTypeManagerInterface $entityTypeManager,
     private SensitiveFieldRedactor $redactor,
+    private ?\Drupal\content_graph\Field\FieldTypeClassifier $classifier = NULL,
   ) {
   }
 
@@ -175,9 +176,13 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
    */
   private function serializeField(FieldItemListInterface $items, string $field_type, array &$warnings): array {
     $output = [];
+    $canonical = $this->canonicalReferenceType($field_type);
     foreach ($items as $item) {
-      if (in_array($field_type, self::REFERENCE_FIELD_TYPES, TRUE)) {
-        $value = $this->serializeReferenceItem($item, $field_type, $warnings);
+      if ($canonical !== NULL) {
+        // Pass the canonical type to keep the reference-shape logic
+        // simple (target_id → target_uuid rewrite). The original
+        // $field_type column is preserved on the edge row for diagnostics.
+        $value = $this->serializeReferenceItem($item, $canonical, $warnings);
       }
       elseif ($field_type === 'link') {
         $value = $this->serializeLinkItem($item);
@@ -191,6 +196,22 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
       $output[] = $value;
     }
     return $output;
+  }
+
+  /**
+   * Returns the canonical reference shape for a field type, or NULL when
+   * the field isn't reference-like.
+   *
+   * Prefers the FieldTypeClassifier (catches custom types via class
+   * inheritance — Site Studio's cohesion_entity_reference_revisions
+   * is the motivating case) and falls back to the legacy hardcoded
+   * list when the classifier isn't injected.
+   */
+  private function canonicalReferenceType(string $fieldType): ?string {
+    if ($this->classifier !== NULL) {
+      return $this->classifier->classify($fieldType);
+    }
+    return in_array($fieldType, self::REFERENCE_FIELD_TYPES, TRUE) ? $fieldType : NULL;
   }
 
   /**

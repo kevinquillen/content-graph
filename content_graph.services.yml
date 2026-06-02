@@ -15,10 +15,17 @@ services:
       - '@datetime.time'
   Drupal\content_graph\LayoutPositionCache: '@content_graph.layout_position_cache'
 
+  content_graph.field_type_classifier:
+    class: Drupal\content_graph\Field\FieldTypeClassifier
+    arguments:
+      - '@plugin.manager.field.field_type'
+  Drupal\content_graph\Field\FieldTypeClassifier: '@content_graph.field_type_classifier'
+
   content_graph.normalizer:
     class: Drupal\content_graph\GraphNormalizer
     arguments:
       - '@entity_type.manager'
+      - '@content_graph.field_type_classifier'
 
   content_graph.sensitive_field_redactor:
     class: Drupal\content_graph\SensitiveFieldRedactor
@@ -36,6 +43,7 @@ services:
     arguments:
       - '@entity_type.manager'
       - '@content_graph.sensitive_field_redactor'
+      - '@content_graph.field_type_classifier'
   Drupal\content_graph\Package\ContentEntitySerializerInterface: '@content_graph.package.entity_serializer'
 
   content_graph.package.structural_dependency_collector:
