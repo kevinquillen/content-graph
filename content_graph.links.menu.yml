@@ -1,18 +1,32 @@
+# Section landing page under Configuration. Drupal's
+# SystemController::overview() auto-renders a card-list of child menu
+# links (same pattern as /admin/config/services, /admin/config/regional,
+# etc.) — no template work needed.
+content_graph.admin_config:
+  title: 'Content Graph'
+  description: 'Configure indexing, sensitive-field redaction, async pipeline, remote destinations, and graph mirror backends.'
+  route_name: content_graph.admin_config
+  parent: system.admin_config
+  weight: 5
+
+# Operational view — stays under Content because it's not a setting.
 content_graph.preview:
   title: 'Content graph'
   description: 'Preview indexed content dependencies as a graph.'
   route_name: content_graph.preview
   parent: system.admin_content
   weight: 50
+
+# Forms move under the Configuration section.
 content_graph.promote:
   title: 'Promote content'
   description: 'Build a promotion package from selected content.'
   route_name: content_graph.promote
-  parent: system.admin_content
-  weight: 51
+  parent: content_graph.admin_config
+  weight: 20
 content_graph.import:
   title: 'Import content package'
   description: 'Upload and apply a promotion package.'
   route_name: content_graph.import
-  parent: system.admin_content
-  weight: 52
+  parent: content_graph.admin_config
+  weight: 21

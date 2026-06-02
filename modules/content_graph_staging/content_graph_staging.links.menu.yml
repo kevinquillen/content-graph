@@ -1,8 +1,9 @@
 content_graph_staging.destinations:
-  title: 'Content Graph remote destinations'
+  title: 'Remote destinations'
   description: 'Configure where content_graph packages can be pushed (staging, QA, peer production, etc.).'
   route_name: entity.staging_destination.collection
-  parent: system.admin_config_services
+  parent: content_graph.admin_config
+  weight: 30
 
 content_graph_staging.dispatch_log:
   title: 'Content Graph dispatches'
