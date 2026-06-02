@@ -13,6 +13,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\file\Entity\File;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -35,12 +36,24 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 final class ContentGraphImportForm extends FormBase {
 
+  /**
+   * Base URI for uploaded import packages.
+   *
+   * private:// is required (not temporary://) so even a misconfigured
+   * docroot can't expose uploads via the web — private:// is access-
+   * controlled by Drupal's file controller and required to live outside
+   * the docroot by Drupal's own setup rules. Mirrors the staging
+   * dispatcher's OUTBOUND_DIR_URI posture (ADR 0003 §5).
+   */
+  public const UPLOAD_BASE_URI = 'private://cg-import';
+
   public function __construct(
     private readonly ImportPlannerInterface $planner,
     private readonly ImportApplierInterface $applier,
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly FileSystemInterface $fileSystem,
     private readonly AccountInterface $currentUser,
+    private readonly LoggerChannelInterface $logger,
   ) {
   }
 
@@ -54,6 +67,7 @@ final class ContentGraphImportForm extends FormBase {
       $container->get('entity_type.manager'),
       $container->get('file_system'),
       $container->get('current_user'),
+      $container->get('logger.channel.content_graph'),
     );
   }
 
@@ -85,7 +99,7 @@ final class ContentGraphImportForm extends FormBase {
     if (!$form_state->has('upload_subdir')) {
       $form_state->set('upload_subdir', bin2hex(random_bytes(12)));
     }
-    $uploadLocation = 'temporary://cg-import/' . $form_state->get('upload_subdir');
+    $uploadLocation = self::UPLOAD_BASE_URI . '/' . $form_state->get('upload_subdir');
     $this->ensureUploadDirectory($uploadLocation);
 
     $form['package'] = [
@@ -174,8 +188,25 @@ final class ContentGraphImportForm extends FormBase {
         rollbackOnFailure: !((bool) $form_state->getValue('no_rollback')),
       );
       $form_state->set('report', $report);
+      $this->logger->notice(
+        'Import apply by uid=@uid: package=@pkg started=@started completed=@completed rolled_back=@rb',
+        [
+          '@uid' => $this->currentUser->id(),
+          '@pkg' => $report->packageUuid,
+          '@started' => $report->started ? 'y' : 'n',
+          '@completed' => $report->completed ? 'y' : 'n',
+          '@rb' => $report->rolledBack ? 'y' : 'n',
+        ],
+      );
       // Re-plan so the apply button updates if the user wants to retry.
       $form_state->set('plan', $this->planner->plan($path));
+    }
+    catch (\Throwable $e) {
+      $this->logger->error(
+        'Import apply by uid=@uid threw: @msg',
+        ['@uid' => $this->currentUser->id(), '@msg' => $e->getMessage()],
+      );
+      throw $e;
     }
     finally {
       $this->cleanupUpload($form_state);
@@ -184,31 +215,47 @@ final class ContentGraphImportForm extends FormBase {
   }
 
   /**
-   * Creates the upload directory under temporary:// if missing.
+   * Creates the upload directory under private:// if missing.
    *
-   * `managed_file` is supposed to create the upload location lazily,
-   * but failures here surface as opaque errors ("could not move file")
-   * that are hard to debug. Calling prepareDirectory explicitly in
-   * buildForm() means setup problems surface at form render with a
-   * clear message rather than at upload time as a generic move-failed.
+   * Refuses (hard) when private:// is unconfigured — same posture as
+   * the staging dispatcher (ADR 0003 §5). Falling back to temporary://
+   * would risk web-reachable uploads on a misconfigured docroot.
+   * Operators must set $settings['file_private_path'] before the
+   * import form is usable; setup-time inconvenience beats irreversible
+   * exposure of arbitrary package contents.
    */
   private function ensureUploadDirectory(string $uri): void {
     if (!$this->fileSystem->prepareDirectory(
       $uri,
       FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
     )) {
-      // Site's temporary:// is misconfigured or read-only — surface
-      // the cause once at form render rather than letting the
-      // managed_file widget fail opaquely later.
       $this->messenger()->addError($this->t(
-        'Upload directory @uri could not be created. Check the site\'s temporary file path setting.',
-        ['@uri' => $uri],
+        'private:// is not configured on this site, so import uploads cannot be staged securely. Set <code>$settings[\'file_private_path\']</code> in settings.php and clear cache.',
       ));
     }
   }
 
   /**
    * Returns the real-disk path of the uploaded zip, or NULL on error.
+   *
+   * Defense-in-depth checks applied before returning the path:
+   *
+   * 1. **Ownership check** — refuse to process a file whose owner
+   *    doesn't match the current user. Session-hijack mitigation; in
+   *    a clean session this is always a no-op.
+   * 2. **Magic-byte check** — verify the file actually starts with
+   *    the zip header (`PK\x03\x04` or `PK\x05\x06` for empty
+   *    archives) before letting the planner near it. The
+   *    `FileExtension` upload validator only checks `.zip`; a
+   *    renamed `.php.zip` polyglot would pass extension but fail
+   *    here.
+   * 3. **Audit log entry** — every successful upload load is logged
+   *    with operator UID + file URI + sha256 + size so forensics
+   *    has a paper trail even when nothing malicious got through.
+   *
+   * Also marks the file as temporary so Drupal's standard
+   * `file.settings:temporary_maximum_age` cron sweeps abandoned
+   * uploads (preview without apply, browser-close).
    */
   private function resolveUploadedPath(FormStateInterface $form_state): ?string {
     $fids = (array) $form_state->getValue('package', []);
@@ -222,14 +269,25 @@ final class ContentGraphImportForm extends FormBase {
       $this->messenger()->addError($this->t('Uploaded file could not be loaded.'));
       return NULL;
     }
-    // Mark the file as temporary — managed_file defaults to permanent
-    // status, which means abandoned uploads (user previews then walks
-    // away) would never be cleaned up by Drupal core's cron. Marking
-    // temporary opts into the standard
-    // `file.settings:temporary_maximum_age` sweep (default 6h).
-    // submitApply ALSO deletes explicitly for the happy path; this is
-    // the safety net.
+    if ((int) $file->getOwnerId() !== (int) $this->currentUser->id()) {
+      // Hard refuse — even site admin doesn't get to import a file
+      // uploaded by another user. The realistic vector for this is
+      // session hijacking; logging at warning level surfaces it for
+      // forensics.
+      $this->logger->warning(
+        'Import upload owner mismatch: file fid=@fid owner_uid=@owner submitted_by_uid=@submitter — rejected.',
+        [
+          '@fid' => $fid,
+          '@owner' => $file->getOwnerId(),
+          '@submitter' => $this->currentUser->id(),
+        ],
+      );
+      $this->messenger()->addError($this->t('Upload ownership mismatch — refusing to import a file uploaded by another user.'));
+      return NULL;
+    }
     if ($file->isPermanent()) {
+      // Mark temporary so Drupal's cron sweeps abandoned uploads (see
+      // docblock).
       $file->setTemporary();
       $file->save();
     }
@@ -238,7 +296,49 @@ final class ContentGraphImportForm extends FormBase {
       $this->messenger()->addError($this->t('Uploaded file has no real-disk path.'));
       return NULL;
     }
+    if (!$this->looksLikeZip($real)) {
+      $this->logger->warning(
+        'Import upload rejected: file @uri (fid=@fid) does not have a zip magic-byte header.',
+        ['@uri' => $file->getFileUri(), '@fid' => $fid],
+      );
+      $this->messenger()->addError($this->t('Uploaded file is not a valid zip archive.'));
+      return NULL;
+    }
+    // Audit trail — operator + sha256 + size logged before any
+    // planner / applier work happens. info-level: visible by default
+    // in dblog but doesn't spam at warning.
+    $sha = hash_file('sha256', $real);
+    $this->logger->info(
+      'Import upload accepted: uid=@uid uri=@uri sha256=@sha bytes=@bytes',
+      [
+        '@uid' => $this->currentUser->id(),
+        '@uri' => $file->getFileUri(),
+        '@sha' => $sha,
+        '@bytes' => (int) filesize($real),
+      ],
+    );
     return $real;
+  }
+
+  /**
+   * Checks the first four bytes for a zip header.
+   *
+   * Zip archives start with the local-file-header signature
+   * `PK\x03\x04`, or the end-of-central-directory record
+   * `PK\x05\x06` for empty archives. Anything else — a renamed PDF,
+   * a polyglot, a corrupted upload — fails this check before the
+   * file reaches the planner. Cheap (4 bytes) and catches the
+   * common "renamed extension" mistake at upload time instead of
+   * as an opaque planner failure later.
+   */
+  private function looksLikeZip(string $path): bool {
+    $handle = @fopen($path, 'rb');
+    if ($handle === FALSE) {
+      return FALSE;
+    }
+    $head = (string) fread($handle, 4);
+    fclose($handle);
+    return $head === "PK\x03\x04" || $head === "PK\x05\x06";
   }
 
   /**

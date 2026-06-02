@@ -37,6 +37,23 @@ content_graph.import:
   requirements:
     _permission: 'apply content graph imports'
 
+content_graph.import_upload_dashboard:
+  path: '/admin/config/content-graph/uploads'
+  defaults:
+    _controller: '\Drupal\content_graph\Controller\ImportUploadDashboardController::listUploads'
+    _title: 'Pending import uploads'
+  requirements:
+    _permission: 'apply content graph imports'
+
+content_graph.import_upload_delete:
+  path: '/admin/config/content-graph/uploads/{fid}/delete'
+  defaults:
+    _controller: '\Drupal\content_graph\Controller\ImportUploadDashboardController::deleteUpload'
+    _title: 'Delete upload'
+  requirements:
+    _permission: 'apply content graph imports'
+    fid: '\d+'
+
 content_graph.entity_closure_graph_json:
   path: '/admin/content/content-graph/closure/{entity_type}/{uuid}/graph.json'
   defaults:
