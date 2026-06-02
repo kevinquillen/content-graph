@@ -1,0 +1,18 @@
+field.storage_settings.cgcf_test_err_ref:
+  type: mapping
+  label: 'Custom ERR reference (test) settings'
+  mapping:
+    target_type:
+      type: string
+      label: 'Target type'
+
+field.field_settings.cgcf_test_err_ref:
+  type: mapping
+  label: 'Custom ERR reference (test) field settings'
+  mapping:
+    handler:
+      type: string
+      label: 'Handler'
+    handler_settings:
+      type: entity_reference_selection.[%parent.handler]
+      label: 'Handler settings'
