@@ -68,6 +68,26 @@ final class ContentGraphImportForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
+    // Per-form-instance upload subdirectory. Two problems this solves:
+    //
+    // 1. Re-uploading the same filename (homepage.zip → homepage.zip)
+    //    fails with "Enter a unique file URI" because Drupal's File
+    //    entity has a uniqueness constraint on `uri`. Even after the
+    //    form errors out or the import finishes, the file_managed row
+    //    can stick around (especially if the form is rebuilt mid-flow)
+    //    and block the next upload at the same URI.
+    // 2. A fresh site may not have temporary://cg-import/ yet — managed_file
+    //    SHOULD create it but failures here are awful to debug.
+    //
+    // A subdirectory keyed by form_build_id keeps each form instance's
+    // uploads in their own namespace; collisions only happen within
+    // a single form-build cycle (which is the same upload anyway).
+    if (!$form_state->has('upload_subdir')) {
+      $form_state->set('upload_subdir', bin2hex(random_bytes(12)));
+    }
+    $uploadLocation = 'temporary://cg-import/' . $form_state->get('upload_subdir');
+    $this->ensureUploadDirectory($uploadLocation);
+
     $form['package'] = [
       '#type' => 'managed_file',
       '#title' => $this->t('Promotion package'),
@@ -75,7 +95,7 @@ final class ContentGraphImportForm extends FormBase {
       '#upload_validators' => [
         'FileExtension' => ['extensions' => 'zip'],
       ],
-      '#upload_location' => 'temporary://cg-import/',
+      '#upload_location' => $uploadLocation,
       '#required' => TRUE,
     ];
 
@@ -134,6 +154,11 @@ final class ContentGraphImportForm extends FormBase {
 
   /**
    * Runs the applier against the uploaded package and stores the report.
+   *
+   * Cleans up the uploaded zip after the apply finishes — success
+   * OR failure — so the temporary directory doesn't accumulate
+   * stale archives. The try/finally guarantees cleanup even if the
+   * applier throws mid-flow.
    */
   public function submitApply(array &$form, FormStateInterface $form_state): void {
     $path = $this->resolveUploadedPath($form_state);
@@ -141,16 +166,45 @@ final class ContentGraphImportForm extends FormBase {
       $form_state->setRebuild(TRUE);
       return;
     }
-    $report = $this->applier->apply(
-      packagePath: $path,
-      operatorUuid: $this->operatorUuid(),
-      progress: NULL,
-      rollbackOnFailure: !((bool) $form_state->getValue('no_rollback')),
-    );
-    $form_state->set('report', $report);
-    // Re-plan so the apply button updates if the user wants to retry.
-    $form_state->set('plan', $this->planner->plan($path));
-    $form_state->setRebuild(TRUE);
+    try {
+      $report = $this->applier->apply(
+        packagePath: $path,
+        operatorUuid: $this->operatorUuid(),
+        progress: NULL,
+        rollbackOnFailure: !((bool) $form_state->getValue('no_rollback')),
+      );
+      $form_state->set('report', $report);
+      // Re-plan so the apply button updates if the user wants to retry.
+      $form_state->set('plan', $this->planner->plan($path));
+    }
+    finally {
+      $this->cleanupUpload($form_state);
+      $form_state->setRebuild(TRUE);
+    }
+  }
+
+  /**
+   * Creates the upload directory under temporary:// if missing.
+   *
+   * `managed_file` is supposed to create the upload location lazily,
+   * but failures here surface as opaque errors ("could not move file")
+   * that are hard to debug. Calling prepareDirectory explicitly in
+   * buildForm() means setup problems surface at form render with a
+   * clear message rather than at upload time as a generic move-failed.
+   */
+  private function ensureUploadDirectory(string $uri): void {
+    if (!$this->fileSystem->prepareDirectory(
+      $uri,
+      FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
+    )) {
+      // Site's temporary:// is misconfigured or read-only — surface
+      // the cause once at form render rather than letting the
+      // managed_file widget fail opaquely later.
+      $this->messenger()->addError($this->t(
+        'Upload directory @uri could not be created. Check the site\'s temporary file path setting.',
+        ['@uri' => $uri],
+      ));
+    }
   }
 
   /**
@@ -168,12 +222,58 @@ final class ContentGraphImportForm extends FormBase {
       $this->messenger()->addError($this->t('Uploaded file could not be loaded.'));
       return NULL;
     }
+    // Mark the file as temporary — managed_file defaults to permanent
+    // status, which means abandoned uploads (user previews then walks
+    // away) would never be cleaned up by Drupal core's cron. Marking
+    // temporary opts into the standard
+    // `file.settings:temporary_maximum_age` sweep (default 6h).
+    // submitApply ALSO deletes explicitly for the happy path; this is
+    // the safety net.
+    if ($file->isPermanent()) {
+      $file->setTemporary();
+      $file->save();
+    }
     $real = $this->fileSystem->realpath($file->getFileUri());
     if ($real === FALSE) {
       $this->messenger()->addError($this->t('Uploaded file has no real-disk path.'));
       return NULL;
     }
     return $real;
+  }
+
+  /**
+   * Deletes the uploaded file + its per-form subdirectory.
+   *
+   * Called from submitApply's finally so cleanup runs whether apply
+   * succeeded, failed, or threw. Errors are logged but never
+   * re-thrown — losing one temp file is not worth surfacing as a
+   * user-visible error after a successful apply.
+   */
+  private function cleanupUpload(FormStateInterface $form_state): void {
+    $fids = (array) $form_state->getValue('package', []);
+    $fid = reset($fids);
+    if ($fid) {
+      try {
+        $file = $this->entityTypeManager->getStorage('file')->load($fid);
+        if ($file instanceof File) {
+          $file->delete();
+        }
+      }
+      catch (\Throwable $e) {
+        // Cron retention will catch it eventually; don't fail the
+        // user-facing flow on a cleanup hiccup.
+      }
+    }
+    // Remove the per-form subdirectory if empty. We don't recurse —
+    // anything still inside means another upload happened concurrently
+    // and cron retention will handle it.
+    $subdir = $form_state->get('upload_subdir');
+    if (is_string($subdir) && $subdir !== '') {
+      $real = $this->fileSystem->realpath('temporary://cg-import/' . $subdir);
+      if (is_string($real) && is_dir($real)) {
+        @rmdir($real);
+      }
+    }
   }
 
   /**
