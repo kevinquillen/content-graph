@@ -532,24 +532,75 @@ Three sub-phases of increasing ambition:
   AND Cohesion is installed. Falls back to textfield for builders
   whose walkers don't exist yet (LB, Paragraphs, Bricks).
 
-- **1.5b — Per-component "Suggest" button** (~2 days)
-  New `CohesionComponentSchemaReader` parallel to the existing
-  Canvas one. Walks `cohesion_component.json_values` and emits a
-  normalized `(field_uuid, field_type, label, is_multi)` list +
-  `(dropzone_uuid, name)` list.
+- **1.5b — Per-component "Suggest" button** (~3 days)
 
-  New `MigrationMappingSuggester` service. Given source reader's
-  output + a target Canvas Component config, runs the field-type
-  mapping table (Cohesion form element → SDC prop schema shape)
-  and produces:
-   - Suggested SDC schema YAML (themer's starting point)
-   - Pre-populated `field_mapping` + `slot_mapping` keyed by
-     source UUIDs
+  *Built around a pluggable form-element mapping registry, NOT a
+  hardcoded translation table.* Every customer site that's been on
+  Cohesion for any length of time has at least one custom form
+  element built to solve some specific need. A hardcoded table
+  makes those custom elements a "wait for upstream" blocker.
+  Plugins make them a 20-line extension in the customer's own
+  module.
 
-  "Suggest mappings" button on the migration mapping form. Click
-  → run suggester for the selected source+target pair → fill the
-  textareas with `# AUTO:` line prefixes so operator sees what's
-  suggested vs operator-authored.
+  **`FormElementMapperInterface`** + `#[FormElementMapper]`
+  attribute. Each plugin declares which Cohesion form element
+  type(s) it handles and returns a suggested Canvas SDC prop
+  schema fragment. Plugin manager picks first-applicable by
+  priority — higher priority wins, so custom mappers can override
+  our built-ins for site-specific interpretations.
+
+  Plugin contract:
+
+  ```php
+  interface FormElementMapperInterface {
+    public function appliesTo(string $cohesionFormElementType): bool;
+    /** @return array<string, mixed> Canvas SDC prop schema fragment */
+    public function suggestProp(array $sourceFormElement): array;
+  }
+  ```
+
+  Plugin sees the FULL source element (label, defaults, options,
+  cardinality), not just the type — lets mappers produce richer
+  suggestions like emitting a Canvas enum with the same options
+  when the source is a select with known choices.
+
+  Ships with built-in plugins covering Cohesion's common form
+  element types (one per row of the translation table below).
+  Each built-in is small (~20 lines) and has a unit test. Custom
+  modules ship additional plugins for site-specific types.
+
+  **Fallback for unmapped types**: when no plugin claims a
+  Cohesion form element type, the suggester emits
+  `{type: string, title: <label>, '#requires_review': true}` and
+  logs at notice level. Operator sees a flagged suggestion
+  rather than silent omission.
+
+  **Supporting pieces:**
+
+  - `CohesionComponentSchemaReader` parallel to the existing
+    Canvas one. Walks `cohesion_component.json_values` and emits
+    a normalized `(field_uuid, field_type, label, is_multi)` list
+    + `(dropzone_uuid, name)` list. Passes the full element record
+    to plugins so they can inspect labels / options / defaults.
+  - `MigrationMappingSuggester` service. Iterates source elements,
+    dispatches to plugin manager per type, assembles suggested
+    SDC schema YAML + pre-populated `field_mapping` /
+    `slot_mapping`.
+  - "Suggest mappings" button on the migration mapping form.
+    Click → run suggester for the selected source+target pair →
+    fill the textareas with `# AUTO:` line prefixes so operator
+    sees what's suggested vs operator-authored.
+
+  **Adjacent extension points worth noting but defer**:
+
+  - `TargetPropMapperInterface` — symmetric plugin point for the
+    Canvas side, when inferring from existing target Components
+    that need custom interpretation. Build when first customer
+    needs it.
+  - `hook_canvas_migration_suggestion_alter()` — fires after all
+    plugins have run; lets a module post-process the whole
+    suggestion. Useful for "all our headings default to h2"
+    site-wide adjustments.
 
 - **1.5c — Bulk bootstrap** (~2-3 days)
   `drush content-graph:canvas-migrate:bootstrap` command. Walks
