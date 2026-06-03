@@ -534,7 +534,7 @@ Three sub-phases of increasing ambition:
 
 - **1.5b — Per-component "Suggest" button** (~3 days)
 
-  *Built around a pluggable form-element mapping registry, NOT a
+  *Built around a pluggable ComponentPropMapper registry, NOT a
   hardcoded translation table.* Every customer site that's been on
   Cohesion for any length of time has at least one custom form
   element built to solve some specific need. A hardcoded table
@@ -542,20 +542,53 @@ Three sub-phases of increasing ambition:
   Plugins make them a 20-line extension in the customer's own
   module.
 
-  **`FormElementMapperInterface`** + `#[FormElementMapper]`
-  attribute. Each plugin declares which Cohesion form element
-  type(s) it handles and returns a suggested Canvas SDC prop
-  schema fragment. Plugin manager picks first-applicable by
-  priority — higher priority wins, so custom mappers can override
-  our built-ins for site-specific interpretations.
+  Naming: `ComponentPropMapper` is deliberately builder-agnostic.
+  v1 only ships Cohesion source plugins, but the same plugin point
+  serves future Layout Builder, Paragraphs, and Bricks walkers —
+  each contributes its own per-source-builder mappers without
+  collision (see `appliesTo` signature below). Uses Canvas's
+  `prop` vocabulary because the output is always a Canvas SDC
+  prop schema fragment regardless of source.
+
+  **`ComponentPropMapperInterface`** + `#[ComponentPropMapper]`
+  attribute. Each plugin declares which `(source_builder,
+  source_element_type)` pairs it handles and returns a suggested
+  Canvas SDC prop schema fragment. Plugin manager picks first-
+  applicable by priority — higher priority wins, so custom
+  mappers can override built-ins for site-specific interpretations.
 
   Plugin contract:
 
   ```php
-  interface FormElementMapperInterface {
-    public function appliesTo(string $cohesionFormElementType): bool;
-    /** @return array<string, mixed> Canvas SDC prop schema fragment */
-    public function suggestProp(array $sourceFormElement): array;
+  interface ComponentPropMapperInterface {
+
+    /**
+     * Returns TRUE when this mapper handles the given source
+     * element type for a specific source builder.
+     *
+     * Source-builder-aware so a single plugin manager serves all
+     * supported builders. A Cohesion-specific mapper checks
+     * $sourceBuilder === 'cohesion'; a Paragraphs-specific one
+     * checks $sourceBuilder === 'paragraphs'. No collision; clean
+     * scoping.
+     */
+    public function appliesTo(string $sourceBuilder, string $sourceElementType): bool;
+
+    /**
+     * Returns the suggested Canvas SDC prop schema fragment.
+     *
+     * Output goes verbatim under `props.properties.<prop_name>`
+     * in the generated SDC schema.
+     *
+     * @param array<string, mixed> $sourceElement
+     *   The full source element record (label, defaults, options,
+     *   cardinality, type). Lets mappers produce richer
+     *   suggestions than a type-only lookup would.
+     *
+     * @return array<string, mixed>
+     */
+    public function suggestProp(array $sourceElement): array;
+
   }
   ```
 
@@ -593,14 +626,15 @@ Three sub-phases of increasing ambition:
 
   **Adjacent extension points worth noting but defer**:
 
-  - `TargetPropMapperInterface` — symmetric plugin point for the
-    Canvas side, when inferring from existing target Components
-    that need custom interpretation. Build when first customer
-    needs it.
+  - `CanvasPropConsumerInterface` — symmetric plugin point for
+    the Canvas TARGET side, for cases where the inference walks
+    an existing target Component to figure out what shape it
+    expects. Build when first customer needs it.
   - `hook_canvas_migration_suggestion_alter()` — fires after all
     plugins have run; lets a module post-process the whole
-    suggestion. Useful for "all our headings default to h2"
-    site-wide adjustments.
+    suggestion as a cross-cutting tweak ("all our headings
+    default to h2"). Hooks earn their place as alteration
+    points; plugins earn theirs as registration points.
 
 - **1.5c — Bulk bootstrap** (~2-3 days)
   `drush content-graph:canvas-migrate:bootstrap` command. Walks
