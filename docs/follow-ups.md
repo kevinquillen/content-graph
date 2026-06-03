@@ -517,6 +517,87 @@ use real numbers.
   identically-named source types without colliding.
 - 9 unit tests covering builder-scoped lookups + diff logic.
 
+**Phase 1.5 — Mapping-authoring assist** (~5-6 days, split into three sub-phases that ship independently)
+
+The structural mapping between Site Studio and Canvas is clean:
+**form elements become props, dropzones become slots**. Once that
+parlance is established, the per-component mapping authoring is
+mostly mechanical — and tractable to automate.
+
+Three sub-phases of increasing ambition:
+
+- **1.5a — Source component dropdown** (~1 day) ✓ DONE
+  Source_type_id widget renders as a select populated from
+  installed `cohesion_component` configs when source_builder=cohesion
+  AND Cohesion is installed. Falls back to textfield for builders
+  whose walkers don't exist yet (LB, Paragraphs, Bricks).
+
+- **1.5b — Per-component "Suggest" button** (~2 days)
+  New `CohesionComponentSchemaReader` parallel to the existing
+  Canvas one. Walks `cohesion_component.json_values` and emits a
+  normalized `(field_uuid, field_type, label, is_multi)` list +
+  `(dropzone_uuid, name)` list.
+
+  New `MigrationMappingSuggester` service. Given source reader's
+  output + a target Canvas Component config, runs the field-type
+  mapping table (Cohesion form element → SDC prop schema shape)
+  and produces:
+   - Suggested SDC schema YAML (themer's starting point)
+   - Pre-populated `field_mapping` + `slot_mapping` keyed by
+     source UUIDs
+
+  "Suggest mappings" button on the migration mapping form. Click
+  → run suggester for the selected source+target pair → fill the
+  textareas with `# AUTO:` line prefixes so operator sees what's
+  suggested vs operator-authored.
+
+- **1.5c — Bulk bootstrap** (~2-3 days)
+  `drush content-graph:canvas-migrate:bootstrap` command. Walks
+  every Cohesion component referenced in the graph projection
+  (Phase 0's inventory already finds these), runs the per-
+  component suggester for each, and writes:
+   - Draft `CanvasMigrationMapping` configs (status=auto) for
+     each, linked to suggested target component ids
+   - Stub `.component.yml` scaffolds to a chosen theme directory
+     for the themer to complete (Twig + CSS still operator/themer
+     work)
+   - A confidence-scored report: high (clear type match),
+     medium (operator review), low (Cohesion-specific type
+     requires decision — spacing tokens, icon pickers, etc.
+     pass through as raw strings; themer's SDC decides what to
+     do with them)
+
+  Output is a complete skeleton: every Canvas component scaffold
+  + every mapping. Themer focuses on Twig + CSS. Operator
+  reviews and approves the auto-generated configs.
+
+**Field-type translation table** (used by 1.5b + 1.5c):
+
+| Cohesion form element | Suggested Canvas prop |
+|---|---|
+| Text input | `{type: string, title: <label>}` |
+| Textarea / WYSIWYG | `{type: string, title: <label>}` (themer adds `format: html` if appropriate) |
+| Number | `{type: number, title: <label>}` |
+| Checkbox / toggle | `{type: boolean, title: <label>}` |
+| Select with options | `{type: string, enum: [...], title: <label>}` |
+| Media picker | `{$ref: json-schema-definitions://canvas.module/image, title: <label>}` |
+| Link | `{$ref: json-schema-definitions://canvas.module/link, title: <label>}` |
+| Entity reference (node/term) | `{$ref: ..., title: <label>}` (target_type hint from source) |
+| Color picker | `{type: string, title: <label>}` (hex passes through) |
+| Cohesion-specific (spacing tokens, icons, responsive) | `{type: string, title: <label>}` — value passes through; themer decides |
+| Dropzone | Slot at same name (or operator-edited slot name) |
+
+**The bigger pitch this unlocks:**
+
+> Run our bootstrap command. We generate every Canvas Component
+> scaffold and every mapping config from your current Site Studio
+> data. Your themer focuses on Twig + CSS — nothing else. We
+> verify per-page that 100% of your content data made it across.
+
+That's the customer-facing value prop when 1.5c lands. Reduces
+the engagement from "5-month manual rebuild" to "5-week tool-
+driven migration with theming refinement."
+
 **Phase 2 — Field-level converter** (~4-5 days)
 
 - `InstanceConverter` — model[uuid] map → Canvas inputs JSON via mapping

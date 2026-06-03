@@ -76,13 +76,10 @@ final class CanvasMigrationMappingForm extends EntityForm {
       '#description' => $this->t('Which page builder this mapping translates from. v1 only supports Cohesion; other walkers land later.'),
     ];
 
-    $form['source_type_id'] = [
-      '#type' => 'textfield',
-      '#title' => $this->t('Source type identifier'),
-      '#default_value' => $entity->getSourceTypeId(),
-      '#required' => TRUE,
-      '#description' => $this->t('Builder-specific identifier. Cohesion: componentId machine name (e.g. <code>cpt_ect_hero</code>). Paragraphs: paragraph bundle. Layout Builder: layout plugin id or inline block bundle.'),
-    ];
+    $form['source_type_id'] = $this->sourceTypeIdElement(
+      $entity->getSourceBuilder() ?: CanvasMigrationMappingInterface::SOURCE_COHESION,
+      $entity->getSourceTypeId(),
+    );
 
     $form['canvas_component_id'] = [
       '#type' => 'select',
@@ -135,15 +132,24 @@ final class CanvasMigrationMappingForm extends EntityForm {
 
   /**
    * {@inheritdoc}
+   *
+   * Pre-parses textarea-shaped fields BEFORE the parent's
+   * copyFormValuesToEntity() runs. The CanvasMigrationMapping
+   * entity declares `field_mapping`, `slot_mapping`, and
+   * `prop_defaults` as typed `array` properties (PHP 8 typed
+   * property promotion), so the parent's `$entity->set('field_mapping',
+   * $string)` blows up with a TypeError when given the raw
+   * textarea string. Mutating form_state's values here means the
+   * entity only ever sees arrays.
    */
-  public function submitForm(array &$form, FormStateInterface $form_state): void {
-    parent::submitForm($form, $form_state);
-    // Re-parse text-area edits back into structured arrays.
-    /** @var CanvasMigrationMappingInterface $entity */
-    $entity = $this->entity;
-    $entity->set('field_mapping', $this->parseKeyValueLines((string) $form_state->getValue('field_mapping')));
-    $entity->set('slot_mapping', $this->parseKeyValueLines((string) $form_state->getValue('slot_mapping')));
-    $entity->set('prop_defaults', $this->parseKeyValueLines((string) $form_state->getValue('prop_defaults')));
+  protected function copyFormValuesToEntity(\Drupal\Core\Entity\EntityInterface $entity, array $form, FormStateInterface $form_state): void {
+    foreach (['field_mapping', 'slot_mapping', 'prop_defaults'] as $key) {
+      $raw = $form_state->getValue($key);
+      if (is_string($raw)) {
+        $form_state->setValue($key, $this->parseKeyValueLines($raw));
+      }
+    }
+    parent::copyFormValuesToEntity($entity, $form, $form_state);
   }
 
   /**
@@ -210,6 +216,68 @@ final class CanvasMigrationMappingForm extends EntityForm {
     }
     $options = [];
     foreach ($this->etm->getStorage('component')->loadMultiple() as $id => $component) {
+      $options[(string) $id] = (string) ($component->label() ?: $id);
+    }
+    asort($options);
+    return $options;
+  }
+
+  /**
+   * Builds the source_type_id form element, picking widget by builder.
+   *
+   * When source_builder=cohesion AND the cohesion_component entity
+   * type is installed, render a select populated from the installed
+   * components — operator picks rather than types a UUID-shaped id.
+   * Other source builders fall back to a textfield until each one's
+   * walker (and its corresponding id source) lands.
+   *
+   * The default value is honored across both widget shapes, so
+   * switching source_builder + saving + reopening renders the right
+   * widget without losing the value.
+   *
+   * @return array<string, mixed>
+   */
+  private function sourceTypeIdElement(string $sourceBuilder, string $currentValue): array {
+    if (
+      $sourceBuilder === CanvasMigrationMappingInterface::SOURCE_COHESION
+      && $this->etm->hasDefinition('cohesion_component')
+    ) {
+      return [
+        '#type' => 'select',
+        '#title' => $this->t('Source Cohesion component'),
+        '#options' => $this->cohesionComponentOptions(),
+        '#default_value' => $currentValue,
+        '#required' => TRUE,
+        '#empty_option' => $this->t('- Select -'),
+        '#description' => $this->t('Cohesion <code>cohesion_component</code> machine name. List sourced from installed components.'),
+      ];
+    }
+    return [
+      '#type' => 'textfield',
+      '#title' => $this->t('Source type identifier'),
+      '#default_value' => $currentValue,
+      '#required' => TRUE,
+      '#description' => $this->t('Builder-specific identifier. Cohesion: componentId machine name (e.g. <code>cpt_ect_hero</code>). Paragraphs: paragraph bundle. Layout Builder: layout plugin id or inline block bundle.'),
+    ];
+  }
+
+  /**
+   * Returns installed Cohesion component config ids as select options.
+   *
+   * Parallel to canvasComponentOptions(). Used when source_builder is
+   * cohesion AND the Cohesion module is installed. Each Cohesion
+   * component config has both a machine-name id and a human-readable
+   * label; we key by id (the value the mapping stores) and label the
+   * option for the operator.
+   *
+   * @return array<string, string>
+   */
+  private function cohesionComponentOptions(): array {
+    if (!$this->etm->hasDefinition('cohesion_component')) {
+      return [];
+    }
+    $options = [];
+    foreach ($this->etm->getStorage('cohesion_component')->loadMultiple() as $id => $component) {
       $options[(string) $id] = (string) ($component->label() ?: $id);
     }
     asort($options);
