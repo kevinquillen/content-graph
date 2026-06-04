@@ -133,13 +133,23 @@ final readonly class PropTranslator implements PropTranslatorInterface {
    * Select with extracted options → enum + meta:enum.
    * Select with no options → string (no enum) + review note.
    *
-   * **Dot-key safeguard**: Drupal config storage rejects map keys
-   * containing dots (`"1.5"` etc.) because dots are reserved as
-   * config-key path separators. The values still go in the enum
-   * sequence (sequence elements may contain dots), but the
+   * **Unsafe-map-key safeguard**. Drupal config storage rejects
+   * certain map keys. The values still go in the enum sequence
+   * (sequence elements have no key constraints), but the
    * corresponding entries are omitted from `meta:enum` (where
-   * values become map keys). Operator gets a review note if any
-   * labels were dropped this way.
+   * values become map keys). Two known failure modes:
+   *
+   * 1. **Dots** — `"1.5"` etc. Reserved as config-path separators.
+   * 2. **Leading digit + letter** — `"2rem"`, `"16xl"`, `"1.5x"`.
+   *    Drupal's config schema validator rejects these because they
+   *    look numeric but aren't.
+   *
+   * Safe keys (verified against Mercury / Haven / Byte): identifier-
+   * style (`text-xs`, `coh_large`) AND all-digit-with-separators
+   * (`2:1`, `16:9`). The detector below covers both rules.
+   *
+   * Operator gets a review note enumerating any values whose labels
+   * were dropped so they can rename source-side if needed.
    */
   private function selectProp(NormalizedField $field): PropTranslation {
     $rawOptions = is_array($field->settings['options'] ?? NULL) ? $field->settings['options'] : [];
@@ -155,8 +165,7 @@ final readonly class PropTranslator implements PropTranslatorInterface {
       if (!isset($option['label']) || !is_scalar($option['label'])) {
         continue;
       }
-      if (str_contains($value, '.')) {
-        // Drupal config storage rejects dots in map keys.
+      if ($this->isUnsafeMapKey($value)) {
         $droppedLabelValues[] = $value;
         continue;
       }
@@ -190,7 +199,7 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     $reviewNote = NULL;
     if ($droppedLabelValues !== []) {
       $reviewNote = sprintf(
-        'Prop `%s` (form-select): %d enum value(s) contain dots (`%s`) — Drupal config storage rejects dots in map keys, so their human-readable labels were dropped from `meta:enum`. The values themselves are preserved in `enum`. If the labels matter, consider renaming the source Cohesion option values to remove dots (e.g. `1_5` instead of `1.5`).',
+        'Prop `%s` (form-select): %d enum value(s) contain characters Drupal config storage rejects in map keys (`%s`). Their human-readable labels were dropped from `meta:enum` — the values themselves are preserved in `enum` and Canvas will fall back to showing the raw value in the dropdown. If the labels matter, rename the source Cohesion option values (e.g. `1_5` instead of `1.5`, `two_rem` instead of `2rem`) and regenerate.',
         $field->sanitizedPropName(),
         count($droppedLabelValues),
         implode(', ', $droppedLabelValues),
@@ -198,6 +207,42 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     }
 
     return new PropTranslation($schema, $reviewNote);
+  }
+
+  /**
+   * TRUE when a string can't be used as a Drupal config map key.
+   *
+   * Drupal config schema is conservative about map keys. Verified
+   * by real config-import failures on customer data:
+   *
+   * - Empty string → rejected.
+   * - Contains a dot → rejected (`"1.5"`). Dots are config-path
+   *   separators.
+   * - Starts with a digit AND contains a letter → rejected
+   *   (`"2rem"`, `"16xl"`). Looks neither numeric nor identifier-
+   *   shaped to the validator.
+   * - Contains markup or special characters → rejected (SVG
+   *   strings, paths with `/`, anything outside the safe set).
+   *
+   * Allowed shape (whitelist):
+   *
+   * - Identifier-style: starts with letter, then letters / digits /
+   *   underscores / hyphens (`text-xs`, `coh_large`).
+   * - Numeric-with-separators: starts with digit, then digits /
+   *   underscores / colons / hyphens (`2:1`, `16:9`, `2-3-4`).
+   *
+   * Anything else is unsafe; the meta:enum label is dropped and a
+   * review note alerts the operator to rename the source value if
+   * they want labels preserved.
+   */
+  private function isUnsafeMapKey(string $value): bool {
+    if ($value === '') {
+      return TRUE;
+    }
+    return preg_match(
+      '/^(?:[a-zA-Z][a-zA-Z0-9_\-]*|[0-9][0-9_:\-]*)$/',
+      $value,
+    ) !== 1;
   }
 
   /**

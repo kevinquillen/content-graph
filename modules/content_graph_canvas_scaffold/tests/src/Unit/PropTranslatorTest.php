@@ -56,7 +56,6 @@ final class PropTranslatorTest extends TestCase {
       formFieldUid: 'form-select', modelType: NULL,
       settings: [
         'options' => [
-          ['label' => 'Original', 'value' => ''],
           ['label' => 'Large (W1024)', 'value' => 'coh_large'],
           ['label' => 'Medium (W768)', 'value' => 'coh_medium'],
         ],
@@ -64,48 +63,125 @@ final class PropTranslatorTest extends TestCase {
       required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
     );
     $result = (new PropTranslator())->translate($field);
-    $this->assertSame(['', 'coh_large', 'coh_medium'], $result->schema['enum']);
+    $this->assertSame(['coh_large', 'coh_medium'], $result->schema['enum']);
     $this->assertSame([
-      '' => 'Original',
       'coh_large' => 'Large (W1024)',
       'coh_medium' => 'Medium (W768)',
     ], $result->schema['meta:enum']);
-    $this->assertSame([''], $result->schema['examples']);
+    $this->assertSame(['coh_large'], $result->schema['examples']);
     $this->assertNull($result->reviewNote);
   }
 
   /**
-   * Real bug from Canvas config import: enum values containing dots
-   * (e.g. "1.5") fail when used as keys in `meta:enum` because
-   * Drupal config storage doesn't allow dots in map keys. The
-   * translator preserves the value in `enum` but skips the label
-   * for that specific value and emits a review note.
+   * Empty-string enum values (Cohesion uses these for "default" /
+   * "no value" options) still go in the `enum` sequence but get
+   * dropped from `meta:enum` since empty keys aren't valid in
+   * Drupal config map keys.
    */
-  public function testFormSelectDropsMetaEnumLabelsForDotContainingValues(): void {
+  public function testFormSelectKeepsEmptyValueInEnumButDropsLabel(): void {
     $field = new NormalizedField(
-      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Scale',
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Size',
+      formFieldUid: 'form-select', modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => 'Default', 'value' => ''],
+          ['label' => 'Large', 'value' => 'large'],
+        ],
+      ],
+      required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
+    );
+    $result = (new PropTranslator())->translate($field);
+    $this->assertSame(['', 'large'], $result->schema['enum']);
+    $this->assertSame(['large' => 'Large'], $result->schema['meta:enum']);
+    $this->assertNotNull($result->reviewNote);
+  }
+
+  /**
+   * SVG markup as an enum value (operator-saved SVG icons in
+   * Cohesion's form-select choices) — value preserved in `enum`,
+   * label dropped from `meta:enum` because special characters
+   * aren't valid in Drupal config map keys.
+   */
+  public function testFormSelectKeepsSvgValueInEnumButDropsLabel(): void {
+    $svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>';
+    $field = new NormalizedField(
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Icon',
+      formFieldUid: 'form-select', modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => 'House icon', 'value' => $svg],
+          ['label' => 'None', 'value' => 'none'],
+        ],
+      ],
+      required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
+    );
+    $result = (new PropTranslator())->translate($field);
+    $this->assertContains($svg, $result->schema['enum']);
+    $this->assertSame(['none' => 'None'], $result->schema['meta:enum']);
+    $this->assertNotNull($result->reviewNote);
+  }
+
+  /**
+   * Two real Canvas config-import bugs surfaced via testing on
+   * actual customer data:
+   *
+   * 1. "1.5" keys fail (dots reserved as config-path separators)
+   * 2. "2rem"/"16xl" keys fail (leading digit + letter looks
+   *    neither numeric nor identifier-shaped to the validator)
+   *
+   * Both patterns preserve the value in `enum` but drop the
+   * label from `meta:enum`, with a review note.
+   */
+  public function testFormSelectDropsLabelsForUnsafeMapKeys(): void {
+    $field = new NormalizedField(
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Spacing',
       formFieldUid: 'form-select', modelType: NULL,
       settings: [
         'options' => [
           ['label' => 'Default', 'value' => 'default'],
           ['label' => '1.5x', 'value' => '1.5'],
-          ['label' => '2x', 'value' => '2.0'],
+          ['label' => '2 rem', 'value' => '2rem'],
           ['label' => 'Triple', 'value' => 'triple'],
         ],
       ],
       required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
     );
     $result = (new PropTranslator())->translate($field);
-    // All four values land in enum (the sequence accepts dots).
-    $this->assertSame(['default', '1.5', '2.0', 'triple'], $result->schema['enum']);
-    // Only the non-dot values get labels (the map keys must not contain dots).
+    $this->assertSame(['default', '1.5', '2rem', 'triple'], $result->schema['enum']);
     $this->assertSame([
       'default' => 'Default',
       'triple' => 'Triple',
     ], $result->schema['meta:enum']);
     $this->assertNotNull($result->reviewNote);
     $this->assertStringContainsString('1.5', $result->reviewNote);
-    $this->assertStringContainsString('2.0', $result->reviewNote);
+    $this->assertStringContainsString('2rem', $result->reviewNote);
+  }
+
+  /**
+   * Numeric-only-with-separators keys (Mercury uses `2:1`, `16:9`
+   * for aspect ratios) MUST remain valid — they pass Drupal's
+   * map-key validator because they're not letter-containing.
+   */
+  public function testFormSelectKeepsLabelsForNumericSeparatorKeys(): void {
+    $field = new NormalizedField(
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Aspect ratio',
+      formFieldUid: 'form-select', modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => '2×1', 'value' => '2:1'],
+          ['label' => '16×9', 'value' => '16:9'],
+          ['label' => 'Square', 'value' => '1:1'],
+        ],
+      ],
+      required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
+    );
+    $result = (new PropTranslator())->translate($field);
+    $this->assertSame([
+      '2:1' => '2×1',
+      '16:9' => '16×9',
+      '1:1' => 'Square',
+    ], $result->schema['meta:enum']);
+    $this->assertNull($result->reviewNote);
   }
 
   public function testFormSelectSkipsMalformedOptionEntries(): void {
