@@ -83,28 +83,28 @@ final class PropTranslatorTest extends TestCase {
     $this->assertSame(['good' => 'Good'], $result->schema['meta:enum']);
   }
 
-  public function testFormImageSdcTargetProducesConcreteObjectShape(): void {
-    $result = (new PropTranslator())->translate(
+  /**
+   * Both SDC and Code Component targets emit the Canvas-recognized
+   * `$ref` for image props — matches the convention Mercury and
+   * other Canvas-shipping SDC components use. Canvas auto-wires a
+   * media entity reference when this `$ref` is present.
+   */
+  public function testFormImageUsesCanvasRefForBothTargets(): void {
+    $sdcResult = (new PropTranslator())->translate(
       $this->field('form-image', 'Image'),
       PropTranslatorInterface::TARGET_SDC,
     );
-    $this->assertSame('object', $result->schema['type']);
-    $this->assertArrayHasKey('properties', $result->schema);
-    $this->assertArrayHasKey('src', $result->schema['properties']);
-    $this->assertArrayHasKey('alt', $result->schema['properties']);
-    $this->assertNotEmpty($result->schema['examples']);
-    $this->assertNull($result->reviewNote);
-  }
-
-  public function testFormImageCodeTargetUsesCanvasRef(): void {
-    $result = (new PropTranslator())->translate(
+    $codeResult = (new PropTranslator())->translate(
       $this->field('form-image', 'Image'),
       PropTranslatorInterface::TARGET_CODE,
     );
-    $this->assertSame('object', $result->schema['type']);
-    $this->assertSame('json-schema-definitions://canvas.module/image', $result->schema['$ref']);
-    $this->assertArrayNotHasKey('properties', $result->schema);
-    $this->assertNotEmpty($result->schema['examples']);
+    foreach ([$sdcResult, $codeResult] as $result) {
+      $this->assertSame('json-schema-definitions://canvas.module/image', $result->schema['$ref']);
+      $this->assertSame('object', $result->schema['type']);
+      $this->assertArrayNotHasKey('properties', $result->schema);
+      $this->assertNotEmpty($result->schema['examples']);
+      $this->assertNull($result->reviewNote);
+    }
   }
 
   public function testFormLinkProducesConcreteObjectShapeWithExample(): void {

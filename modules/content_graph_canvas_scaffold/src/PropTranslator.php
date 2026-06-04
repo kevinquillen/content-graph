@@ -134,35 +134,26 @@ final readonly class PropTranslator implements PropTranslatorInterface {
   }
 
   /**
-   * Image props use Canvas's documented $ref for Code Components; for
-   * SDC, a concrete properties shape with src/alt/width/height. Both
-   * variants carry a populated example so Canvas validation passes.
+   * Image props use Canvas's `$ref` shape for both SDC and Code
+   * Component targets — matches the convention in Mercury/Haven
+   * SDC components shipping with Canvas. Canvas auto-wires a media
+   * entity reference (default widget: media_library) when this
+   * `$ref` is present, so the prop gets a working uploader in the
+   * editor with zero further configuration.
    */
   private function imageProp(NormalizedField $field, string $target): PropTranslation {
-    $example = [
-      'src' => '/core/misc/druplicon.png',
-      'alt' => 'Example image',
-      'width' => 88,
-      'height' => 100,
-    ];
-    if ($target === self::TARGET_CODE) {
-      return new PropTranslation([
-        'type' => 'object',
-        'title' => $field->title,
-        '$ref' => 'json-schema-definitions://canvas.module/image',
-        'examples' => [$example],
-      ]);
-    }
     return new PropTranslation([
+      '$ref' => 'json-schema-definitions://canvas.module/image',
       'type' => 'object',
       'title' => $field->title,
-      'properties' => [
-        'src' => ['type' => 'string', 'format' => 'uri-reference'],
-        'alt' => ['type' => 'string'],
-        'width' => ['type' => 'integer'],
-        'height' => ['type' => 'integer'],
+      'examples' => [
+        [
+          'src' => '/core/misc/druplicon.png',
+          'alt' => 'Example image',
+          'width' => 88,
+          'height' => 100,
+        ],
       ],
-      'examples' => [$example],
     ]);
   }
 

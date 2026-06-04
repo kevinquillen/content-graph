@@ -79,7 +79,12 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
       }
     }
 
+    // `$schema` URL matches the convention Mercury and other
+    // Canvas-shipping SDC components use. Drupal core's SDC reader
+    // validates against it; Canvas reuses it for component
+    // discovery.
     $schema = [
+      '$schema' => 'https://git.drupalcode.org/project/drupal/-/raw/HEAD/core/assets/schemas/v1/metadata.schema.json',
       'name' => $component->label,
       'status' => 'experimental',
       'props' => [

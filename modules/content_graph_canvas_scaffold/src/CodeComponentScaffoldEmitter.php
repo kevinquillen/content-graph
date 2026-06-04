@@ -94,15 +94,21 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
       $slots[$slot->machineName] = ['title' => $slot->title];
     }
 
+    // Match Haven's canvas.js_component.global_css.yml layout
+    // exactly: top-level keys in this order, `block_override: null`
+    // present, no `dataDependencies` key emitted. Empty arrays
+    // normalize to stdClass so they render as `{  }` (map) not
+    // `[  ]` (sequence) — matches Haven's empty-state convention.
     $config = [
       'langcode' => 'en',
       'status' => TRUE,
       'dependencies' => new \stdClass(),
       'machineName' => $component->targetMachineName,
       'name' => $component->label,
-      'required' => $required,
-      'props' => $props,
-      'slots' => $slots,
+      'block_override' => NULL,
+      'required' => $required === [] ? new \stdClass() : $required,
+      'props' => $props === [] ? new \stdClass() : $props,
+      'slots' => $slots === [] ? new \stdClass() : $slots,
       'js' => [
         'original' => $this->buildJsx($component),
         'compiled' => '',
@@ -111,7 +117,6 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
         'original' => '',
         'compiled' => '',
       ],
-      'dataDependencies' => new \stdClass(),
     ];
 
     $banner = $this->banner($component);

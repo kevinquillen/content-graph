@@ -129,6 +129,61 @@ final class EmitterTest extends TestCase {
     $this->assertFileExists($this->outputDir . '/config/install/canvas.js_component.hero.yml');
   }
 
+  /**
+   * Verifies the emitted YAML matches the shape of Haven's
+   * canvas.js_component.global_css.yml exactly:
+   *
+   * - `block_override: null` is present
+   * - `dataDependencies` is NOT emitted (Haven omits it)
+   * - Empty required/props/slots render as `{  }` (map) not `[  ]`
+   *   (sequence)
+   */
+  public function testCodeComponentEmptyComponentMatchesHavenShape(): void {
+    $component = $this->sampleComponent('empty', 'Empty', [], []);
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $yaml = file_get_contents($this->outputDir . '/config/install/canvas.js_component.empty.yml');
+    $this->assertStringContainsString('block_override: null', $yaml);
+    $this->assertStringNotContainsString('dataDependencies', $yaml);
+    $this->assertStringContainsString('dependencies: {  }', $yaml);
+    $this->assertStringContainsString('required: {  }', $yaml);
+    $this->assertStringContainsString('props: {  }', $yaml);
+    $this->assertStringContainsString('slots: {  }', $yaml);
+  }
+
+  /**
+   * SDC schema includes the `$schema` declaration at the top —
+   * matches Mercury and other Canvas-shipping SDC components.
+   */
+  public function testSdcSchemaEmitsSchemaDeclaration(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/components/hero/hero.component.yml');
+    $this->assertSame('https://git.drupalcode.org/project/drupal/-/raw/HEAD/core/assets/schemas/v1/metadata.schema.json', $parsed['$schema']);
+  }
+
+  /**
+   * SDC image props use Canvas's `$ref` shape, matching Mercury.
+   */
+  public function testSdcImagePropUsesCanvasRef(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-image', 'image', 'Image', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/components/hero/hero.component.yml');
+    $this->assertSame(
+      'json-schema-definitions://canvas.module/image',
+      $parsed['props']['properties']['image']['$ref'],
+    );
+  }
+
   public function testCodeComponentYamlStructureIsCanvasInstallable(): void {
     $component = $this->sampleComponent('hero', 'Hero', [
       ['form-input', 'heading', 'Heading', TRUE],
