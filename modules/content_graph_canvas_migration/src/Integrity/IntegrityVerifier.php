@@ -6,6 +6,7 @@ namespace Drupal\content_graph_canvas_migration\Integrity;
 
 use Drupal\content_graph_canvas_migration\Convert\InstanceConversionResult;
 use Drupal\content_graph_canvas_migration\Convert\TreeConverter;
+use Drupal\content_graph_canvas_migration\Convert\TreeConversionResult;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\migrate\Plugin\MigrationPluginManagerInterface;
@@ -15,11 +16,11 @@ use Psr\Log\LoggerInterface;
  * Default integrity verifier — re-walks source, compares to target,
  * emits per-page IntegrityScore.
  *
- * Acknowledgement integration lands in a follow-up: this
- * implementation always reports drops as unacknowledged. The
- * IntegrityScore factory `withDrops()` then resolves status to
- * DROPS_PRESENT. When a future repository is injected, the same
- * code path produces ACKNOWLEDGED for fully-signed-off pages.
+ * Acknowledgements are reconciled in `collectDrops()` via a single
+ * batch lookup against the `AcknowledgementRepository`. Drops
+ * whose signatures match a persisted acknowledgement are returned
+ * with `acknowledged = TRUE`, which lifts the page's score status
+ * from DROPS_PRESENT to ACKNOWLEDGED when every drop is signed off.
  */
 final readonly class IntegrityVerifier implements IntegrityVerifierInterface {
 
@@ -37,6 +38,7 @@ final readonly class IntegrityVerifier implements IntegrityVerifierInterface {
     private EntityTypeManagerInterface $entityTypeManager,
     private MigrationPluginManagerInterface $migrationManager,
     private TreeConverter $treeConverter,
+    private AcknowledgementRepositoryInterface $acknowledgements,
     private LoggerInterface $logger,
   ) {
   }
@@ -115,7 +117,7 @@ final readonly class IntegrityVerifier implements IntegrityVerifierInterface {
    *
    * @return list<DropRecord>
    */
-  private function collectDrops(\Drupal\content_graph_canvas_migration\Convert\TreeConversionResult $result, array $canvas, array $model): array {
+  private function collectDrops(TreeConversionResult $result, array $canvas, array $model): array {
     $drops = [];
 
     foreach ($result->unmappedInstances as $unmapped) {
@@ -177,7 +179,36 @@ final readonly class IntegrityVerifier implements IntegrityVerifierInterface {
       );
     }
 
-    return $drops;
+    return $this->reconcileWithAcknowledgements($drops);
+  }
+
+  /**
+   * Marks drops whose signatures match an acknowledgement.
+   *
+   * Batch lookup — one query per verify() call regardless of drop
+   * count. Acknowledgement records survive re-runs of verify so a
+   * drop class signed off once stays signed off until explicitly
+   * revoked.
+   *
+   * @param list<DropRecord> $drops
+   *
+   * @return list<DropRecord>
+   */
+  private function reconcileWithAcknowledgements(array $drops): array {
+    if ($drops === []) {
+      return $drops;
+    }
+    $signatures = array_map(static fn (DropRecord $d): string => $d->signature, $drops);
+    $ackedSet = $this->acknowledgements->acknowledgedSet($signatures);
+    if ($ackedSet === []) {
+      return $drops;
+    }
+    return array_map(
+      static fn (DropRecord $d): DropRecord => isset($ackedSet[$d->signature])
+        ? $d->withAcknowledgement()
+        : $d,
+      $drops,
+    );
   }
 
   /**

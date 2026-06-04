@@ -31,11 +31,19 @@ services:
     parent: logger.channel_base
     arguments: ['content_graph_canvas_migration']
 
+  content_graph_canvas_migration.acknowledgement_repository:
+    class: Drupal\content_graph_canvas_migration\Integrity\AcknowledgementRepository
+    arguments:
+      - '@database'
+      - '@datetime.time'
+  Drupal\content_graph_canvas_migration\Integrity\AcknowledgementRepositoryInterface: '@content_graph_canvas_migration.acknowledgement_repository'
+
   content_graph_canvas_migration.integrity_verifier:
     class: Drupal\content_graph_canvas_migration\Integrity\IntegrityVerifier
     arguments:
       - '@entity_type.manager'
       - '@plugin.manager.migration'
       - '@content_graph_canvas_migration.tree_converter'
+      - '@content_graph_canvas_migration.acknowledgement_repository'
       - '@logger.channel.content_graph_canvas_migration'
   Drupal\content_graph_canvas_migration\Integrity\IntegrityVerifierInterface: '@content_graph_canvas_migration.integrity_verifier'
