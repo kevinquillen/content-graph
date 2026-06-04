@@ -636,6 +636,42 @@ Three sub-phases of increasing ambition:
     default to h2"). Hooks earn their place as alteration
     points; plugins earn theirs as registration points.
 
+  **HTML attribute mapping** (~0.5 day extension, contract change):
+
+  Site Studio components support per-component HTML attribute
+  configuration (class, id, data-*, aria-*) that lands on the
+  rendered wrapper. Canvas's equivalent is opt-in by the SDC
+  author: a prop typed as `object` (or as Drupal's `Attribute`
+  type) that the SDC twig renders via
+  `{{ create_attribute(wrapper_attributes) }}`. Code Components
+  consume the same shape from the JS side.
+
+  To route it:
+
+  1. Add one optional field to `CanvasMigrationMappingInterface`:
+     `attribute_target: <prop_name>` (single string, NULL when no
+     attribute prop is declared on the target).
+  2. `InstanceConverter` detects Site Studio's `attributes`
+     config on the source instance and, when `attribute_target`
+     is set, writes the `{name: value}` map into the named target
+     prop. When unset, the attributes are added to
+     `InstanceConversionResult.droppedFields` with reason
+     `no_attribute_target_declared` so Phase 6.5's integrity
+     verifier records them.
+  3. `MigrationMappingSuggester` auto-detects an attributes-
+     shaped prop on the target SDC (heuristic: prop name matches
+     `attributes`/`wrapper_attributes`/`*_attributes` OR type is
+     declared as Drupal's Attribute) and pre-fills
+     `attribute_target` in the suggestion.
+
+  Honest line for the customer pitch: "if you want HTML attribute
+  fidelity, your SDC must declare an attributes prop — we'll point
+  you at exactly which components need one."
+
+  Worth pinning in an ADR (low confidence ~55% on whether to write
+  one — small contract extension, but it does change the mapping
+  shape).
+
 - **1.5c — Bulk bootstrap** (~2-3 days)
   `drush content-graph:canvas-migrate:bootstrap` command. Walks
   every Cohesion component referenced in the graph projection
@@ -643,9 +679,8 @@ Three sub-phases of increasing ambition:
   component suggester for each, and writes:
    - Draft `CanvasMigrationMapping` configs (status=auto) for
      each, linked to suggested target component ids
-   - Stub `.component.yml` scaffolds to a chosen theme directory
-     for the themer to complete (Twig + CSS still operator/themer
-     work)
+   - Component scaffolds in one of two target flavors (see
+     `--target` flag below)
    - A confidence-scored report: high (clear type match),
      medium (operator review), low (Cohesion-specific type
      requires decision — spacing tokens, icon pickers, etc.
@@ -653,8 +688,71 @@ Three sub-phases of increasing ambition:
      do with them)
 
   Output is a complete skeleton: every Canvas component scaffold
-  + every mapping. Themer focuses on Twig + CSS. Operator
+  + every mapping. Themer/front-end dev focuses on the rendering
+  layer (Twig+CSS for SDC, JSX for Code Components). Operator
   reviews and approves the auto-generated configs.
+
+  **`--target=sdc|code` flag (default: sdc).**
+
+  Same prop/slot inference for both targets — the difference is
+  the rendering layer the scaffolder writes:
+
+  - `--target=sdc` (default). For each Cohesion component, emits:
+    - `<theme>/components/<name>/<name>.component.yml` — SDC schema
+      with props (from ComponentPropMapper) and slots (from
+      dropzones)
+    - `<theme>/components/<name>/<name>.twig` — Twig skeleton
+      that destructures the props in a minimal placeholder
+      layout for the themer to iterate on
+    - Optional `<name>.css` stub
+  - `--target=code` (opt-in). For each Cohesion component, emits:
+    - `<module>/config/install/canvas.js_component.<name>.yml`
+      — js_component config entity carrying machineName, name,
+      props (same JSON-schema shape SDC uses — props are
+      portable between targets), slots, and `js.original`
+      containing a JSX skeleton (`.jsx`, no TypeScript for v1)
+    - The JSX skeleton destructures props/slots inside a single
+      `<div>` wrapper, with one `<div>` per prop/slot echoing the
+      value — no semantic HTML, no styling, no aria, nothing
+      opinionated. Front-end dev iterates from there.
+  - One root `README.md` at the output directory level
+    covers the whole batch — compile-on-import callout, target
+    explanation, and per-component listing. Not one README per
+    component.
+
+  **Why expose both targets:** some teams have front-end
+  specialists who prefer JSX/React over Twig — for them, Code
+  Components feel more native and frictionless. Same migration
+  pipeline, same prop inference; only the rendering technology
+  differs. SDC is the safe default because it has no build step
+  and is fully server-rendered; Code Components are best for
+  teams that already have a JS-first front-end practice.
+
+  **Confirmed by reading Canvas: Code Components ARE config
+  entities.** `js_component` config travels through standard
+  Drupal config sync (`drush cim`/`cdi`) just like any other
+  config. Exported keys: `machineName`, `name`, `props`,
+  `required`, `slots`, `js`, `css`, `dataDependencies`. The
+  scaffolder writes the YAML config to a module's
+  `config/install/` directory; on the target site,
+  `drush en <module>` (or `drush cim` after staging) makes the
+  Code Components show up in Canvas immediately. No build step
+  needed at import time — Canvas compiles the JSX on save and
+  caches the compiled output.
+
+  **What this is NOT:** a way to ship a pre-built JS bundle.
+  The scaffolder emits SOURCE (JSX in `js.original`); Canvas's
+  own toolchain compiles on save. If a customer needs a
+  pre-compiled artifact for security review, that's a separate
+  follow-up. For migration scaffolding purposes, source-only
+  output is the right primitive.
+
+  **Cross-target migration paths**: an SDC and a Code Component
+  with identical prop names are interchangeable from the
+  mapping registry's perspective (both produce the same
+  `component_id` → prop shape). A team can start with SDC and
+  later swap to Code Components without re-authoring mappings,
+  or vice versa.
 
 **Field-type translation table** (used by 1.5b + 1.5c):
 
@@ -760,6 +858,109 @@ integrity log to auditors.
 - Risk catalogue: lossy field types, custom_style drops, componentContent
   strategy choices
 
+**Phase 8 — Replatform integration** (~2-3 days)
+
+The canvas_migration submodule and content_graph's existing package
+export/import compose into a complete **clean-replatform pipeline**.
+Convert legacy → Canvas on the source site; export the
+freshly-minted canvas_page entities; install destination on a NEW
+Drupal site with zero legacy module debt. Two tools, one pipeline,
+two independent receipts (per-page integrity score + package
+checksum).
+
+The pieces that make this real already exist independently — Phase 5
+delivers `migrate:import cohesion_to_canvas`; Phase 6.5 delivers the
+integrity verifier; `content_graph_canvas`'s `CanvasPageProvider`
++ `ComponentTreeFieldRehydrator` already serialize and rehydrate
+canvas_page entities for portable transport. Phase 8 ties them
+together with three small pieces of glue:
+
+1. **Replatform gate — integrity-verifier-blocked exports**
+
+   Add a `content_graph` package-builder hook that consults the
+   canvas_migration_run table when canvas_page entities are about to
+   ship. If any source page has an unacknowledged integrity drop, the
+   export refuses with a structured error:
+
+   > "5 canvas_pages have integrity-FAIL; resolve with
+   >  `canvas-migrate:acknowledge <uuid>` or pass `--allow-unverified`
+   >  to override."
+
+   Same auditable-contract logic as Phase 6.5, extended to the
+   transport boundary. Operator can't accidentally ship an
+   unverified page off the source site.
+
+2. **Replatform orchestration command**
+
+   A single drush command bundles the steps so the operator runs ONE
+   command instead of three:
+
+   ```
+   drush canvas-migrate:replatform-export \
+     --output /path/to/package.zip \
+     [--skip-verify] [--allow-unverified] [--with-config]
+   ```
+
+   Steps:
+   - Runs Phase 6.5 integrity verification across all converted
+     canvas_pages (unless `--skip-verify`)
+   - Walks canvas_page entities as the seed entity type into the
+     existing package builder
+   - Pulls in referenced media, files, and (with `--with-config`)
+     the SDC Component config entities the canvas_pages depend on
+   - Emits one bundled `.zip` with checksum
+
+   Output: a single replatform-package.zip ready to ship to the
+   destination.
+
+3. **Destination-side documentation + test**
+
+   The clean install procedure on the new site:
+   - Install Drupal + Canvas + content_graph (no Cohesion, no Site
+     Studio, no migration submodule needed)
+   - Optionally `drush cim` to deploy the SDC Component config
+     (if `--with-config` was used at export, this is bundled in
+     the package; otherwise deploy separately)
+   - `drush content-graph:import /path/to/package.zip` via existing
+     content_graph import workflow
+   - canvas_page entities land with full integrity
+
+   End-to-end kernel test: fixture cohesion_layout → migrate →
+   verify → export package → spin up a second Drupal kernel (no
+   Cohesion installed) → import package → assert canvas_page
+   contents match the original source structure.
+
+**What this is NOT**: a new conversion tool. The conversion
+(Phase 5) and verifier (Phase 6.5) and exporter
+(`CanvasPageProvider`) do the actual work — Phase 8 is the wiring
+that turns "three tools" into "one auditable pipeline."
+
+**Customer-facing framing**:
+
+> Two-stage migration with auditable hand-offs. Stage 1
+> (canvas_migration) proves 100% data fidelity at conversion.
+> Stage 2 (content_graph package) proves 100% transport integrity
+> via package checksums. Destination site starts clean — no
+> legacy modules, no dead dependencies, no Cohesion to maintain.
+> Auditable contract end-to-end.
+
+**Why this matters strategically**: changes the product
+positioning from "we converted your pages" (in-place tool) to "we
+replatformed your site cleanly with proof at every boundary"
+(pipeline). Replatform is a bigger budget conversation than
+conversion, and the destination-is-clean property is a material
+benefit for compliance, security review, and long-term
+maintenance cost.
+
+**Dependencies**:
+
+- Phase 5 (canvas_migration run records — exist after Phase 5)
+- Phase 6.5 (integrity verifier — Phase 8 reads its findings)
+- Existing `CanvasPageProvider` + `ComponentTreeFieldRehydrator`
+  (done, on `feat/canvas` branch)
+- Existing content_graph package builder + content_graph import
+  workflow (done)
+
 #### Effort summary
 
 | Phase | Effort | Blockers |
@@ -773,7 +974,8 @@ integrity log to auditors.
 | 6. Verification | 1-2 days | Phase 5 |
 | 6.5. Integrity verifier | 2 days | Phase 6 |
 | 7. Documentation | 1 day | Whole thing |
-| **Total tooling** | **~19-22 days (~4 weeks focused)** | |
+| 8. Replatform integration | 2-3 days | Phases 5, 6.5 + existing CanvasPageProvider |
+| **Total tooling** | **~21-25 days (~4-5 weeks focused)** | |
 
 Plus per-component theme work (4-20 hours per component, customer's
 themer, scales with library size — but bounded by data-portability
