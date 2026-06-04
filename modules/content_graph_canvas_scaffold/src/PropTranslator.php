@@ -34,7 +34,7 @@ final readonly class PropTranslator implements PropTranslatorInterface {
   public function translate(NormalizedField $field, string $target = self::TARGET_SDC): PropTranslation {
     return match ($field->formFieldUid) {
       'form-input' => $this->stringProp($field),
-      'form-textarea' => $this->stringProp($field),
+      'form-textarea' => $this->multilineStringProp($field),
       'form-wysiwyg' => $this->wysiwygProp($field),
       'form-select' => $this->selectProp($field),
       'form-image' => $this->imageProp($field, $target),
@@ -59,61 +59,117 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     return 'Example ' . strtolower($field->title);
   }
 
+  /**
+   * Adds a `description` key when Cohesion's tooltip / help text
+   * is present on the field's model settings. Canvas SDC supports
+   * prop-level description and surfaces it in the editor's prop
+   * help text. No-op when no tooltip is present.
+   *
+   * @param array<string, mixed> $schema
+   *
+   * @return array<string, mixed>
+   */
+  private function withDescription(array $schema, NormalizedField $field): array {
+    $tooltip = $field->settings['tooltipText'] ?? NULL;
+    if (is_string($tooltip) && trim($tooltip) !== '') {
+      $schema['description'] = trim($tooltip);
+    }
+    return $schema;
+  }
+
   private function stringProp(NormalizedField $field): PropTranslation {
-    return new PropTranslation([
+    return new PropTranslation($this->withDescription([
       'type' => 'string',
       'title' => $field->title,
       'examples' => [$this->exampleStringFor($field)],
-    ]);
+    ], $field));
   }
 
   /**
-   * WYSIWYG props are still strings; the schema doesn't carry a
-   * Canvas-recognized "rich text" signal. Operators / themers decide
-   * how to render — typically `{{ value|raw }}` in Twig with the
-   * appropriate text format applied at the Canvas level. Review note
-   * surfaces this so the operator can act.
+   * Multi-line string props (form-textarea) use the same `pattern`
+   * Canvas's bundled themes (Mercury, Haven, Byte) use to signal
+   * the editor that newlines are valid — Canvas renders a
+   * `<textarea>` instead of a single-line `<input>`.
+   */
+  private function multilineStringProp(NormalizedField $field): PropTranslation {
+    return new PropTranslation($this->withDescription([
+      'type' => 'string',
+      'title' => $field->title,
+      'pattern' => "(.|\\r?\\n)*",
+      'examples' => [$this->exampleStringFor($field) . "\nSecond line."],
+    ], $field));
+  }
+
+  /**
+   * WYSIWYG props use Canvas's documented rich-text shape — same
+   * convention used by Mercury, Haven, and Byte themes:
+   *
+   *   type: string
+   *   contentMediaType: text/html          ← JSON Schema standard
+   *   x-formatting-context: block          ← Canvas extension
+   *
+   * `contentMediaType: text/html` is the JSON Schema 2020-12 hint
+   * that the string contains HTML. Canvas honors it by rendering
+   * a WYSIWYG editor for the prop in the page editor.
+   *
+   * `x-formatting-context: block` tells Canvas the value is block-
+   * level (paragraphs, headings, lists) rather than inline. Canvas
+   * uses this to scope which text-format filters apply.
+   *
+   * No review note — the schema is fully correct; Canvas shows the
+   * editor and applies the appropriate text format automatically.
    */
   private function wysiwygProp(NormalizedField $field): PropTranslation {
-    return new PropTranslation(
-      schema: [
-        'type' => 'string',
-        'title' => $field->title,
-        'examples' => ['<p>' . $this->exampleStringFor($field) . '</p>'],
-      ],
-      reviewNote: sprintf(
-        'Prop `%s` (form-wysiwyg): scaffolded as plain string. To render as rich text, configure your Canvas text format and reference it from the theme/SDC twig.',
-        $field->sanitizedPropName(),
-      ),
-    );
+    return new PropTranslation($this->withDescription([
+      'type' => 'string',
+      'title' => $field->title,
+      'contentMediaType' => 'text/html',
+      'x-formatting-context' => 'block',
+      'examples' => ['<p>' . $this->exampleStringFor($field) . '</p>'],
+    ], $field));
   }
 
   /**
    * Select with extracted options → enum + meta:enum.
    * Select with no options → string (no enum) + review note.
+   *
+   * **Dot-key safeguard**: Drupal config storage rejects map keys
+   * containing dots (`"1.5"` etc.) because dots are reserved as
+   * config-key path separators. The values still go in the enum
+   * sequence (sequence elements may contain dots), but the
+   * corresponding entries are omitted from `meta:enum` (where
+   * values become map keys). Operator gets a review note if any
+   * labels were dropped this way.
    */
   private function selectProp(NormalizedField $field): PropTranslation {
     $rawOptions = is_array($field->settings['options'] ?? NULL) ? $field->settings['options'] : [];
     $enum = [];
     $labels = [];
+    $droppedLabelValues = [];
     foreach ($rawOptions as $option) {
       if (!is_array($option) || !array_key_exists('value', $option)) {
         continue;
       }
       $value = is_scalar($option['value']) ? (string) $option['value'] : '';
       $enum[] = $value;
-      if (isset($option['label']) && is_scalar($option['label'])) {
-        $labels[$value] = (string) $option['label'];
+      if (!isset($option['label']) || !is_scalar($option['label'])) {
+        continue;
       }
+      if (str_contains($value, '.')) {
+        // Drupal config storage rejects dots in map keys.
+        $droppedLabelValues[] = $value;
+        continue;
+      }
+      $labels[$value] = (string) $option['label'];
     }
 
     if ($enum === []) {
       return new PropTranslation(
-        schema: [
+        schema: $this->withDescription([
           'type' => 'string',
           'title' => $field->title,
           'examples' => [$this->exampleStringFor($field)],
-        ],
+        ], $field),
         reviewNote: sprintf(
           'Prop `%s` (form-select): no options extracted from Cohesion config — provide the allowed values manually or omit if free-form.',
           $field->sanitizedPropName(),
@@ -121,16 +177,27 @@ final readonly class PropTranslator implements PropTranslatorInterface {
       );
     }
 
-    $schema = [
+    $schema = $this->withDescription([
       'type' => 'string',
       'title' => $field->title,
       'enum' => $enum,
       'examples' => [$enum[0]],
-    ];
+    ], $field);
     if ($labels !== []) {
       $schema['meta:enum'] = $labels;
     }
-    return new PropTranslation($schema);
+
+    $reviewNote = NULL;
+    if ($droppedLabelValues !== []) {
+      $reviewNote = sprintf(
+        'Prop `%s` (form-select): %d enum value(s) contain dots (`%s`) — Drupal config storage rejects dots in map keys, so their human-readable labels were dropped from `meta:enum`. The values themselves are preserved in `enum`. If the labels matter, consider renaming the source Cohesion option values to remove dots (e.g. `1_5` instead of `1.5`).',
+        $field->sanitizedPropName(),
+        count($droppedLabelValues),
+        implode(', ', $droppedLabelValues),
+      );
+    }
+
+    return new PropTranslation($schema, $reviewNote);
   }
 
   /**
@@ -192,12 +259,19 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     ]);
   }
 
+  /**
+   * Color picker props use JSON Schema's `format: color` —
+   * Canvas's editor renders a color-picker widget when set.
+   * Matches the convention used by Mercury / Haven / Byte
+   * theme icon libraries.
+   */
   private function colorProp(NormalizedField $field): PropTranslation {
-    return new PropTranslation([
+    return new PropTranslation($this->withDescription([
       'type' => 'string',
+      'format' => 'color',
       'title' => $field->title,
       'examples' => ['#000000'],
-    ]);
+    ], $field));
   }
 
   private function numberProp(NormalizedField $field): PropTranslation {

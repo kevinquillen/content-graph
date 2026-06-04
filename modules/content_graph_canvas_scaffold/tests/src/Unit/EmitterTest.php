@@ -109,8 +109,8 @@ final class EmitterTest extends TestCase {
 
   public function testSdcEmitterReportsReviewNotesFromTranslator(): void {
     $component = $this->sampleComponent('hero', 'Hero', [
-      ['form-wysiwyg', 'body', 'Body', FALSE],
       ['form-weird-unknown-type', 'mystery', 'Mystery', FALSE],
+      ['form-entity-browser', 'author', 'Author', FALSE],
     ], []);
 
     $result = (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
@@ -242,7 +242,7 @@ final class EmitterTest extends TestCase {
 
   public function testCodeEmitterReportsReviewNotesFromTranslator(): void {
     $component = $this->sampleComponent('hero', 'Hero', [
-      ['form-wysiwyg', 'body', 'Body', FALSE],
+      ['form-link', 'cta', 'CTA', FALSE],
     ], []);
 
     $result = (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);

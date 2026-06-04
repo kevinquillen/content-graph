@@ -99,6 +99,12 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
     if ($required !== []) {
       $schema['props']['required'] = $required;
     }
+    // SDC spec requires `additionalProperties: false` when
+    // properties is empty (per Drupal.org annotated docs). Doesn't
+    // hurt for non-empty either — keeps schema validation strict.
+    if ($properties === []) {
+      $schema['props']['additionalProperties'] = FALSE;
+    }
     if ($component->slots !== []) {
       $schema['slots'] = [];
       foreach ($component->slots as $slot) {

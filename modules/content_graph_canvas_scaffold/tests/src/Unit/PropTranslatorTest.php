@@ -24,13 +24,22 @@ final class PropTranslatorTest extends TestCase {
     $this->assertNull($result->reviewNote);
   }
 
-  public function testFormWysiwygProducesStringPropAndReviewNote(): void {
+  /**
+   * WYSIWYG props use Canvas's documented rich-text shape:
+   * `type: string` + `contentMediaType: text/html` +
+   * `x-formatting-context: block`. Matches Mercury, Haven, and
+   * Byte themes. Canvas renders a WYSIWYG editor on the prop;
+   * no review note needed because the schema is fully correct.
+   */
+  public function testFormWysiwygProducesCanvasRichTextShape(): void {
     $result = (new PropTranslator())->translate($this->field('form-wysiwyg', 'Body'));
     $this->assertSame('string', $result->schema['type']);
+    $this->assertSame('text/html', $result->schema['contentMediaType']);
+    $this->assertSame('block', $result->schema['x-formatting-context']);
+    $this->assertStringStartsWith('<p>', $result->schema['examples'][0]);
     $this->assertArrayNotHasKey('#wysiwyg', $result->schema);
     $this->assertArrayNotHasKey('#requires_review', $result->schema);
-    $this->assertNotNull($result->reviewNote);
-    $this->assertStringContainsString('form-wysiwyg', $result->reviewNote);
+    $this->assertNull($result->reviewNote);
   }
 
   public function testFormSelectWithNoOptionsOmitsEnumAndEmitsReviewNote(): void {
@@ -63,6 +72,40 @@ final class PropTranslatorTest extends TestCase {
     ], $result->schema['meta:enum']);
     $this->assertSame([''], $result->schema['examples']);
     $this->assertNull($result->reviewNote);
+  }
+
+  /**
+   * Real bug from Canvas config import: enum values containing dots
+   * (e.g. "1.5") fail when used as keys in `meta:enum` because
+   * Drupal config storage doesn't allow dots in map keys. The
+   * translator preserves the value in `enum` but skips the label
+   * for that specific value and emits a review note.
+   */
+  public function testFormSelectDropsMetaEnumLabelsForDotContainingValues(): void {
+    $field = new NormalizedField(
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Scale',
+      formFieldUid: 'form-select', modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => 'Default', 'value' => 'default'],
+          ['label' => '1.5x', 'value' => '1.5'],
+          ['label' => '2x', 'value' => '2.0'],
+          ['label' => 'Triple', 'value' => 'triple'],
+        ],
+      ],
+      required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
+    );
+    $result = (new PropTranslator())->translate($field);
+    // All four values land in enum (the sequence accepts dots).
+    $this->assertSame(['default', '1.5', '2.0', 'triple'], $result->schema['enum']);
+    // Only the non-dot values get labels (the map keys must not contain dots).
+    $this->assertSame([
+      'default' => 'Default',
+      'triple' => 'Triple',
+    ], $result->schema['meta:enum']);
+    $this->assertNotNull($result->reviewNote);
+    $this->assertStringContainsString('1.5', $result->reviewNote);
+    $this->assertStringContainsString('2.0', $result->reviewNote);
   }
 
   public function testFormSelectSkipsMalformedOptionEntries(): void {
