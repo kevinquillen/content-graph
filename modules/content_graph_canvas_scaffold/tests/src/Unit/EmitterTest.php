@@ -149,7 +149,7 @@ final class EmitterTest extends TestCase {
     $this->assertSame('', $parsed['js']['compiled']);
   }
 
-  public function testCodeComponentJsxContainsExpectedStructure(): void {
+  public function testCodeComponentJsxIsBarebones(): void {
     $component = $this->sampleComponent('hero', 'Hero', [
       ['form-input', 'heading', 'Heading', FALSE],
       ['form-input', 'subtitle', 'Subtitle', FALSE],
@@ -162,8 +162,12 @@ final class EmitterTest extends TestCase {
     $this->assertStringContainsString('const Hero', $jsx);
     $this->assertStringContainsString('{ heading, subtitle, cta }', $jsx);
     $this->assertStringContainsString('<div>{heading}</div>', $jsx);
+    $this->assertStringContainsString('<div>{subtitle}</div>', $jsx);
     $this->assertStringContainsString('<div>{cta}</div>', $jsx);
     $this->assertStringContainsString('export default Hero', $jsx);
+    // Markup is intentionally barebones — no defensive renderers,
+    // no semantic HTML, no opinions. Front-end dev iterates.
+    $this->assertStringNotContainsString('renderValue', $jsx);
   }
 
   public function testCodeComponentSchemaNeverEmitsRequiresReviewKey(): void {

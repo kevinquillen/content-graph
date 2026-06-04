@@ -9,10 +9,21 @@ use Symfony\Component\Yaml\Yaml;
 /**
  * Emits a Canvas Code Component (`js_component` config entity).
  *
- * Schema correctness mirrors SdcScaffoldEmitter: top-level
- * `required` array, populated `examples` everywhere, concrete object
- * shapes for image / link / entity ref, no Canvas-foreign
- * annotations.
+ * The js_component YAML config (machineName, name, required[],
+ * props schemas, slots, dependencies, dataDependencies, css fields)
+ * follows Canvas's expectations exactly:
+ *
+ * - Top-level `required` is the source of truth for required-ness;
+ *   per-prop `required: true` is never emitted.
+ * - Every prop emits a populated `examples` array (Canvas validation
+ *   rejects required props without examples).
+ * - Object props use concrete shapes — image as `$ref:
+ *   json-schema-definitions://canvas.module/image`, link as
+ *   `{url, title}` object with example.
+ * - Empty `enum: []` is never emitted; either a populated enum +
+ *   meta:enum from extracted Cohesion options, or no enum key.
+ * - Empty `dependencies` / `dataDependencies` use `{}` (empty map),
+ *   not `null` or `[]` — matches Canvas's existing config shapes.
  *
  * **Known limitation: `js.compiled` is emitted empty.** Canvas's
  * runtime requires compiled JS to render Code Components. This
@@ -21,11 +32,16 @@ use Symfony\Component\Yaml\Yaml;
  * destination site. Direct config import alone does NOT trigger
  * compile. A future `canvas-scaffold:compile-jsx` companion drush
  * command will shell out to Canvas's CLI (Node + SWC) to populate
- * compiled output. Documented in the output README.
+ * compiled output.
  *
- * JSX output stays barebones per ADR-0005 — destructured props
- * inside a single `<div>` wrapper, one inner `<div>` per prop /
- * slot. Front-end dev iterates from there.
+ * JSX markup (the body of js.original) stays barebones per
+ * ADR-0005 — destructured props inside a single `<div>` wrapper,
+ * one inner `<div>` per prop / slot, no styling, no semantic HTML,
+ * no opinions. Front-end dev rewrites with real markup. Object
+ * props (image, link) will visually render as `[object Object]` in
+ * the editor preview until the front-end dev replaces the
+ * placeholder with field-aware markup (e.g.
+ * `<img src={image.src} alt={image.alt} />`).
  */
 final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInterface {
 
@@ -104,8 +120,13 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
   }
 
   /**
-   * Barebones JSX: destructured props inside single <div> wrapper,
-   * one inner <div> per prop and per slot. Per ADR-0005.
+   * Barebones JSX markup per ADR-0005.
+   *
+   * Destructured props inside a single <div> wrapper, one inner
+   * <div> per prop / slot, no styling, no semantic HTML, no
+   * defensive logic. Object props (image, link) will render as
+   * `[object Object]` until the front-end dev replaces the
+   * placeholder with field-aware markup — expected for barebones.
    */
   private function buildJsx(NormalizedComponent $component): string {
     $componentName = $this->jsxComponentName($component->targetMachineName);
