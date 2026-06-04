@@ -158,24 +158,30 @@ final readonly class PropTranslator implements PropTranslatorInterface {
   }
 
   /**
-   * Link props use a concrete object with url + title across both
-   * targets. The migration runner maps source-field → one target prop
-   * cleanly; flattening to scalar link_url + link_text would split
-   * one source field into two target props, which the v1 mapping
-   * registry doesn't model.
+   * Link props emit a scalar URL string — matches Canvas's
+   * canvas_test_code_components_with_link_prop reference shape and
+   * Mercury's `url` SDC convention. Just `type: string, format:
+   * uri-reference` with an example path.
+   *
+   * Note that Cohesion's form-link carries both `url` and `title`;
+   * this scalar shape preserves only the URL during content
+   * migration. Operators who want the title text can author a
+   * companion `<machineName>_text` prop manually after generation
+   * and map Cohesion's link title to it.
    */
   private function linkProp(NormalizedField $field): PropTranslation {
-    return new PropTranslation([
-      'type' => 'object',
-      'title' => $field->title,
-      'properties' => [
-        'url' => ['type' => 'string', 'format' => 'uri-reference'],
-        'title' => ['type' => 'string'],
+    return new PropTranslation(
+      schema: [
+        'type' => 'string',
+        'format' => 'uri-reference',
+        'title' => $field->title,
+        'examples' => ['/'],
       ],
-      'examples' => [
-        ['url' => '/', 'title' => $this->exampleStringFor($field)],
-      ],
-    ]);
+      reviewNote: sprintf(
+        'Prop `%s` (form-link): scaffolded as a scalar URL string (Canvas convention). Cohesion link fields also carry a title — add a companion `<name>_text` prop manually if you need that text preserved through migration.',
+        $field->sanitizedPropName(),
+      ),
+    );
   }
 
   private function booleanProp(NormalizedField $field): PropTranslation {
@@ -202,17 +208,32 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     ]);
   }
 
+  /**
+   * Entity-reference props use Canvas's `content-entity-reference`
+   * `$ref` shape. The `x-allowed-entity-type-id` extension hints
+   * Canvas at which Drupal entity type is acceptable — defaulted
+   * to `node` since Cohesion's form-entity-browser/-reference
+   * doesn't carry the target type in its settings reliably.
+   *
+   * Operator review note nudges them to:
+   * - Adjust `x-allowed-entity-type-id` to the right entity type.
+   * - (Code Component only) Add `dataDependencies.entityFields.<prop>`
+   *   so the prop actually populates with the referenced entity's
+   *   field data at render time.
+   */
   private function entityReferenceProp(NormalizedField $field): PropTranslation {
     return new PropTranslation(
       schema: [
-        'type' => 'integer',
+        '$ref' => 'json-schema-definitions://canvas.module/content-entity-reference',
+        'type' => 'object',
         'title' => $field->title,
-        'examples' => [1],
+        'x-allowed-entity-type-id' => 'node',
       ],
       reviewNote: sprintf(
-        'Prop `%s` (%s): scaffolded as a plain integer (entity id). If your component needs the full referenced entity, update the schema to use the Canvas entity-reference shape your theme/SDC expects.',
+        'Prop `%s` (%s): scaffolded as a Canvas content-entity-reference defaulted to entity type `node`. Adjust `x-allowed-entity-type-id` to the correct target (media, taxonomy_term, user, etc.). For Code Component target, also add `dataDependencies.entityFields.%s` to populate the prop with field values at render time — see Canvas docs for the expression syntax.',
         $field->sanitizedPropName(),
         $field->formFieldUid,
+        $field->sanitizedPropName(),
       ),
     );
   }

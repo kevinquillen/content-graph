@@ -89,16 +89,24 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
         $notes[] = $translation->reviewNote;
       }
     }
+    $notes = [...$component->componentLevelNotes, ...$notes];
 
+    // Slots include an `examples` array — matches Canvas's
+    // canvas_test_code_components_with_slots reference fixture
+    // (slots can carry their own preview placeholder).
     foreach ($component->slots as $slot) {
-      $slots[$slot->machineName] = ['title' => $slot->title];
+      $slots[$slot->machineName] = [
+        'title' => $slot->title,
+        'examples' => ['<p>' . $slot->title . ' example content</p>'],
+      ];
     }
 
-    // Match Haven's canvas.js_component.global_css.yml layout
-    // exactly: top-level keys in this order, `block_override: null`
-    // present, no `dataDependencies` key emitted. Empty arrays
-    // normalize to stdClass so they render as `{  }` (map) not
-    // `[  ]` (sequence) — matches Haven's empty-state convention.
+    // Top-level key layout merges Haven's
+    // canvas.js_component.global_css.yml shape (block_override:
+    // null) with Canvas's test fixture shapes (dataDependencies:
+    // [] as empty list when empty). Empty maps via stdClass so
+    // required / props / slots render as `{  }` not `[  ]` on
+    // empty input — matches Haven's normalized output.
     $config = [
       'langcode' => 'en',
       'status' => TRUE,
@@ -117,6 +125,7 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
         'original' => '',
         'compiled' => '',
       ],
+      'dataDependencies' => [],
     ];
 
     $banner = $this->banner($component);

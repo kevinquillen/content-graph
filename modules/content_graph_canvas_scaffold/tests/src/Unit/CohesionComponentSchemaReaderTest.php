@@ -14,22 +14,52 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph_canvas_scaffold')]
 final class CohesionComponentSchemaReaderTest extends TestCase {
 
-  public function testEmptyJsonValuesProducesNoFieldsOrSlots(): void {
+  /**
+   * Components with empty json_values get a default `content` slot
+   * injected so the resulting Canvas component is at least
+   * addressable. Component-level note explains the injection so
+   * the operator notices.
+   */
+  public function testEmptyJsonValuesInjectsDefaultContentSlot(): void {
     $reader = new CohesionComponentSchemaReader();
     $result = $reader->read('cpt_empty', 'Empty', 'uuid', '');
     $this->assertSame([], $result->fields);
-    $this->assertSame([], $result->slots);
-    // cohesionComponentId is the source identifier; preserved verbatim.
+    $this->assertCount(1, $result->slots);
+    $this->assertSame('content', $result->slots[0]->machineName);
+    $this->assertSame('_synthetic_content_slot', $result->slots[0]->cohesionDropzoneUuid);
+    $this->assertNotEmpty($result->componentLevelNotes);
     $this->assertSame('cpt_empty', $result->cohesionComponentId);
-    // targetMachineName has the default `cpt_` prefix stripped.
     $this->assertSame('empty', $result->targetMachineName);
   }
 
-  public function testInvalidJsonReturnsEmptyResult(): void {
+  public function testInvalidJsonAlsoInjectsDefaultSlot(): void {
     $reader = new CohesionComponentSchemaReader();
     $result = $reader->read('cpt_x', 'X', 'uuid', 'not json');
     $this->assertSame([], $result->fields);
-    $this->assertSame([], $result->slots);
+    $this->assertCount(1, $result->slots);
+    $this->assertSame('content', $result->slots[0]->machineName);
+  }
+
+  /**
+   * Empty components whose canvas tree references other Cohesion
+   * components (wrapper around componentContent — e.g.
+   * cpt_contact_form wrapping cpt_webform) get a different note
+   * explaining the situation.
+   */
+  public function testEmptyComponentWithCompositeRefsGetsCompositeNote(): void {
+    $json = json_encode([
+      'canvas' => [
+        ['uuid' => 'c1', 'componentId' => 'cpt_inner_thing', 'children' => []],
+      ],
+      'componentForm' => [],
+      'model' => [],
+    ], JSON_THROW_ON_ERROR);
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_wrapper', 'Wrapper', 'uuid', $json);
+    $this->assertSame([], $result->fields);
+    $this->assertCount(1, $result->slots);
+    $this->assertNotEmpty($result->componentLevelNotes);
+    $this->assertStringContainsString('componentContent', $result->componentLevelNotes[0]);
   }
 
   /**

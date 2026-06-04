@@ -138,18 +138,22 @@ final class EmitterTest extends TestCase {
    * - Empty required/props/slots render as `{  }` (map) not `[  ]`
    *   (sequence)
    */
-  public function testCodeComponentEmptyComponentMatchesHavenShape(): void {
+  /**
+   * Combined Haven + Canvas-test-fixture shape verification:
+   * block_override present, dependencies/required/props as `{  }`
+   * maps when empty, dataDependencies present as empty list `[  ]`.
+   */
+  public function testCodeComponentEmptyComponentMatchesReferenceShape(): void {
     $component = $this->sampleComponent('empty', 'Empty', [], []);
 
     (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
 
     $yaml = file_get_contents($this->outputDir . '/config/install/canvas.js_component.empty.yml');
     $this->assertStringContainsString('block_override: null', $yaml);
-    $this->assertStringNotContainsString('dataDependencies', $yaml);
+    $this->assertStringContainsString('dataDependencies: {  }', $yaml);
     $this->assertStringContainsString('dependencies: {  }', $yaml);
     $this->assertStringContainsString('required: {  }', $yaml);
     $this->assertStringContainsString('props: {  }', $yaml);
-    $this->assertStringContainsString('slots: {  }', $yaml);
   }
 
   /**

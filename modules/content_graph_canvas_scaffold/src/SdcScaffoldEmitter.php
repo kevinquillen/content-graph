@@ -78,6 +78,10 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
         $notes[] = $translation->reviewNote;
       }
     }
+    // Component-level notes (e.g. "this component was empty, default
+    // content slot injected") prefix the per-prop notes so the
+    // operator sees the overall situation first.
+    $notes = [...$component->componentLevelNotes, ...$notes];
 
     // `$schema` URL matches the convention Mercury and other
     // Canvas-shipping SDC components use. Drupal core's SDC reader

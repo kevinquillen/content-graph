@@ -76,6 +76,31 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
     }
     $slots = $this->dropzonesToSlots($dropzones);
 
+    // Empty-component handling. Cohesion components with no
+    // form-fields and no dropzones almost always wrap
+    // componentContent (Cohesion's reusable component-instance
+    // entity) and internally render other component refs.
+    // Examples seen on real customer sites: cpt_contact_form
+    // wrapping cpt_webform without exposing any editor controls.
+    //
+    // Canvas equivalent: a component that accepts a Canvas
+    // Pattern or component-tree fragment in a slot. Inject a
+    // default `content` slot so the resulting SDC/Code Component
+    // is at least addressable in the editor — operator drops
+    // patterns or migrated canvas_page fragments into that slot.
+    $componentLevelNotes = [];
+    if ($fields === [] && $slots === []) {
+      $hasCompositeRefs = $this->canvasContainsComponentRefs($canvas);
+      $slots[] = new NormalizedSlot(
+        cohesionDropzoneUuid: '_synthetic_content_slot',
+        machineName: 'content',
+        title: 'Content',
+      );
+      $componentLevelNotes[] = $hasCompositeRefs
+        ? 'Component had no form fields or dropzones but its canvas tree references other Cohesion components — likely a wrapper around componentContent. Default `content` slot injected so the Canvas component is addressable; operator places matching Canvas Patterns or migrated canvas_page fragments into that slot.'
+        : 'Component had no form fields and no dropzones. Default `content` slot injected so the Canvas component is at least usable; consider whether this component is needed at all in the destination.';
+    }
+
     return new NormalizedComponent(
       cohesionComponentId: $cohesionComponentId,
       cohesionUuid: $cohesionUuid,
@@ -83,7 +108,35 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
       targetMachineName: $this->sanitizeComponentName($cohesionComponentId, $stripPrefix),
       fields: $fields,
       slots: $slots,
+      componentLevelNotes: $componentLevelNotes,
     );
+  }
+
+  /**
+   * Walks the canvas tree looking for any `componentId` references
+   * (instances of OTHER Cohesion components). Excludes dropzones,
+   * which are placeholders rather than component references.
+   *
+   * @param list<array<string, mixed>> $canvas
+   */
+  private function canvasContainsComponentRefs(array $canvas): bool {
+    $stack = $canvas;
+    while ($stack !== []) {
+      $node = array_pop($stack);
+      if (!is_array($node)) {
+        continue;
+      }
+      $uid = (string) ($node['uid'] ?? '');
+      $componentId = (string) ($node['componentId'] ?? '');
+      if ($componentId !== '' && $uid !== self::DROPZONE_UID) {
+        return TRUE;
+      }
+      $children = is_array($node['children'] ?? NULL) ? $node['children'] : [];
+      foreach ($children as $child) {
+        $stack[] = $child;
+      }
+    }
+    return FALSE;
   }
 
   /**

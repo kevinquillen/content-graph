@@ -107,11 +107,18 @@ final class PropTranslatorTest extends TestCase {
     }
   }
 
-  public function testFormLinkProducesConcreteObjectShapeWithExample(): void {
+  /**
+   * Link props emit a scalar URL string matching Canvas's
+   * canvas_test_code_components_with_link_prop reference. Cohesion's
+   * link title is sacrificed; a review note flags it.
+   */
+  public function testFormLinkProducesScalarUrlStringWithReviewNote(): void {
     $result = (new PropTranslator())->translate($this->field('form-link', 'CTA'));
-    $this->assertSame('object', $result->schema['type']);
-    $this->assertSame(['type' => 'string', 'format' => 'uri-reference'], $result->schema['properties']['url']);
-    $this->assertSame('/', $result->schema['examples'][0]['url']);
+    $this->assertSame('string', $result->schema['type']);
+    $this->assertSame('uri-reference', $result->schema['format']);
+    $this->assertSame(['/'], $result->schema['examples']);
+    $this->assertNotNull($result->reviewNote);
+    $this->assertStringContainsString('form-link', $result->reviewNote);
   }
 
   public function testFormCheckboxToggleProducesBooleanWithExample(): void {
@@ -132,16 +139,25 @@ final class PropTranslatorTest extends TestCase {
     $this->assertSame([0], $result->schema['examples']);
   }
 
-  public function testFormEntityBrowserProducesIntegerWithReviewNote(): void {
+  /**
+   * Entity-ref props use Canvas's content-entity-reference $ref —
+   * matches canvas_test_sdc_content_entity_ref/contributor-card and
+   * canvas_test_code_components_content_entity_ref/article shapes.
+   * Default x-allowed-entity-type-id: node; operator adjusts via
+   * the review note.
+   */
+  public function testFormEntityBrowserUsesContentEntityReferenceRef(): void {
     $result = (new PropTranslator())->translate($this->field('form-entity-browser', 'Reference'));
-    $this->assertSame('integer', $result->schema['type']);
-    $this->assertSame([1], $result->schema['examples']);
+    $this->assertSame('object', $result->schema['type']);
+    $this->assertSame('json-schema-definitions://canvas.module/content-entity-reference', $result->schema['$ref']);
+    $this->assertSame('node', $result->schema['x-allowed-entity-type-id']);
+    $this->assertArrayNotHasKey('examples', $result->schema);
     $this->assertNotNull($result->reviewNote);
   }
 
-  public function testFormEntityReferenceProducesIntegerWithReviewNote(): void {
+  public function testFormEntityReferenceUsesContentEntityReferenceRef(): void {
     $result = (new PropTranslator())->translate($this->field('form-entity-reference', 'Linked'));
-    $this->assertSame('integer', $result->schema['type']);
+    $this->assertSame('json-schema-definitions://canvas.module/content-entity-reference', $result->schema['$ref']);
     $this->assertNotNull($result->reviewNote);
   }
 
@@ -189,17 +205,17 @@ final class PropTranslatorTest extends TestCase {
   }
 
   /**
-   * Every emitted schema should have at least one example — Canvas
-   * validation rejects required props without examples, and we want
-   * non-required props to follow the same shape for consistency.
+   * Every emitted schema (except content-entity-reference types,
+   * which Canvas accepts without examples per
+   * canvas_test_sdc_content_entity_ref reference) has at least one
+   * example so Canvas validation passes for required props.
    */
   public function testEveryTypeEmitsExamples(): void {
     $types = [
       'form-input', 'form-textarea', 'form-wysiwyg', 'form-select',
       'form-image', 'form-link', 'form-checkbox-toggle', 'form-colorpicker',
-      'form-range-slider', 'form-entity-browser', 'form-entity-reference',
-      'form-field-repeater', 'form-input-hidden', 'form-youtube-embed',
-      'form-video-embed', 'form-totally-unknown',
+      'form-range-slider', 'form-field-repeater', 'form-input-hidden',
+      'form-youtube-embed', 'form-video-embed', 'form-totally-unknown',
     ];
     $translator = new PropTranslator();
     foreach ($types as $type) {
