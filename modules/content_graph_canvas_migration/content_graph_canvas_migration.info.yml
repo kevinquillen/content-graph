@@ -8,6 +8,7 @@ package: Content
 # narrows that intentionally.
 core_version_requirement: ^11 || ^12
 dependencies:
+  - drupal:migrate
   - content_graph:content_graph
   - content_graph:content_graph_site_studio
   - content_graph:content_graph_canvas

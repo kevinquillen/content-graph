@@ -25,3 +25,17 @@ services:
       - '@content_graph_canvas_migration.mapping_registry'
       - '@content_graph_canvas_migration.instance_converter'
       - '@content_graph_canvas_migration.component_version_resolver'
+  Drupal\content_graph_canvas_migration\Convert\TreeConverter: '@content_graph_canvas_migration.tree_converter'
+
+  logger.channel.content_graph_canvas_migration:
+    parent: logger.channel_base
+    arguments: ['content_graph_canvas_migration']
+
+  content_graph_canvas_migration.integrity_verifier:
+    class: Drupal\content_graph_canvas_migration\Integrity\IntegrityVerifier
+    arguments:
+      - '@entity_type.manager'
+      - '@plugin.manager.migration'
+      - '@content_graph_canvas_migration.tree_converter'
+      - '@logger.channel.content_graph_canvas_migration'
+  Drupal\content_graph_canvas_migration\Integrity\IntegrityVerifierInterface: '@content_graph_canvas_migration.integrity_verifier'
