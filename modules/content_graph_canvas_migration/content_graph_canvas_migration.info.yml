@@ -25,13 +25,20 @@ package: Content
 # pinning to 11+ keeps the dep matrix consistent with sibling
 # submodules. Loosen if a real customer case forces it.
 core_version_requirement: ^11 || ^12
-# Hard deps are intentionally minimal. content_graph_canvas and
-# content_graph_site_studio are NOT listed — neither is referenced
-# at runtime by this submodule's code. Enabling this module on a
-# Cohesion-only site (no Canvas) is supported for the
-# scaffolder-only workflow. The migration runner gracefully refuses
-# to run when Canvas isn't present (no canvas_page entity type to
-# write into).
+# Hard deps intentionally minimal:
+#
+# - drupal:migrate — used by the migration runner (Phase 5) and the
+#   integrity verifier (Phase 6.5). Tiny Drupal core module; trivial
+#   to enable. Listed as a hard dep because operators using the
+#   scaffolder will eventually want the migration too; one explicit
+#   dep is simpler to reason about than optional service args.
+# - content_graph:content_graph — parent module family tie.
+#
+# content_graph_canvas and content_graph_site_studio are NOT listed
+# — neither is referenced at runtime by this submodule's code. The
+# migration runner gracefully fails (no canvas_page entity type) on
+# installs without Canvas; useful for the replatform pipeline where
+# the source site doesn't have Canvas.
 dependencies:
   - drupal:migrate
   - content_graph:content_graph
