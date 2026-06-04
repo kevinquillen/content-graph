@@ -43,10 +43,9 @@ final class CohesionComponentSchemaReaderTest extends TestCase {
   /**
    * Empty components whose canvas tree references other Cohesion
    * components (wrapper around componentContent — e.g.
-   * cpt_contact_form wrapping cpt_webform) get a different note
-   * explaining the situation.
+   * cpt_contact_form wrapping cpt_webform) get a Canvas-Pattern note.
    */
-  public function testEmptyComponentWithCompositeRefsGetsCompositeNote(): void {
+  public function testEmptyComponentWithCompositeRefsGetsPatternNote(): void {
     $json = json_encode([
       'canvas' => [
         ['uuid' => 'c1', 'componentId' => 'cpt_inner_thing', 'children' => []],
@@ -59,7 +58,99 @@ final class CohesionComponentSchemaReaderTest extends TestCase {
     $this->assertSame([], $result->fields);
     $this->assertCount(1, $result->slots);
     $this->assertNotEmpty($result->componentLevelNotes);
-    $this->assertStringContainsString('componentContent', $result->componentLevelNotes[0]);
+    $this->assertStringContainsString('Canvas Pattern', $result->componentLevelNotes[0]);
+    $this->assertNotNull($result->canvasDependencies);
+    $this->assertSame(['cpt_inner_thing'], $result->canvasDependencies->cohesionComponentRefs);
+  }
+
+  /**
+   * Empty components wrapping Drupal blocks get a Canvas-built-in-
+   * block note and surface the block plugin id on the dependencies.
+   */
+  public function testEmptyComponentWithDrupalBlockGetsBlockNote(): void {
+    $json = json_encode([
+      'canvas' => [
+        ['uid' => 'drupal-block', 'uuid' => 'block-uuid', 'children' => []],
+      ],
+      'componentForm' => [],
+      'model' => [
+        'block-uuid' => ['settings' => ['block' => 'customtestblock']],
+      ],
+    ], JSON_THROW_ON_ERROR);
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_block_wrapper', 'Block', 'uuid', $json);
+    $this->assertStringContainsString('canvas.component.block', $result->componentLevelNotes[0]);
+    $this->assertStringContainsString('customtestblock', $result->componentLevelNotes[0]);
+    $this->assertSame(['customtestblock'], $result->canvasDependencies->drupalBlockPluginIds);
+  }
+
+  /**
+   * Empty components using custom Cohesion render elements get a
+   * "manual porting required" note + custom UID surfaced.
+   */
+  public function testEmptyComponentWithCustomElementGetsPortingNote(): void {
+    $json = json_encode([
+      'canvas' => [
+        ['uid' => 'dh_rawhtml_element', 'uuid' => 'x', 'children' => []],
+      ],
+      'componentForm' => [],
+      'model' => [],
+    ], JSON_THROW_ON_ERROR);
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_custom', 'Custom', 'uuid', $json);
+    $this->assertStringContainsString('NOT exportable', $result->componentLevelNotes[0]);
+    $this->assertSame(['dh_rawhtml_element'], $result->canvasDependencies->customRenderElementUids);
+  }
+
+  /**
+   * Empty components using only Cohesion built-in primitives get a
+   * "consider CSS-only" note.
+   */
+  public function testEmptyComponentWithOnlyPrimitivesGetsPrimitiveNote(): void {
+    $json = json_encode([
+      'canvas' => [
+        ['uid' => 'container', 'uuid' => 'c1', 'children' => [
+          ['uid' => 'image', 'uuid' => 'i1', 'children' => []],
+        ]],
+      ],
+      'componentForm' => [],
+      'model' => [],
+    ], JSON_THROW_ON_ERROR);
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_purely_visual', 'Visual', 'uuid', $json);
+    $this->assertStringContainsString('only built-in', $result->componentLevelNotes[0]);
+    $this->assertTrue($result->canvasDependencies->hasOnlyPrimitives);
+    $this->assertSame([], $result->canvasDependencies->customRenderElementUids);
+    $this->assertSame([], $result->canvasDependencies->cohesionComponentRefs);
+  }
+
+  /**
+   * Non-empty components also get dependencies analyzed so the
+   * cross-component DEPENDENCIES.md report sees their refs too.
+   */
+  public function testCanvasDependenciesPopulatedForNonEmptyComponents(): void {
+    $json = json_encode([
+      'componentForm' => [
+        ['type' => 'form-field', 'uid' => 'form-input', 'title' => 'Title', 'uuid' => 'f1'],
+      ],
+      'model' => [
+        'f1' => ['settings' => ['machineName' => 'title']],
+        'b1' => ['settings' => ['block' => 'myblock']],
+      ],
+      'canvas' => [
+        ['uid' => 'container', 'uuid' => 'c1', 'children' => [
+          ['uid' => 'drupal-block', 'uuid' => 'b1', 'children' => []],
+        ]],
+      ],
+    ], JSON_THROW_ON_ERROR);
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_x', 'X', 'uuid', $json);
+    $this->assertCount(1, $result->fields);
+    $this->assertSame(['myblock'], $result->canvasDependencies->drupalBlockPluginIds);
+    // Non-empty component: no synthetic content slot.
+    $this->assertSame([], $result->slots);
+    // Non-empty component: no component-level note injected.
+    $this->assertSame([], $result->componentLevelNotes);
   }
 
   /**

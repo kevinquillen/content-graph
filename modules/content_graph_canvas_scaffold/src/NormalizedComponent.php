@@ -24,10 +24,13 @@ final readonly class NormalizedComponent {
    * @param list<NormalizedSlot> $slots
    * @param list<string> $componentLevelNotes
    *   Operator-facing notes that apply to the component as a whole
-   *   rather than a single prop / slot — e.g. "this component was
-   *   empty so a default `content` slot was injected to give it
-   *   something to render in the editor." Aggregated alongside the
+   *   rather than a single prop / slot. Aggregated alongside the
    *   per-prop review notes into REVIEW_NOTES.md.
+   * @param CanvasDependencies|null $canvasDependencies
+   *   Inventory of external references found in this component's
+   *   canvas tree (Drupal blocks, composite Cohesion refs, View
+   *   elements, custom render elements). Aggregated across every
+   *   scaffolded component into DEPENDENCIES.md.
    */
   public function __construct(
     public string $cohesionComponentId,
@@ -37,6 +40,7 @@ final readonly class NormalizedComponent {
     public array $fields,
     public array $slots,
     public array $componentLevelNotes = [],
+    public ?CanvasDependencies $canvasDependencies = NULL,
   ) {
   }
 

@@ -51,6 +51,49 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
    */
   private const string DROPZONE_UID = 'component-drop-zone-placeholder';
 
+  /**
+   * Cohesion's known built-in canvas-side render-element UIDs.
+   *
+   * Anything in the canvas tree whose `uid` is NOT in this set
+   * (and isn't a dropzone or a component instance) is treated as
+   * a custom Cohesion render element — almost certainly customer-
+   * owned PHP plugin code on the source site that the destination
+   * has no equivalent for without manual porting.
+   *
+   * Kept conservative on purpose: false-positives (declaring a
+   * real built-in as "custom") only over-report dependencies,
+   * which is recoverable. False-negatives (missing a real custom
+   * element) silently fail to surface the porting work, which
+   * isn't.
+   */
+  private const array BUILTIN_UIDS = [
+    // Layout primitives
+    'container', 'row-for-columns', 'column',
+    // Content primitives
+    'button', 'image', 'link', 'paragraph', 'heading', 'text',
+    'inline-element', 'html-element',
+    // Component-tree structural
+    'component', self::DROPZONE_UID,
+  ];
+
+  /**
+   * Drupal-integration UIDs — built into Cohesion but wrap a Drupal
+   * core/contrib concept (block plugin, menu, breadcrumb). These
+   * surface as transport dependencies (operator needs the underlying
+   * Drupal entity on the destination).
+   */
+  private const array DRUPAL_INTEGRATION_UIDS = [
+    'drupal-block', 'drupal-menu', 'breadcrumb',
+  ];
+
+  /**
+   * View-element UIDs. Each one typically renders a Drupal View.
+   * Surfaced as a transport dependency.
+   */
+  private const array VIEW_ELEMENT_UIDS = [
+    'site_studio_views_element',
+  ];
+
   public function read(string $cohesionComponentId, string $label, string $cohesionUuid, string $jsonValues, string $stripPrefix = 'cpt_'): NormalizedComponent {
     $decoded = $jsonValues !== '' ? json_decode($jsonValues, TRUE) : NULL;
     if (!is_array($decoded)) {
@@ -76,29 +119,23 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
     }
     $slots = $this->dropzonesToSlots($dropzones);
 
-    // Empty-component handling. Cohesion components with no
-    // form-fields and no dropzones almost always wrap
-    // componentContent (Cohesion's reusable component-instance
-    // entity) and internally render other component refs.
-    // Examples seen on real customer sites: cpt_contact_form
-    // wrapping cpt_webform without exposing any editor controls.
-    //
-    // Canvas equivalent: a component that accepts a Canvas
-    // Pattern or component-tree fragment in a slot. Inject a
-    // default `content` slot so the resulting SDC/Code Component
-    // is at least addressable in the editor — operator drops
-    // patterns or migrated canvas_page fragments into that slot.
+    // Analyze the canvas tree for external references (Drupal blocks,
+    // composite Cohesion refs, View elements, custom render elements).
+    // Used both for per-component review notes (empty-component case)
+    // and for the cross-component DEPENDENCIES.md.
+    $dependencies = $this->analyzeCanvasDependencies($canvas, $model);
+
+    // Empty-component handling. Inject a default `content` slot when
+    // the component would otherwise be unusable, and emit a category-
+    // specific review note based on what the canvas tree contained.
     $componentLevelNotes = [];
     if ($fields === [] && $slots === []) {
-      $hasCompositeRefs = $this->canvasContainsComponentRefs($canvas);
       $slots[] = new NormalizedSlot(
         cohesionDropzoneUuid: '_synthetic_content_slot',
         machineName: 'content',
         title: 'Content',
       );
-      $componentLevelNotes[] = $hasCompositeRefs
-        ? 'Component had no form fields or dropzones but its canvas tree references other Cohesion components — likely a wrapper around componentContent. Default `content` slot injected so the Canvas component is addressable; operator places matching Canvas Patterns or migrated canvas_page fragments into that slot.'
-        : 'Component had no form fields and no dropzones. Default `content` slot injected so the Canvas component is at least usable; consider whether this component is needed at all in the destination.';
+      $componentLevelNotes[] = $this->emptyComponentNote($dependencies);
     }
 
     return new NormalizedComponent(
@@ -109,17 +146,24 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
       fields: $fields,
       slots: $slots,
       componentLevelNotes: $componentLevelNotes,
+      canvasDependencies: $dependencies,
     );
   }
 
   /**
-   * Walks the canvas tree looking for any `componentId` references
-   * (instances of OTHER Cohesion components). Excludes dropzones,
-   * which are placeholders rather than component references.
+   * Walks the canvas tree once, categorizing every node by what kind
+   * of external transport dependency (if any) it represents.
    *
    * @param list<array<string, mixed>> $canvas
+   * @param array<string, array<string, mixed>> $model
    */
-  private function canvasContainsComponentRefs(array $canvas): bool {
+  private function analyzeCanvasDependencies(array $canvas, array $model): CanvasDependencies {
+    $drupalBlocks = [];
+    $componentRefs = [];
+    $viewElements = [];
+    $customElements = [];
+    $sawNonPrimitive = FALSE;
+
     $stack = $canvas;
     while ($stack !== []) {
       $node = array_pop($stack);
@@ -128,15 +172,88 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
       }
       $uid = (string) ($node['uid'] ?? '');
       $componentId = (string) ($node['componentId'] ?? '');
+
       if ($componentId !== '' && $uid !== self::DROPZONE_UID) {
-        return TRUE;
+        $componentRefs[$componentId] = TRUE;
+        $sawNonPrimitive = TRUE;
       }
+      elseif ($uid === 'drupal-block') {
+        $blockUuid = (string) ($node['uuid'] ?? '');
+        $blockPluginId = $this->extractDrupalBlockPluginId($blockUuid, $model);
+        if ($blockPluginId !== '') {
+          $drupalBlocks[$blockPluginId] = TRUE;
+        }
+        $sawNonPrimitive = TRUE;
+      }
+      elseif (in_array($uid, self::VIEW_ELEMENT_UIDS, TRUE)) {
+        $viewElements[$uid] = TRUE;
+        $sawNonPrimitive = TRUE;
+      }
+      elseif (
+        $uid !== ''
+        && !in_array($uid, self::BUILTIN_UIDS, TRUE)
+        && !in_array($uid, self::DRUPAL_INTEGRATION_UIDS, TRUE)
+      ) {
+        $customElements[$uid] = TRUE;
+        $sawNonPrimitive = TRUE;
+      }
+
       $children = is_array($node['children'] ?? NULL) ? $node['children'] : [];
       foreach ($children as $child) {
         $stack[] = $child;
       }
     }
-    return FALSE;
+
+    return new CanvasDependencies(
+      drupalBlockPluginIds: array_keys($drupalBlocks),
+      cohesionComponentRefs: array_keys($componentRefs),
+      viewElementUids: array_keys($viewElements),
+      customRenderElementUids: array_keys($customElements),
+      hasOnlyPrimitives: !$sawNonPrimitive,
+    );
+  }
+
+  /**
+   * Pulls a Drupal block plugin id (e.g. `customtestblock`) out of
+   * the model dict for a given `drupal-block` element's uuid.
+   *
+   * @param array<string, array<string, mixed>> $model
+   */
+  private function extractDrupalBlockPluginId(string $blockUuid, array $model): string {
+    if ($blockUuid === '' || !isset($model[$blockUuid]) || !is_array($model[$blockUuid])) {
+      return '';
+    }
+    $settings = is_array($model[$blockUuid]['settings'] ?? NULL) ? $model[$blockUuid]['settings'] : [];
+    return is_string($settings['block'] ?? NULL) ? (string) $settings['block'] : '';
+  }
+
+  /**
+   * Returns the right review-note text for an empty component based
+   * on what its canvas tree contained.
+   */
+  private function emptyComponentNote(CanvasDependencies $deps): string {
+    if ($deps->drupalBlockPluginIds !== []) {
+      return sprintf(
+        'Empty Cohesion component that wraps Drupal block(s): %s. Canvas auto-generates `canvas.component.block.<id>` for any registered Drupal block, so the operator can use Canvas\'s built-in block component on the destination instead of relying on this SDC. Default `content` slot was injected for completeness; safe to remove if the operator uses the block component directly.',
+        implode(', ', $deps->drupalBlockPluginIds),
+      );
+    }
+    if ($deps->viewElementUids !== []) {
+      return 'Empty Cohesion component that wraps a View element. Canvas exposes Views through its standard integration — consider using a Canvas Code Component with `dataDependencies` pointing at the View, or expose the View as a block. Default `content` slot was injected as a placeholder; rework based on which approach the operator chooses.';
+    }
+    if ($deps->customRenderElementUids !== []) {
+      return sprintf(
+        'Empty Cohesion component that uses custom Cohesion render element(s) `%s`. These are NOT exportable Drupal config — they\'re customer-owned PHP plugin code in the source Cohesion module. Destination requires a manual port of the equivalent functionality (as a Canvas SDC, Code Component, or block plugin). Default `content` slot was injected as a fallback.',
+        implode(', ', $deps->customRenderElementUids),
+      );
+    }
+    if ($deps->cohesionComponentRefs !== []) {
+      return sprintf(
+        'Empty Cohesion component referencing other Cohesion components (%s) — likely a pre-baked layout / pattern (Cohesion\'s componentContent equivalent at the config level). **Consider authoring this as a Canvas Pattern (`canvas.pattern.*` config entity)** rather than as an SDC: Patterns are reusable component_tree fragments and match this concept better than a single-component SDC. Default `content` slot was injected as a fallback so the scaffold is at least usable.',
+        implode(', ', array_slice($deps->cohesionComponentRefs, 0, 4)),
+      );
+    }
+    return 'Empty Cohesion component using only built-in Cohesion render primitives. Likely a pure-styling decoration element. Consider whether this needs to exist as a Canvas component at all — a CSS class on existing elements may achieve the same result. Default `content` slot was injected as a fallback.';
   }
 
   /**

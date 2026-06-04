@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_canvas_scaffold\Commands;
 
+use Drupal\content_graph_canvas_scaffold\CanvasDependencies;
 use Drupal\content_graph_canvas_scaffold\CodeComponentScaffoldEmitter;
 use Drupal\content_graph_canvas_scaffold\CohesionComponentSchemaReaderInterface;
 use Drupal\content_graph_canvas_scaffold\NormalizedComponent;
@@ -107,6 +108,7 @@ final class CanvasScaffoldCommands extends DrushCommands {
 
     $this->writeReadme($outputDir, $target, $components, $errors);
     $this->writeReviewNotes($outputDir, $target, $results);
+    $this->writeDependencies($outputDir, $components);
     $this->renderSummary($outputDir, $results, $errors);
 
     return $errors === [] ? DrushCommands::EXIT_SUCCESS : DrushCommands::EXIT_FAILURE;
@@ -267,6 +269,179 @@ final class CanvasScaffoldCommands extends DrushCommands {
   }
 
   /**
+   * Writes DEPENDENCIES.md aggregating every external reference
+   * found in the scaffolded components' canvas trees.
+   *
+   * Each section maps to a different transport mechanism:
+   *
+   * - Drupal blocks: standard `drush config:export:single
+   *   block.block.<id>` on source / `drush cim` on destination.
+   * - Views: same pattern, `views.view.<id>`.
+   * - Custom Cohesion render elements: NOT exportable as config;
+   *   require engineering work to port to Canvas equivalents.
+   * - Other Cohesion components referenced as composites: no
+   *   action required, those were scaffolded in this same run.
+   *
+   * Pre-formatted as copy-pasteable drush commands so operators
+   * don't have to look up exact config-name conventions.
+   *
+   * @param list<NormalizedComponent> $components
+   */
+  private function writeDependencies(string $outputDir, array $components): void {
+    [$drupalBlocks, $viewUids, $compositeRefs, $customUids] = $this->aggregateDependencies($components);
+    $componentIds = array_map(
+      static fn (NormalizedComponent $c): string => $c->cohesionComponentId,
+      $components,
+    );
+    $scaffoldedSet = array_flip($componentIds);
+
+    $lines = [];
+    $lines[] = '# Transport dependencies';
+    $lines[] = '';
+    $lines[] = 'These external references showed up in the scaffolded components\'';
+    $lines[] = 'canvas trees. They\'re NOT Cohesion-component-shaped, so the scaffolder';
+    $lines[] = 'cannot generate Canvas equivalents for them — they need to travel to';
+    $lines[] = 'the destination site through their own transport mechanisms.';
+    $lines[] = '';
+    $lines[] = 'Run the export commands below on the source site, copy the resulting';
+    $lines[] = 'YAML into your destination\'s config sync directory, and `drush cim`.';
+    $lines[] = '';
+
+    if ($drupalBlocks !== []) {
+      $lines[] = sprintf('## Drupal block plugins (%d)', count($drupalBlocks));
+      $lines[] = '';
+      $lines[] = 'Referenced by Cohesion components in this scaffold. Canvas exposes';
+      $lines[] = 'every registered Drupal block as a Canvas component automatically';
+      $lines[] = '(`canvas.component.block.<id>`), so the operator just needs the';
+      $lines[] = 'block plugin to exist on the destination.';
+      $lines[] = '';
+      $lines[] = '```bash';
+      foreach ($drupalBlocks as $blockId) {
+        $lines[] = sprintf('drush config:export:single block.block.%s', $blockId);
+      }
+      $lines[] = '```';
+      $lines[] = '';
+    }
+
+    if ($viewUids !== []) {
+      $lines[] = sprintf('## View elements (%d)', count($viewUids));
+      $lines[] = '';
+      $lines[] = 'Cohesion view-element render nodes detected. Each one typically';
+      $lines[] = 'wraps a Drupal View. The scaffolder can\'t tell which View(s)';
+      $lines[] = 'without runtime inspection — identify them by editing the source';
+      $lines[] = 'cohesion_component in the Site Studio UI and noting the View';
+      $lines[] = 'machine name. Then export:';
+      $lines[] = '';
+      $lines[] = '```bash';
+      $lines[] = 'drush config:export:single views.view.<your_view_machine_name>';
+      $lines[] = '```';
+      $lines[] = '';
+      $lines[] = 'View-element UIDs encountered: ' . implode(', ', $viewUids);
+      $lines[] = '';
+    }
+
+    if ($customUids !== []) {
+      $lines[] = sprintf('## Custom Cohesion render elements (%d) — NOT exportable', count($customUids));
+      $lines[] = '';
+      $lines[] = '**Engineering work required.** These are customer-owned PHP plugin';
+      $lines[] = 'code from the source Cohesion module. They can\'t be exported as';
+      $lines[] = 'Drupal config; the destination needs an equivalent implementation';
+      $lines[] = '(typically a new Canvas SDC, Code Component, or block plugin).';
+      $lines[] = '';
+      foreach ($customUids as $uid) {
+        $lines[] = sprintf('- `%s`', $uid);
+      }
+      $lines[] = '';
+    }
+
+    if ($compositeRefs !== []) {
+      // Split into refs that ARE in the scaffold output vs refs that aren't.
+      $inScaffold = [];
+      $missingFromScaffold = [];
+      foreach ($compositeRefs as $ref) {
+        if (isset($scaffoldedSet[$ref])) {
+          $inScaffold[] = $ref;
+        }
+        else {
+          $missingFromScaffold[] = $ref;
+        }
+      }
+      if ($inScaffold !== []) {
+        $lines[] = sprintf('## Composite Cohesion components (%d) — already scaffolded', count($inScaffold));
+        $lines[] = '';
+        $lines[] = 'These were scaffolded in this same run. No separate transport';
+        $lines[] = 'action required beyond moving the scaffold output to the';
+        $lines[] = 'destination.';
+        $lines[] = '';
+        foreach ($inScaffold as $ref) {
+          $lines[] = sprintf('- `%s`', $ref);
+        }
+        $lines[] = '';
+      }
+      if ($missingFromScaffold !== []) {
+        $lines[] = sprintf('## Composite Cohesion components (%d) — referenced but NOT scaffolded', count($missingFromScaffold));
+        $lines[] = '';
+        $lines[] = 'Other scaffolded components reference these `componentId`s but the';
+        $lines[] = 'scaffolder didn\'t encounter them — they may have been disabled,';
+        $lines[] = 'deleted, or excluded by a `--component` filter. Verify they\'re';
+        $lines[] = 'expected to be missing.';
+        $lines[] = '';
+        foreach ($missingFromScaffold as $ref) {
+          $lines[] = sprintf('- `%s`', $ref);
+        }
+        $lines[] = '';
+      }
+    }
+
+    if ($drupalBlocks === [] && $viewUids === [] && $customUids === [] && $compositeRefs === []) {
+      $lines[] = '*No external transport dependencies surfaced — every scaffolded';
+      $lines[] = 'component uses only built-in Cohesion primitives.*';
+      $lines[] = '';
+    }
+
+    file_put_contents($outputDir . '/DEPENDENCIES.md', implode("\n", $lines) . "\n");
+  }
+
+  /**
+   * Aggregates per-component CanvasDependencies into deduplicated lists.
+   *
+   * @param list<NormalizedComponent> $components
+   *
+   * @return array{0: list<string>, 1: list<string>, 2: list<string>, 3: list<string>}
+   *   Tuple of [drupalBlocks, viewUids, compositeRefs, customUids].
+   */
+  private function aggregateDependencies(array $components): array {
+    $drupalBlocks = [];
+    $viewUids = [];
+    $compositeRefs = [];
+    $customUids = [];
+    foreach ($components as $component) {
+      $deps = $component->canvasDependencies;
+      if (!$deps instanceof CanvasDependencies) {
+        continue;
+      }
+      foreach ($deps->drupalBlockPluginIds as $id) {
+        $drupalBlocks[$id] = TRUE;
+      }
+      foreach ($deps->viewElementUids as $uid) {
+        $viewUids[$uid] = TRUE;
+      }
+      foreach ($deps->cohesionComponentRefs as $ref) {
+        $compositeRefs[$ref] = TRUE;
+      }
+      foreach ($deps->customRenderElementUids as $uid) {
+        $customUids[$uid] = TRUE;
+      }
+    }
+    return [
+      array_keys($drupalBlocks),
+      array_keys($viewUids),
+      array_keys($compositeRefs),
+      array_keys($customUids),
+    ];
+  }
+
+  /**
    * @param array<string, ScaffoldEmissionResult> $results
    * @param array<string, string> $errors
    */
@@ -286,6 +461,7 @@ final class CanvasScaffoldCommands extends DrushCommands {
     if ($totalNotes > 0) {
       $this->io()->note(sprintf('%d review prompt(s) — see REVIEW_NOTES.md.', $totalNotes));
     }
+    $this->io()->note('Transport dependencies enumerated in DEPENDENCIES.md.');
     if ($errors !== []) {
       $this->io()->warning(sprintf('%d component(s) failed — see README.md for details.', count($errors)));
     }
