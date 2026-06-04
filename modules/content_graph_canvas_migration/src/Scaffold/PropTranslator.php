@@ -48,9 +48,11 @@ final readonly class PropTranslator implements PropTranslatorInterface {
       'form-colorpicker' => $this->stringProp($field),
       'form-range-slider' => $this->numberProp($field),
       'form-entity-browser' => $this->entityReferenceProp($field),
+      'form-entity-reference' => $this->entityReferenceProp($field),
       'form-field-repeater' => $this->arrayProp($field),
       'form-input-hidden' => $this->stringProp($field),
       'form-youtube-embed' => $this->stringProp($field),
+      'form-video-embed' => $this->stringProp($field),
       default => $this->placeholder($field),
     };
   }

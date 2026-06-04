@@ -62,6 +62,26 @@ final class PropTranslatorTest extends TestCase {
     $this->assertArrayHasKey('#requires_review', $schema);
   }
 
+  /**
+   * form-entity-reference is structurally identical to entity-browser
+   * (entity reference under a different UI). Observed in real customer
+   * data (sfp project).
+   */
+  public function testFormEntityReferenceMarksForReview(): void {
+    $schema = (new PropTranslator())->translate($this->field('form-entity-reference', 'Linked content'));
+    $this->assertSame('object', $schema['type']);
+    $this->assertArrayHasKey('#requires_review', $schema);
+  }
+
+  /**
+   * form-video-embed is the generalized form-youtube-embed (URL string).
+   * Observed in real customer data (sfp project).
+   */
+  public function testFormVideoEmbedProducesStringProp(): void {
+    $schema = (new PropTranslator())->translate($this->field('form-video-embed', 'Video'));
+    $this->assertSame('string', $schema['type']);
+  }
+
   public function testFormFieldRepeaterProducesArrayWithItems(): void {
     $schema = (new PropTranslator())->translate($this->field('form-field-repeater', 'Items'));
     $this->assertSame('array', $schema['type']);
