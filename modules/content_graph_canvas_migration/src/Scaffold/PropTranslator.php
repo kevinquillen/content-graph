@@ -96,12 +96,47 @@ final readonly class PropTranslator implements PropTranslatorInterface {
    * @return array<string, mixed>
    */
   private function selectProp(NormalizedField $field): array {
-    return [
+    $schema = [
       'type' => 'string',
       'title' => $field->title,
-      'enum' => [],
-      '#requires_review' => 'fill enum with the Cohesion select options',
     ];
+
+    // Extract options from Cohesion's model[uuid].settings.options
+    // — observed shape across all inspected projects:
+    //   [{"label": "Human", "value": "machine"}, ...]
+    // Empty / missing options array still surfaces as a review
+    // prompt so the operator notices and fills it in.
+    $rawOptions = is_array($field->settings['options'] ?? NULL) ? $field->settings['options'] : [];
+    $enum = [];
+    $labels = [];
+    foreach ($rawOptions as $option) {
+      if (!is_array($option)) {
+        continue;
+      }
+      if (!array_key_exists('value', $option)) {
+        continue;
+      }
+      $value = is_scalar($option['value']) ? (string) $option['value'] : '';
+      $enum[] = $value;
+      if (isset($option['label']) && is_scalar($option['label'])) {
+        $labels[$value] = (string) $option['label'];
+      }
+    }
+
+    if ($enum === []) {
+      $schema['enum'] = [];
+      $schema['#requires_review'] = 'fill enum with the Cohesion select options';
+      return $schema;
+    }
+
+    $schema['enum'] = $enum;
+    // meta:enum is the JSON Schema convention for human labels
+    // paired with enum values. Canvas SDC and Code Components
+    // both accept this annotation.
+    if ($labels !== []) {
+      $schema['meta:enum'] = $labels;
+    }
+    return $schema;
   }
 
   /**

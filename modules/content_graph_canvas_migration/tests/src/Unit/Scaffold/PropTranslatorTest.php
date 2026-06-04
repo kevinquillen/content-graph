@@ -27,11 +27,62 @@ final class PropTranslatorTest extends TestCase {
     $this->assertTrue($schema['#wysiwyg']);
   }
 
-  public function testFormSelectEmitsEnumPlaceholderForOperatorFill(): void {
+  public function testFormSelectWithNoOptionsKeepsReviewPlaceholder(): void {
     $schema = (new PropTranslator())->translate($this->field('form-select', 'Size'));
     $this->assertSame('string', $schema['type']);
     $this->assertSame([], $schema['enum']);
     $this->assertArrayHasKey('#requires_review', $schema);
+  }
+
+  /**
+   * When Cohesion's model.settings.options is populated, we extract
+   * the value list as the enum + label map as meta:enum and DO NOT
+   * emit a review prompt (no manual operator work needed).
+   */
+  public function testFormSelectExtractsOptionsFromSettings(): void {
+    $field = new NormalizedField(
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Image size',
+      formFieldUid: 'form-select', modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => 'Original', 'value' => ''],
+          ['label' => 'Large (W1024)', 'value' => 'coh_large'],
+          ['label' => 'Medium (W768)', 'value' => 'coh_medium'],
+        ],
+      ],
+      required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
+    );
+    $schema = (new PropTranslator())->translate($field);
+    $this->assertSame(['', 'coh_large', 'coh_medium'], $schema['enum']);
+    $this->assertSame([
+      '' => 'Original',
+      'coh_large' => 'Large (W1024)',
+      'coh_medium' => 'Medium (W768)',
+    ], $schema['meta:enum']);
+    $this->assertArrayNotHasKey('#requires_review', $schema);
+  }
+
+  /**
+   * Malformed option entries (missing value, non-array, etc.) are
+   * skipped silently so a partial extraction doesn't crash. If
+   * NOTHING extractable remains we fall back to the review prompt.
+   */
+  public function testFormSelectSkipsMalformedOptionEntries(): void {
+    $field = new NormalizedField(
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Choice',
+      formFieldUid: 'form-select', modelType: NULL,
+      settings: [
+        'options' => [
+          'not-an-array',
+          ['label' => 'No value here'],
+          ['label' => 'Good', 'value' => 'good'],
+        ],
+      ],
+      required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
+    );
+    $schema = (new PropTranslator())->translate($field);
+    $this->assertSame(['good'], $schema['enum']);
+    $this->assertSame(['good' => 'Good'], $schema['meta:enum']);
   }
 
   public function testFormImageMarksRequiresReview(): void {
