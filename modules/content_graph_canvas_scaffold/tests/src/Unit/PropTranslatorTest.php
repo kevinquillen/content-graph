@@ -98,11 +98,13 @@ final class PropTranslatorTest extends TestCase {
 
   /**
    * SVG markup as an enum value (operator-saved SVG icons in
-   * Cohesion's form-select choices) — value preserved in `enum`,
-   * label dropped from `meta:enum` because special characters
-   * aren't valid in Drupal config map keys.
+   * Cohesion's form-select choices) is DROPPED ENTIRELY — not
+   * kept in `enum`. Canvas's dropdown UI would render the markup
+   * as raw text anyway, and it indicates source-side misuse of
+   * form-select for what should have been a different field type.
+   * Operator gets a review note explaining the situation.
    */
-  public function testFormSelectKeepsSvgValueInEnumButDropsLabel(): void {
+  public function testFormSelectDropsSvgValuesEntirely(): void {
     $svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>';
     $field = new NormalizedField(
       cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Icon',
@@ -116,8 +118,32 @@ final class PropTranslatorTest extends TestCase {
       required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
     );
     $result = (new PropTranslator())->translate($field);
-    $this->assertContains($svg, $result->schema['enum']);
+    $this->assertNotContains($svg, $result->schema['enum']);
+    $this->assertSame(['none'], $result->schema['enum']);
     $this->assertSame(['none' => 'None'], $result->schema['meta:enum']);
+    $this->assertNotNull($result->reviewNote);
+    $this->assertStringContainsString('markup', $result->reviewNote);
+  }
+
+  /**
+   * If ALL options are markup-y, the entire enum disappears and we
+   * fall back to plain string + the no-options review note.
+   */
+  public function testFormSelectAllSvgOptionsFallsBackToPlainString(): void {
+    $field = new NormalizedField(
+      cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Icon',
+      formFieldUid: 'form-select', modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => 'Icon A', 'value' => '<svg>A</svg>'],
+          ['label' => 'Icon B', 'value' => '<svg>B</svg>'],
+        ],
+      ],
+      required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
+    );
+    $result = (new PropTranslator())->translate($field);
+    $this->assertArrayNotHasKey('enum', $result->schema);
+    $this->assertSame('string', $result->schema['type']);
     $this->assertNotNull($result->reviewNote);
   }
 

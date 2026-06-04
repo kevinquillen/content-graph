@@ -155,13 +155,28 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     $rawOptions = is_array($field->settings['options'] ?? NULL) ? $field->settings['options'] : [];
     $enum = [];
     $labels = [];
+    $droppedEnumValues = [];
     $droppedLabelValues = [];
     foreach ($rawOptions as $option) {
       if (!is_array($option) || !array_key_exists('value', $option)) {
         continue;
       }
       $value = is_scalar($option['value']) ? (string) $option['value'] : '';
+
+      if ($this->isUnsafeEnumValue($value)) {
+        // Markup / multiline content as a "select option value" is
+        // almost always source-side misuse of form-select for what
+        // should have been a richer field. Drop entirely — Canvas's
+        // dropdown UI would render this as broken raw text anyway,
+        // and the migration runner doesn't need the enum constraint
+        // (the prop is still `type: string` and accepts arbitrary
+        // string values).
+        $droppedEnumValues[] = $value;
+        continue;
+      }
+
       $enum[] = $value;
+
       if (!isset($option['label']) || !is_scalar($option['label'])) {
         continue;
       }
@@ -196,17 +211,61 @@ final readonly class PropTranslator implements PropTranslatorInterface {
       $schema['meta:enum'] = $labels;
     }
 
-    $reviewNote = NULL;
+    $reviewNote = $this->selectReviewNote($field, $droppedEnumValues, $droppedLabelValues);
+    return new PropTranslation($schema, $reviewNote);
+  }
+
+  /**
+   * Composes a review note that explains both dropped-enum-values
+   * (markup) and dropped-meta:enum-labels (config-key constraints)
+   * to the operator. Returns NULL when nothing was dropped.
+   *
+   * @param list<string> $droppedEnumValues
+   * @param list<string> $droppedLabelValues
+   */
+  private function selectReviewNote(NormalizedField $field, array $droppedEnumValues, array $droppedLabelValues): ?string {
+    $parts = [];
+    if ($droppedEnumValues !== []) {
+      $parts[] = sprintf(
+        '%d option(s) dropped entirely because their values contain markup or multiline content (likely Cohesion form-select misused for icon/HTML selection). Operator should review whether these belong as a different field type — Canvas Code Component with `dataDependencies`, or a dedicated icon-picker prop with an `enum` of icon machine names rather than embedded SVG. Affected values truncated for readability.',
+        count($droppedEnumValues),
+      );
+    }
     if ($droppedLabelValues !== []) {
-      $reviewNote = sprintf(
-        'Prop `%s` (form-select): %d enum value(s) contain characters Drupal config storage rejects in map keys (`%s`). Their human-readable labels were dropped from `meta:enum` — the values themselves are preserved in `enum` and Canvas will fall back to showing the raw value in the dropdown. If the labels matter, rename the source Cohesion option values (e.g. `1_5` instead of `1.5`, `two_rem` instead of `2rem`) and regenerate.',
-        $field->sanitizedPropName(),
+      $parts[] = sprintf(
+        '%d enum value(s) contain characters Drupal config storage rejects in map keys (`%s`). Their human-readable labels were dropped from `meta:enum` — the values themselves are preserved in `enum` and Canvas falls back to showing the raw value in the dropdown. If the labels matter, rename source values (e.g. `1_5` instead of `1.5`, `two_rem` instead of `2rem`).',
         count($droppedLabelValues),
         implode(', ', $droppedLabelValues),
       );
     }
+    if ($parts === []) {
+      return NULL;
+    }
+    return sprintf('Prop `%s` (form-select): ', $field->sanitizedPropName()) . implode(' ', $parts);
+  }
 
-    return new PropTranslation($schema, $reviewNote);
+  /**
+   * TRUE when a string is too weird to be a meaningful enum option:
+   * contains markup (`<`/`>`), newlines, or is excessively long.
+   *
+   * Different from `isUnsafeMapKey` — that one checks Drupal config
+   * key validity. This one checks "is this a useful dropdown option
+   * for a human to pick." A value like `1.5` fails as a key but is
+   * perfectly fine as an enum option (just sans label); a value
+   * like `<svg>...</svg>` fails as both AND signals source-side
+   * misuse — drop entirely.
+   */
+  private function isUnsafeEnumValue(string $value): bool {
+    if (str_contains($value, '<') || str_contains($value, '>')) {
+      return TRUE;
+    }
+    if (str_contains($value, "\n") || str_contains($value, "\r")) {
+      return TRUE;
+    }
+    if (strlen($value) > 200) {
+      return TRUE;
+    }
+    return FALSE;
   }
 
   /**
