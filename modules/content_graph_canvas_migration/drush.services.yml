@@ -9,3 +9,13 @@ services:
       - '@current_user'
     tags:
       - { name: drush.command }
+
+  content_graph_canvas_migration.scaffold_commands:
+    class: Drupal\content_graph_canvas_migration\Commands\CanvasMigrationScaffoldCommands
+    arguments:
+      - '@entity_type.manager'
+      - '@content_graph_canvas_migration.cohesion_schema_reader'
+      - '@content_graph_canvas_migration.sdc_emitter'
+      - '@content_graph_canvas_migration.code_component_emitter'
+    tags:
+      - { name: drush.command }

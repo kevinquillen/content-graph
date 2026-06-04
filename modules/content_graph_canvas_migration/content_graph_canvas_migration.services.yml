@@ -47,3 +47,21 @@ services:
       - '@content_graph_canvas_migration.acknowledgement_repository'
       - '@logger.channel.content_graph_canvas_migration'
   Drupal\content_graph_canvas_migration\Integrity\IntegrityVerifierInterface: '@content_graph_canvas_migration.integrity_verifier'
+
+  content_graph_canvas_migration.cohesion_schema_reader:
+    class: Drupal\content_graph_canvas_migration\Scaffold\CohesionComponentSchemaReader
+  Drupal\content_graph_canvas_migration\Scaffold\CohesionComponentSchemaReaderInterface: '@content_graph_canvas_migration.cohesion_schema_reader'
+
+  content_graph_canvas_migration.prop_translator:
+    class: Drupal\content_graph_canvas_migration\Scaffold\PropTranslator
+  Drupal\content_graph_canvas_migration\Scaffold\PropTranslatorInterface: '@content_graph_canvas_migration.prop_translator'
+
+  content_graph_canvas_migration.sdc_emitter:
+    class: Drupal\content_graph_canvas_migration\Scaffold\SdcScaffoldEmitter
+    arguments:
+      - '@content_graph_canvas_migration.prop_translator'
+
+  content_graph_canvas_migration.code_component_emitter:
+    class: Drupal\content_graph_canvas_migration\Scaffold\CodeComponentScaffoldEmitter
+    arguments:
+      - '@content_graph_canvas_migration.prop_translator'
