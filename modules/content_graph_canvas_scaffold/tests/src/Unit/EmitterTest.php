@@ -12,6 +12,7 @@ use Drupal\content_graph_canvas_scaffold\PropTranslator;
 use Drupal\content_graph_canvas_scaffold\SdcScaffoldEmitter;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * @covers \Drupal\content_graph_canvas_scaffold\SdcScaffoldEmitter
@@ -24,7 +25,7 @@ final class EmitterTest extends TestCase {
 
   protected function setUp(): void {
     parent::setUp();
-    $this->outputDir = sys_get_temp_dir() . '/cgcm-test-' . uniqid('', TRUE);
+    $this->outputDir = sys_get_temp_dir() . '/cgcs-test-' . uniqid('', TRUE);
     mkdir($this->outputDir, 0775, TRUE);
   }
 
@@ -33,98 +34,179 @@ final class EmitterTest extends TestCase {
     $this->rrmdir($this->outputDir);
   }
 
-  public function testSdcEmitterWritesSchemaAndTwigFiles(): void {
-    $component = $this->sampleComponent('cpt_hero', 'Hero', [
-      ['form-input', 'heading', 'Heading'],
-      ['form-wysiwyg', 'body', 'Body'],
+  public function testSdcEmitterReturnsResultWithWrittenFiles(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', FALSE],
+      ['form-wysiwyg', 'body', 'Body', FALSE],
     ], [['cta-uuid', 'cta', 'CTA']]);
 
-    $emitter = new SdcScaffoldEmitter(new PropTranslator());
-    $files = $emitter->emit($component, $this->outputDir);
+    $result = (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
 
-    $this->assertContains('components/cpt_hero/cpt_hero.component.yml', $files);
-    $this->assertContains('components/cpt_hero/cpt_hero.twig', $files);
-    $this->assertFileExists($this->outputDir . '/components/cpt_hero/cpt_hero.component.yml');
-    $this->assertFileExists($this->outputDir . '/components/cpt_hero/cpt_hero.twig');
-  }
-
-  public function testSdcSchemaIncludesAllPropsAndSlots(): void {
-    $component = $this->sampleComponent('cpt_hero', 'Hero', [
-      ['form-input', 'heading', 'Heading'],
-    ], [['cta-uuid', 'cta', 'CTA']]);
-
-    $emitter = new SdcScaffoldEmitter(new PropTranslator());
-    $emitter->emit($component, $this->outputDir);
-
-    $schemaContent = file_get_contents($this->outputDir . '/components/cpt_hero/cpt_hero.component.yml');
-    $this->assertStringContainsString('heading:', $schemaContent);
-    $this->assertStringContainsString('slots:', $schemaContent);
-    $this->assertStringContainsString('cta:', $schemaContent);
-  }
-
-  public function testSdcTwigEmitsDivPerPropAndBlockPerSlot(): void {
-    $component = $this->sampleComponent('cpt_hero', 'Hero', [
-      ['form-input', 'heading', 'Heading'],
-      ['form-input', 'subtitle', 'Subtitle'],
-    ], [['cta-uuid', 'cta', 'CTA']]);
-
-    $emitter = new SdcScaffoldEmitter(new PropTranslator());
-    $emitter->emit($component, $this->outputDir);
-
-    $twig = file_get_contents($this->outputDir . '/components/cpt_hero/cpt_hero.twig');
-    $this->assertStringContainsString('<div>{{ heading }}</div>', $twig);
-    $this->assertStringContainsString('<div>{{ subtitle }}</div>', $twig);
-    $this->assertStringContainsString('{% block cta %}{% endblock %}', $twig);
-  }
-
-  public function testCodeEmitterWritesJsComponentConfigFile(): void {
-    $component = $this->sampleComponent('cpt_hero', 'Hero', [
-      ['form-input', 'heading', 'Heading'],
-    ], []);
-
-    $emitter = new CodeComponentScaffoldEmitter(new PropTranslator());
-    $files = $emitter->emit($component, $this->outputDir);
-
-    $this->assertContains('config/install/canvas.js_component.cpt_hero.yml', $files);
-    $this->assertFileExists($this->outputDir . '/config/install/canvas.js_component.cpt_hero.yml');
-  }
-
-  public function testCodeComponentYamlIncludesJsxSourceInJsOriginal(): void {
-    $component = $this->sampleComponent('cpt_hero', 'Hero', [
-      ['form-input', 'heading', 'Heading'],
-      ['form-input', 'subtitle', 'Subtitle'],
-    ], [['cta-uuid', 'cta', 'CTA']]);
-
-    $emitter = new CodeComponentScaffoldEmitter(new PropTranslator());
-    $emitter->emit($component, $this->outputDir);
-
-    $yaml = file_get_contents($this->outputDir . '/config/install/canvas.js_component.cpt_hero.yml');
-    $this->assertStringContainsString('machineName: cpt_hero', $yaml);
-    $this->assertStringContainsString('const CptHero', $yaml);
-    $this->assertStringContainsString('{ heading, subtitle, cta }', $yaml);
-    $this->assertStringContainsString('<div>{heading}</div>', $yaml);
-    $this->assertStringContainsString('<div>{cta}</div>', $yaml);
-    $this->assertStringContainsString('export default CptHero', $yaml);
-  }
-
-  public function testSanitizationConvertsHyphenatedMachineNamesForJsx(): void {
-    $component = $this->sampleComponent('cpt_image', 'Image', [
-      ['form-select', 'image-size', 'Image size'],
-      ['form-input', 'alt-tag', 'Alt'],
-    ], []);
-
-    $emitter = new CodeComponentScaffoldEmitter(new PropTranslator());
-    $emitter->emit($component, $this->outputDir);
-
-    $yaml = file_get_contents($this->outputDir . '/config/install/canvas.js_component.cpt_image.yml');
-    $this->assertStringContainsString('{ image_size, alt_tag }', $yaml);
-    $this->assertStringContainsString('{image_size}', $yaml);
-    $this->assertStringContainsString('image_size:', $yaml);
+    $this->assertContains('components/hero/hero.component.yml', $result->filesWritten);
+    $this->assertContains('components/hero/hero.twig', $result->filesWritten);
+    $this->assertFileExists($this->outputDir . '/components/hero/hero.component.yml');
+    $this->assertFileExists($this->outputDir . '/components/hero/hero.twig');
   }
 
   /**
-   * @param list<array{string, string, string}> $fieldSpecs (uid, machineName, title)
-   * @param list<array{string, string, string}> $slotSpecs (uuid, machineName, title)
+   * Schema correctness: top-level `required` array (no per-prop
+   * required: true) + populated `examples` for every prop.
+   */
+  public function testSdcSchemaUsesTopLevelRequiredArrayAndExamples(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', TRUE],
+      ['form-input', 'subtitle', 'Subtitle', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/components/hero/hero.component.yml');
+    $this->assertSame(['heading'], $parsed['props']['required']);
+    foreach ($parsed['props']['properties'] as $propName => $schema) {
+      $this->assertArrayNotHasKey('required', $schema, sprintf('Prop %s carries per-prop required', $propName));
+      $this->assertArrayHasKey('examples', $schema, sprintf('Prop %s missing examples', $propName));
+    }
+  }
+
+  public function testSdcSchemaNeverEmitsRequiresReviewKey(): void {
+    $component = $this->sampleComponent('mystery', 'Mystery', [
+      ['form-weird-unknown-type', 'mystery', 'Mystery field', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $schemaContent = file_get_contents($this->outputDir . '/components/mystery/mystery.component.yml');
+    $this->assertStringNotContainsString('#requires_review', $schemaContent);
+  }
+
+  /**
+   * Slot rendering uses the SDC consumer convention `{{ slot_name }}`
+   * — NOT twig template-inheritance `{% block %}`. Canvas page
+   * editor expects the former for slots to be addressable.
+   */
+  public function testSdcTwigRendersSlotsAsExpressions(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [], [['cta-uuid', 'cta', 'CTA']]);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $twig = file_get_contents($this->outputDir . '/components/hero/hero.twig');
+    $this->assertStringContainsString('<div>{{ cta }}</div>', $twig);
+    $this->assertStringNotContainsString('{% block', $twig);
+  }
+
+  public function testSdcTwigEmitsDivPerProp(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', FALSE],
+      ['form-input', 'subtitle', 'Subtitle', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $twig = file_get_contents($this->outputDir . '/components/hero/hero.twig');
+    $this->assertStringContainsString('<div>{{ heading }}</div>', $twig);
+    $this->assertStringContainsString('<div>{{ subtitle }}</div>', $twig);
+  }
+
+  public function testSdcEmitterReportsReviewNotesFromTranslator(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-wysiwyg', 'body', 'Body', FALSE],
+      ['form-weird-unknown-type', 'mystery', 'Mystery', FALSE],
+    ], []);
+
+    $result = (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $this->assertCount(2, $result->reviewNotes);
+  }
+
+  public function testCodeEmitterWritesJsComponentConfigFile(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', FALSE],
+    ], []);
+
+    $result = (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $this->assertContains('config/install/canvas.js_component.hero.yml', $result->filesWritten);
+    $this->assertFileExists($this->outputDir . '/config/install/canvas.js_component.hero.yml');
+  }
+
+  public function testCodeComponentYamlStructureIsCanvasInstallable(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', TRUE],
+      ['form-input', 'subtitle', 'Subtitle', FALSE],
+    ], [['cta-uuid', 'cta', 'CTA']]);
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/config/install/canvas.js_component.hero.yml');
+    $this->assertSame('hero', $parsed['machineName']);
+    $this->assertSame(['heading'], $parsed['required']);
+    foreach ($parsed['props'] as $propName => $schema) {
+      $this->assertArrayNotHasKey('required', $schema, sprintf('Prop %s carries per-prop required', $propName));
+      $this->assertArrayHasKey('examples', $schema);
+    }
+    $this->assertArrayHasKey('cta', $parsed['slots']);
+    $this->assertArrayHasKey('original', $parsed['js']);
+    $this->assertSame('', $parsed['js']['compiled']);
+  }
+
+  public function testCodeComponentJsxContainsExpectedStructure(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', FALSE],
+      ['form-input', 'subtitle', 'Subtitle', FALSE],
+    ], [['cta-uuid', 'cta', 'CTA']]);
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/config/install/canvas.js_component.hero.yml');
+    $jsx = $parsed['js']['original'];
+    $this->assertStringContainsString('const Hero', $jsx);
+    $this->assertStringContainsString('{ heading, subtitle, cta }', $jsx);
+    $this->assertStringContainsString('<div>{heading}</div>', $jsx);
+    $this->assertStringContainsString('<div>{cta}</div>', $jsx);
+    $this->assertStringContainsString('export default Hero', $jsx);
+  }
+
+  public function testCodeComponentSchemaNeverEmitsRequiresReviewKey(): void {
+    $component = $this->sampleComponent('mystery', 'Mystery', [
+      ['form-weird-unknown-type', 'mystery', 'Mystery field', FALSE],
+    ], []);
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $yaml = file_get_contents($this->outputDir . '/config/install/canvas.js_component.mystery.yml');
+    $this->assertStringNotContainsString('#requires_review', $yaml);
+  }
+
+  public function testCodeEmitterReportsReviewNotesFromTranslator(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-wysiwyg', 'body', 'Body', FALSE],
+    ], []);
+
+    $result = (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $this->assertCount(1, $result->reviewNotes);
+  }
+
+  public function testSanitizationConvertsHyphenatedMachineNamesForJsx(): void {
+    $component = $this->sampleComponent('image', 'Image', [
+      ['form-select', 'image-size', 'Image size', FALSE],
+      ['form-input', 'alt-tag', 'Alt', FALSE],
+    ], []);
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/config/install/canvas.js_component.image.yml');
+    $this->assertArrayHasKey('image_size', $parsed['props']);
+    $this->assertArrayHasKey('alt_tag', $parsed['props']);
+    $this->assertStringContainsString('{ image_size, alt_tag }', $parsed['js']['original']);
+    $this->assertStringContainsString('{image_size}', $parsed['js']['original']);
+  }
+
+  /**
+   * @param list<array{string, string, string, bool}> $fieldSpecs
+   *   Tuples of (uid, machineName, title, required).
+   * @param list<array{string, string, string}> $slotSpecs
+   *   Tuples of (uuid, machineName, title).
    */
   private function sampleComponent(
     string $cohesionId,
@@ -133,7 +215,7 @@ final class EmitterTest extends TestCase {
     array $slotSpecs,
   ): NormalizedComponent {
     $fields = [];
-    foreach ($fieldSpecs as [$uid, $machineName, $title]) {
+    foreach ($fieldSpecs as [$uid, $machineName, $title, $required]) {
       $fields[] = new NormalizedField(
         cohesionFieldUuid: 'fld-' . $machineName,
         machineName: $machineName,
@@ -141,7 +223,7 @@ final class EmitterTest extends TestCase {
         formFieldUid: $uid,
         modelType: NULL,
         settings: [],
-        required: FALSE,
+        required: $required,
         translate: FALSE,
         defaultValue: NULL,
         requiresReview: FALSE,

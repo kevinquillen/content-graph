@@ -9,25 +9,23 @@ use Symfony\Component\Yaml\Yaml;
 /**
  * Emits a Canvas Code Component (`js_component` config entity).
  *
- * Layout written:
+ * Schema correctness mirrors SdcScaffoldEmitter: top-level
+ * `required` array, populated `examples` everywhere, concrete object
+ * shapes for image / link / entity ref, no Canvas-foreign
+ * annotations.
  *
- *   <outputDir>/config/install/canvas.js_component.<name>.yml
+ * **Known limitation: `js.compiled` is emitted empty.** Canvas's
+ * runtime requires compiled JS to render Code Components. This
+ * scaffolder ships SOURCE only; the operator triggers Canvas's
+ * compile-on-save by editing once in the Canvas code editor on the
+ * destination site. Direct config import alone does NOT trigger
+ * compile. A future `canvas-scaffold:compile-jsx` companion drush
+ * command will shell out to Canvas's CLI (Node + SWC) to populate
+ * compiled output. Documented in the output README.
  *
- * The js_component config entity carries:
- *
- * - `machineName`, `name`
- * - `props` — same JSON-schema shape SDC uses; props are portable
- *   between SDC and Code Component targets
- * - `slots`
- * - `js.original` — the JSX source. Canvas compiles on save; the
- *   scaffolder ships source only (ADR-0005)
- *
- * Per ADR-0005, the JSX is one outer `<div>` containing one inner
- * `<div>` per prop (echoing the value) and one inner `<div>` per
- * slot. JSX-only for v1 (no TypeScript).
- *
- * The destination site receives this via standard config sync
- * (`drush cim`) — no build step needed at import time.
+ * JSX output stays barebones per ADR-0005 — destructured props
+ * inside a single `<div>` wrapper, one inner `<div>` per prop /
+ * slot. Front-end dev iterates from there.
  */
 final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInterface {
 
@@ -36,7 +34,7 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
   ) {
   }
 
-  public function emit(NormalizedComponent $component, string $outputDir): array {
+  public function emit(NormalizedComponent $component, string $outputDir): ScaffoldEmissionResult {
     $name = $component->targetMachineName;
     $dir = $outputDir . '/config/install';
     if (!is_dir($dir) && !mkdir($dir, 0775, TRUE) && !is_dir($dir)) {
@@ -46,21 +44,49 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
     $relPath = 'config/install/canvas.js_component.' . $name . '.yml';
     $absPath = $outputDir . '/' . $relPath;
 
-    file_put_contents($absPath, $this->buildConfigYaml($component));
+    [$configYaml, $notes] = $this->buildConfigYaml($component);
+    file_put_contents($absPath, $configYaml);
 
-    return [$relPath];
+    return new ScaffoldEmissionResult(
+      filesWritten: [$relPath],
+      reviewNotes: $notes,
+    );
   }
 
-  private function buildConfigYaml(NormalizedComponent $component): string {
+  /**
+   * @return array{0: string, 1: list<string>}
+   */
+  private function buildConfigYaml(NormalizedComponent $component): array {
+    $props = [];
+    $required = [];
+    $slots = [];
+    $notes = [];
+
+    foreach ($component->fields as $field) {
+      $propName = $field->sanitizedPropName();
+      $translation = $this->translator->translate($field, PropTranslatorInterface::TARGET_CODE);
+      $props[$propName] = $translation->schema;
+      if ($field->required) {
+        $required[] = $propName;
+      }
+      if ($translation->reviewNote !== NULL) {
+        $notes[] = $translation->reviewNote;
+      }
+    }
+
+    foreach ($component->slots as $slot) {
+      $slots[$slot->machineName] = ['title' => $slot->title];
+    }
+
     $config = [
       'langcode' => 'en',
       'status' => TRUE,
-      'dependencies' => ['enforced' => new \stdClass()],
+      'dependencies' => new \stdClass(),
       'machineName' => $component->targetMachineName,
       'name' => $component->label,
-      'required' => [],
-      'props' => [],
-      'slots' => [],
+      'required' => $required,
+      'props' => $props,
+      'slots' => $slots,
       'js' => [
         'original' => $this->buildJsx($component),
         'compiled' => '',
@@ -69,42 +95,34 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
         'original' => '',
         'compiled' => '',
       ],
-      'dataDependencies' => [],
+      'dataDependencies' => new \stdClass(),
     ];
 
-    $required = [];
-    foreach ($component->fields as $field) {
-      $propName = $field->sanitizedPropName();
-      $config['props'][$propName] = $this->translator->translate($field);
-      if ($field->required) {
-        $required[] = $propName;
-      }
-    }
-    $config['required'] = $required;
-
-    foreach ($component->slots as $slot) {
-      $config['slots'][$slot->machineName] = ['title' => $slot->title];
-    }
-
-    // YAML dump preserves the stdClass as `{}` for empty maps.
     $banner = $this->banner($component);
-    $yaml = Yaml::dump($config, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK | Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE);
-    return $banner . $yaml;
+    $yaml = Yaml::dump($config, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK | Yaml::DUMP_OBJECT_AS_MAP);
+    return [$banner . $yaml, $notes];
   }
 
+  /**
+   * Barebones JSX: destructured props inside single <div> wrapper,
+   * one inner <div> per prop and per slot. Per ADR-0005.
+   */
   private function buildJsx(NormalizedComponent $component): string {
     $componentName = $this->jsxComponentName($component->targetMachineName);
     $allNames = array_merge(
       array_map(static fn (NormalizedField $f): string => $f->sanitizedPropName(), $component->fields),
       array_map(static fn (NormalizedSlot $s): string => $s->machineName, $component->slots),
     );
-
     $destructured = $allNames === [] ? '' : ' ' . implode(', ', $allNames) . ' ';
 
     $lines = [];
     $lines[] = sprintf('// Generated from Cohesion component "%s" (id: %s).', $component->label, $component->cohesionComponentId);
-    $lines[] = '// Barebones scaffold — front-end dev is expected to iterate from here.';
-    $lines[] = '// See README.md at the output directory root for context.';
+    $lines[] = '// Barebones scaffold — front-end dev rewrites with real markup.';
+    $lines[] = '// See REVIEW_NOTES.md at the output directory root for context.';
+    $lines[] = '//';
+    $lines[] = '// NOTE: This file ships SOURCE only. Canvas compiles on save —';
+    $lines[] = '// after importing the config on the destination site, open this';
+    $lines[] = '// component once in the Canvas code editor to populate js.compiled.';
     $lines[] = '';
     $lines[] = sprintf('const %s = ({%s}) => {', $componentName, $destructured);
     $lines[] = '  return (';
@@ -130,11 +148,11 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
 
   private function banner(NormalizedComponent $component): string {
     return sprintf(
-      "# Generated by drush canvas-migrate:scaffold from Cohesion component\n" .
+      "# Generated by drush canvas-scaffold:component from Cohesion component\n" .
       "# id: %s\n" .
       "# uuid: %s\n" .
-      "# JSX source lives in js.original. Canvas compiles on save —\n" .
-      "# no build step needed at config import time.\n\n",
+      "# js.compiled is intentionally empty — Canvas compiles on save\n" .
+      "# (open this component once in the Canvas code editor after import).\n\n",
       $component->cohesionComponentId,
       $component->cohesionUuid,
     );
