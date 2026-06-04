@@ -25,9 +25,16 @@ interface CohesionComponentSchemaReaderInterface {
    *   The cohesion_component config entity uuid.
    * @param string $jsonValues
    *   The raw `json_values` string from the config.
+   * @param string $stripPrefix
+   *   Optional Cohesion-side prefix to strip from the generated
+   *   targetMachineName so the destination Canvas component name
+   *   doesn't carry Cohesion-isms. Default `cpt_`. Pass an empty
+   *   string to disable stripping. Stripping is skipped (the full
+   *   id is preserved) when the result would be empty or start
+   *   with a non-letter character — preserves valid identifiers.
    *
    * @return NormalizedComponent
    */
-  public function read(string $cohesionComponentId, string $label, string $cohesionUuid, string $jsonValues): NormalizedComponent;
+  public function read(string $cohesionComponentId, string $label, string $cohesionUuid, string $jsonValues, string $stripPrefix = 'cpt_'): NormalizedComponent;
 
 }

@@ -74,7 +74,7 @@ final class CanvasMigrationVerifyCommands extends DrushCommands {
    * @usage drush canvas-migrate:verify aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
    *   Verify one specific cohesion_layout by UUID.
    */
-  #[CLI\Command(name: 'canvas-migrate:verify', aliases: ['cmv'])]
+  #[CLI\Command(name: 'canvas-migrate:verify', aliases: ['cgcmv'])]
   #[CLI\Argument(name: 'sourceUuid', description: 'Cohesion layout UUID to verify. Omit to verify all migrated sources.')]
   #[CLI\Option(name: 'filter', description: 'Filter shown rows: clean | drops | acknowledged | fail | not_migrated | all (default).')]
   #[CLI\Option(name: 'show-drops', description: 'Print the per-drop signature lines below each non-clean row.')]
@@ -107,7 +107,7 @@ final class CanvasMigrationVerifyCommands extends DrushCommands {
    * @usage drush canvas-migrate:acknowledge dropped_field:cpt_hero:fld-1 --note='moving to theme css'
    *   Acknowledge with an explanatory note.
    */
-  #[CLI\Command(name: 'canvas-migrate:acknowledge', aliases: ['cma'])]
+  #[CLI\Command(name: 'canvas-migrate:acknowledge', aliases: ['cgcma'])]
   #[CLI\Argument(name: 'signature', description: 'Drop signature to acknowledge (from `verify --show-drops` output).')]
   #[CLI\Option(name: 'note', description: 'Optional explanatory note for the audit log.')]
   public function acknowledge(string $signature, array $options = ['note' => '']): int {
@@ -133,7 +133,7 @@ final class CanvasMigrationVerifyCommands extends DrushCommands {
    * @usage drush canvas-migrate:revoke unmapped_instance:cpt_legacy
    *   Reverse a previous acknowledgement.
    */
-  #[CLI\Command(name: 'canvas-migrate:revoke', aliases: ['cmr'])]
+  #[CLI\Command(name: 'canvas-migrate:revoke', aliases: ['cgcmr'])]
   #[CLI\Argument(name: 'signature', description: 'Drop signature to revoke.')]
   public function revoke(string $signature): int {
     if (!$this->acknowledgements->isAcknowledged($signature)) {
@@ -151,7 +151,7 @@ final class CanvasMigrationVerifyCommands extends DrushCommands {
    * @usage drush canvas-migrate:list-acknowledgements
    *   See what's currently signed off.
    */
-  #[CLI\Command(name: 'canvas-migrate:list-acknowledgements', aliases: ['cmla'])]
+  #[CLI\Command(name: 'canvas-migrate:list-acknowledgements', aliases: ['cgcmla'])]
   public function listAcknowledgements(): int {
     $rows = $this->acknowledgements->all();
     if ($rows === []) {

@@ -19,8 +19,10 @@ final class CohesionComponentSchemaReaderTest extends TestCase {
     $result = $reader->read('cpt_empty', 'Empty', 'uuid', '');
     $this->assertSame([], $result->fields);
     $this->assertSame([], $result->slots);
+    // cohesionComponentId is the source identifier; preserved verbatim.
     $this->assertSame('cpt_empty', $result->cohesionComponentId);
-    $this->assertSame('cpt_empty', $result->targetMachineName);
+    // targetMachineName has the default `cpt_` prefix stripped.
+    $this->assertSame('empty', $result->targetMachineName);
   }
 
   public function testInvalidJsonReturnsEmptyResult(): void {
@@ -244,6 +246,57 @@ final class CohesionComponentSchemaReaderTest extends TestCase {
 
     $this->assertSame('image-size', $result->fields[0]->machineName);
     $this->assertSame('image_size', $result->fields[0]->sanitizedPropName());
+  }
+
+  /**
+   * Default behavior strips `cpt_` from the targetMachineName so
+   * destination code doesn't carry Cohesion's prefix.
+   */
+  public function testCptPrefixStrippedByDefault(): void {
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_image', 'Image', 'uuid', '');
+    $this->assertSame('image', $result->targetMachineName);
+    // Source id is preserved unchanged for mapping config lookup.
+    $this->assertSame('cpt_image', $result->cohesionComponentId);
+  }
+
+  /**
+   * Operator can pass empty prefix to keep the original id.
+   */
+  public function testStripPrefixCanBeDisabled(): void {
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_image', 'Image', 'uuid', '', '');
+    $this->assertSame('cpt_image', $result->targetMachineName);
+  }
+
+  /**
+   * Components whose id would start with a digit after stripping
+   * (e.g. cpt_50_50_container) preserve the original id — keeps
+   * the result a valid JSX/SDC identifier.
+   */
+  public function testStripIsSkippedWhenResultWouldStartWithDigit(): void {
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('cpt_50_50_container', '50/50 Container', 'uuid', '');
+    $this->assertSame('cpt_50_50_container', $result->targetMachineName);
+  }
+
+  /**
+   * Stripping respects the configured prefix. A custom prefix
+   * (e.g. for partner code conventions) strips that one instead.
+   */
+  public function testCustomStripPrefixWorks(): void {
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('acme_widget', 'Widget', 'uuid', '', 'acme_');
+    $this->assertSame('widget', $result->targetMachineName);
+  }
+
+  /**
+   * Non-cpt-prefixed ids are unchanged.
+   */
+  public function testIdWithoutPrefixIsPreserved(): void {
+    $reader = new CohesionComponentSchemaReader();
+    $result = $reader->read('my_custom_thing', 'Thing', 'uuid', '');
+    $this->assertSame('my_custom_thing', $result->targetMachineName);
   }
 
 }

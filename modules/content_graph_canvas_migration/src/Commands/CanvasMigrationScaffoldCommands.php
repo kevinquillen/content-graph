@@ -57,14 +57,16 @@ final class CanvasMigrationScaffoldCommands extends DrushCommands {
    * @usage drush canvas-migrate:scaffold --component=cpt_image --output-dir=/tmp/scaffold
    *   Generate just one component scaffold.
    */
-  #[CLI\Command(name: 'canvas-migrate:scaffold', aliases: ['cms'])]
+  #[CLI\Command(name: 'canvas-migrate:scaffold', aliases: ['cgcms'])]
   #[CLI\Option(name: 'target', description: 'Scaffold flavor: sdc (default) | code.')]
   #[CLI\Option(name: 'output-dir', description: 'Directory to write scaffold files into. Required.')]
   #[CLI\Option(name: 'component', description: 'Cohesion component id to scaffold (default: all).')]
-  public function scaffold(array $options = ['target' => 'sdc', 'output-dir' => '', 'component' => '']): int {
+  #[CLI\Option(name: 'strip-prefix', description: 'Cohesion prefix to strip from generated component names. Default `cpt_`. Pass empty (--strip-prefix=) to keep the original ids verbatim.')]
+  public function scaffold(array $options = ['target' => 'sdc', 'output-dir' => '', 'component' => '', 'strip-prefix' => 'cpt_']): int {
     $target = (string) ($options['target'] ?: 'sdc');
     $outputDir = (string) ($options['output-dir'] ?: '');
     $componentFilter = (string) ($options['component'] ?: '');
+    $stripPrefix = (string) ($options['strip-prefix'] ?? 'cpt_');
 
     if ($outputDir === '') {
       $this->io()->error('--output-dir is required. Example: --output-dir=/tmp/canvas-scaffold');
@@ -88,7 +90,7 @@ final class CanvasMigrationScaffoldCommands extends DrushCommands {
     $emitter = $target === 'code' ? $this->codeEmitter : $this->sdcEmitter;
     \assert($emitter instanceof ScaffoldEmitterInterface);
 
-    $components = $this->loadComponents($componentFilter);
+    $components = $this->loadComponents($componentFilter, $stripPrefix);
     if ($components === []) {
       $this->io()->warning('No cohesion_component configs found.');
       return DrushCommands::EXIT_FAILURE;
@@ -115,7 +117,7 @@ final class CanvasMigrationScaffoldCommands extends DrushCommands {
   /**
    * @return list<NormalizedComponent>
    */
-  private function loadComponents(string $filter): array {
+  private function loadComponents(string $filter, string $stripPrefix): array {
     $storage = $this->entityTypeManager->getStorage('cohesion_component');
     $entities = $filter !== ''
       ? array_filter([$storage->load($filter)])
@@ -134,7 +136,7 @@ final class CanvasMigrationScaffoldCommands extends DrushCommands {
           $jsonValues = $raw;
         }
       }
-      $components[] = $this->schemaReader->read($id, $label, $uuid, $jsonValues);
+      $components[] = $this->schemaReader->read($id, $label, $uuid, $jsonValues, $stripPrefix);
     }
     return $components;
   }

@@ -51,7 +51,7 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
    */
   private const string DROPZONE_UID = 'component-drop-zone-placeholder';
 
-  public function read(string $cohesionComponentId, string $label, string $cohesionUuid, string $jsonValues): NormalizedComponent {
+  public function read(string $cohesionComponentId, string $label, string $cohesionUuid, string $jsonValues, string $stripPrefix = 'cpt_'): NormalizedComponent {
     $decoded = $jsonValues !== '' ? json_decode($jsonValues, TRUE) : NULL;
     if (!is_array($decoded)) {
       $decoded = [];
@@ -80,10 +80,35 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
       cohesionComponentId: $cohesionComponentId,
       cohesionUuid: $cohesionUuid,
       label: $label,
-      targetMachineName: $this->sanitizeMachineName($cohesionComponentId),
+      targetMachineName: $this->sanitizeComponentName($cohesionComponentId, $stripPrefix),
       fields: $fields,
       slots: $slots,
     );
+  }
+
+  /**
+   * Sanitizes a Cohesion component id into a Canvas-side machine name.
+   *
+   * Strips the configured prefix (`cpt_` by default) so the destination
+   * codebase doesn't carry Cohesion-isms in file names, SDC ids, JSX
+   * class names, or config entity machine names. Stripping is skipped
+   * when the result would be empty or start with a non-letter character
+   * — preserves the original id in edge cases like `cpt_50_50_container`
+   * where the stripped form would start with a digit.
+   *
+   * Slot names (from dropzone titles) and field machine names (operator-
+   * defined per cohesion_component) are NOT touched here — those go
+   * through `sanitizeMachineName()` and don't typically carry `cpt_`.
+   */
+  private function sanitizeComponentName(string $cohesionId, string $stripPrefix): string {
+    $lower = strtolower($cohesionId);
+    if ($stripPrefix !== '' && str_starts_with($lower, $stripPrefix)) {
+      $candidate = substr($lower, strlen($stripPrefix));
+      if ($candidate !== '' && preg_match('/^[a-z]/', $candidate)) {
+        $lower = $candidate;
+      }
+    }
+    return $this->sanitizeMachineName($lower);
   }
 
   /**
