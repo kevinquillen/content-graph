@@ -1,14 +1,37 @@
 name: Content Graph Canvas Migration
 type: module
-description: 'One-way data-portability tool for migrating any supported page builder to Drupal Canvas. v1 ships Cohesion (Site Studio) → Canvas; the architecture supports Layout Builder, Paragraphs, and Bricks as later additions without schema changes. Provides a per-component mapping registry, a content converter that produces canvas_page entities, and per-page integrity verification.'
+description: |
+  Page-builder → Drupal Canvas migration tooling. Two complementary
+  workflows, each usable independently:
+
+  1. Scaffolder (`drush canvas-migrate:scaffold`): reads source
+     component definitions (currently cohesion_component) and emits
+     barebones Canvas SDC components or Code Components to disk.
+     Runs on a source-only site (no Canvas required) — useful when
+     you intend to take the generated components elsewhere.
+
+  2. Migration runner + integrity verifier
+     (`drush migrate:import cohesion_to_canvas` +
+     `drush canvas-migrate:verify`): converts cohesion_layout
+     entities into canvas_page entities and audits per-page
+     integrity. Requires Drupal Canvas to be installed and the
+     target canvas_page entities to be writeable.
+
+  v1 ships Cohesion (Site Studio) source support. The architecture
+  supports Layout Builder, Paragraphs, and Bricks as later
+  additions without schema changes.
 package: Content
-# Drupal Canvas requires Drupal 11+, and this submodule depends on
-# Canvas — so the migration tool itself only runs on 11+. The rest
-# of content_graph supports ^10.2 || ^11 || ^12, but this submodule
-# narrows that intentionally.
+# Drupal Canvas requires 11+; the scaffolder works on any 10.2+ but
+# pinning to 11+ keeps the dep matrix consistent with sibling
+# submodules. Loosen if a real customer case forces it.
 core_version_requirement: ^11 || ^12
+# Hard deps are intentionally minimal. content_graph_canvas and
+# content_graph_site_studio are NOT listed — neither is referenced
+# at runtime by this submodule's code. Enabling this module on a
+# Cohesion-only site (no Canvas) is supported for the
+# scaffolder-only workflow. The migration runner gracefully refuses
+# to run when Canvas isn't present (no canvas_page entity type to
+# write into).
 dependencies:
   - drupal:migrate
   - content_graph:content_graph
-  - content_graph:content_graph_site_studio
-  - content_graph:content_graph_canvas
