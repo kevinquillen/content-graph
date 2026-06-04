@@ -1,0 +1,20 @@
+name: Content Graph Canvas Scaffold
+type: module
+description: |
+  Generates Canvas component scaffolds (SDC or Code Components)
+  from source page-builder definitions. v1 reads cohesion_component
+  configs and emits barebones .component.yml + .twig pairs (SDC) or
+  canvas.js_component.<name>.yml configs (Code Component) the
+  destination operator imports into a Canvas-enabled site.
+
+  Standalone module. Does NOT require Drupal Canvas, drupal:migrate,
+  or any other content_graph submodule beyond the parent — by
+  design, so it can run on a legacy Cohesion-only source site as
+  the first stage of a replatform pipeline (see ADR-0002).
+  Cohesion (cohesion_elements) must be installed at runtime for
+  the drush command to find cohesion_component entities; the
+  command checks and exits cleanly when it's missing.
+package: Content
+core_version_requirement: ^11 || ^12
+dependencies:
+  - content_graph:content_graph

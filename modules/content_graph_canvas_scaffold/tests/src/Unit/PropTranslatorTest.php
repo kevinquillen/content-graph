@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-namespace Drupal\Tests\content_graph_canvas_migration\Unit\Scaffold;
+namespace Drupal\Tests\content_graph_canvas_scaffold\Unit;
 
-use Drupal\content_graph_canvas_migration\Scaffold\NormalizedField;
-use Drupal\content_graph_canvas_migration\Scaffold\PropTranslator;
+use Drupal\content_graph_canvas_scaffold\NormalizedField;
+use Drupal\content_graph_canvas_scaffold\PropTranslator;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
- * @covers \Drupal\content_graph_canvas_migration\Scaffold\PropTranslator
+ * @covers \Drupal\content_graph_canvas_scaffold\PropTranslator
  */
-#[Group('content_graph_canvas_migration')]
+#[Group('content_graph_canvas_scaffold')]
 final class PropTranslatorTest extends TestCase {
 
   public function testFormInputProducesStringProp(): void {

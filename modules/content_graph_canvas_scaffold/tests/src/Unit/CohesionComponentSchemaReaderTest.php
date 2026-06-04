@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Drupal\Tests\content_graph_canvas_migration\Unit\Scaffold;
+namespace Drupal\Tests\content_graph_canvas_scaffold\Unit;
 
-use Drupal\content_graph_canvas_migration\Scaffold\CohesionComponentSchemaReader;
+use Drupal\content_graph_canvas_scaffold\CohesionComponentSchemaReader;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
- * @covers \Drupal\content_graph_canvas_migration\Scaffold\CohesionComponentSchemaReader
+ * @covers \Drupal\content_graph_canvas_scaffold\CohesionComponentSchemaReader
  */
-#[Group('content_graph_canvas_migration')]
+#[Group('content_graph_canvas_scaffold')]
 final class CohesionComponentSchemaReaderTest extends TestCase {
 
   public function testEmptyJsonValuesProducesNoFieldsOrSlots(): void {

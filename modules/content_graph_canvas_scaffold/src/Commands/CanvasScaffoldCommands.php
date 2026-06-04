@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_canvas_migration\Commands;
+namespace Drupal\content_graph_canvas_scaffold\Commands;
 
-use Drupal\content_graph_canvas_migration\Scaffold\CodeComponentScaffoldEmitter;
-use Drupal\content_graph_canvas_migration\Scaffold\CohesionComponentSchemaReaderInterface;
-use Drupal\content_graph_canvas_migration\Scaffold\NormalizedComponent;
-use Drupal\content_graph_canvas_migration\Scaffold\ScaffoldEmitterInterface;
-use Drupal\content_graph_canvas_migration\Scaffold\SdcScaffoldEmitter;
+use Drupal\content_graph_canvas_scaffold\CodeComponentScaffoldEmitter;
+use Drupal\content_graph_canvas_scaffold\CohesionComponentSchemaReaderInterface;
+use Drupal\content_graph_canvas_scaffold\NormalizedComponent;
+use Drupal\content_graph_canvas_scaffold\ScaffoldEmitterInterface;
+use Drupal\content_graph_canvas_scaffold\SdcScaffoldEmitter;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drush\Attributes as CLI;
 use Drush\Commands\DrushCommands;

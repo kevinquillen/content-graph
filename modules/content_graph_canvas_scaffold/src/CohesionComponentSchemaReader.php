@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_canvas_migration\Scaffold;
+namespace Drupal\content_graph_canvas_scaffold;
 
 /**
  * Default reader — parses json_values and walks componentForm + canvas trees.

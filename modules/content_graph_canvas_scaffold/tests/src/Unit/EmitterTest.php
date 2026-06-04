@@ -2,22 +2,22 @@
 
 declare(strict_types=1);
 
-namespace Drupal\Tests\content_graph_canvas_migration\Unit\Scaffold;
+namespace Drupal\Tests\content_graph_canvas_scaffold\Unit;
 
-use Drupal\content_graph_canvas_migration\Scaffold\CodeComponentScaffoldEmitter;
-use Drupal\content_graph_canvas_migration\Scaffold\NormalizedComponent;
-use Drupal\content_graph_canvas_migration\Scaffold\NormalizedField;
-use Drupal\content_graph_canvas_migration\Scaffold\NormalizedSlot;
-use Drupal\content_graph_canvas_migration\Scaffold\PropTranslator;
-use Drupal\content_graph_canvas_migration\Scaffold\SdcScaffoldEmitter;
+use Drupal\content_graph_canvas_scaffold\CodeComponentScaffoldEmitter;
+use Drupal\content_graph_canvas_scaffold\NormalizedComponent;
+use Drupal\content_graph_canvas_scaffold\NormalizedField;
+use Drupal\content_graph_canvas_scaffold\NormalizedSlot;
+use Drupal\content_graph_canvas_scaffold\PropTranslator;
+use Drupal\content_graph_canvas_scaffold\SdcScaffoldEmitter;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
- * @covers \Drupal\content_graph_canvas_migration\Scaffold\SdcScaffoldEmitter
- * @covers \Drupal\content_graph_canvas_migration\Scaffold\CodeComponentScaffoldEmitter
+ * @covers \Drupal\content_graph_canvas_scaffold\SdcScaffoldEmitter
+ * @covers \Drupal\content_graph_canvas_scaffold\CodeComponentScaffoldEmitter
  */
-#[Group('content_graph_canvas_migration')]
+#[Group('content_graph_canvas_scaffold')]
 final class EmitterTest extends TestCase {
 
   private string $outputDir;
