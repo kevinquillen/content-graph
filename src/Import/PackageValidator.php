@@ -245,6 +245,13 @@ final readonly class PackageValidator implements PackageValidatorInterface {
     // planner tries to act on it. Wrap iteration so JSON-decode failures
     // on tampered payloads surface as validation errors rather than aborting
     // the validator before all problems are reported.
+    //
+    // Collect File entity URIs while walking — the assets.json
+    // validation pass below cross-checks each manifest row's `uri`
+    // against the corresponding File entity's payload to make sure
+    // the two halves agree. A mismatch between manifest and payload
+    // is either tamper or builder bug; either way: refuse.
+    $fileEntityUriByUuid = [];
     try {
       foreach ($reader->iterateEntities() as $entry) {
         $payload = $entry['payload'];
@@ -265,13 +272,177 @@ final readonly class PackageValidator implements PackageValidatorInterface {
             $unsafe,
           );
         }
+        if (($payload['entity_type'] ?? '') === 'file' && isset($payload['uuid'])) {
+          $uri = $payload['fields']['uri']['values'][0]['value'] ?? NULL;
+          if (is_string($uri)) {
+            $fileEntityUriByUuid[(string) $payload['uuid']] = $uri;
+          }
+        }
       }
     }
     catch (\JsonException $e) {
       $errors[] = sprintf('Entity payload JSON could not be decoded: %s', $e->getMessage());
     }
 
+    // Step 7: validate `assets.json` rows BEFORE the applier trusts
+    // them as write destinations. Without this gate, an attacker
+    // with `apply content graph imports` could craft a manifest
+    // pointing asset bytes at any PHP-writable filesystem path
+    // (`/tmp/x`, `/var/www/...`). ADR 0002 §4 commits to
+    // canonicalizing this; the entity-payload pass above covered
+    // the File entity's own `uri` field but `assets.json` is a
+    // separate top-level file that needs the same boundary.
+    $assets = $reader->getAssetsManifest();
+    if ($assets !== NULL) {
+      $entryNames = array_flip($entries);
+      foreach ($this->collectAssetManifestErrors($assets, $entryNames, $fileEntityUriByUuid) as $message) {
+        $errors[] = $message;
+      }
+    }
+
     return $this->result($errors, $warnings);
+  }
+
+  /**
+   * Validates `assets.json` row-by-row.
+   *
+   * Each row must:
+   *   - declare `file_uuid` (non-empty string)
+   *   - declare `sha256` as 64 lowercase-hex characters
+   *   - declare `uri` under an asset-safe stream wrapper
+   *     (`public://` or `private://`) with no traversal
+   *   - reference an existing `assets/sha256/{sha256}` package entry
+   *   - agree with the corresponding File entity payload's
+   *     `fields.uri.values[0].value` — manifest and payload must
+   *     name the same destination, otherwise the applier could be
+   *     made to write bytes against a URI the planner never
+   *     checked.
+   *
+   * @param array<string, mixed> $assets
+   * @param array<string, int> $entryNames
+   *   Map of archive entry name → index, used as a fast existence check.
+   * @param array<string, string> $fileEntityUriByUuid
+   *   File-entity payload URIs indexed by entity UUID.
+   *
+   * @return list<string>
+   */
+  private function collectAssetManifestErrors(
+    array $assets,
+    array $entryNames,
+    array $fileEntityUriByUuid,
+  ): array {
+    $errors = [];
+    $rows = $assets['assets'] ?? NULL;
+    if (!is_array($rows)) {
+      // No rows is fine (e.g. content-only package); a malformed
+      // `assets` key is not.
+      if (array_key_exists('assets', $assets)) {
+        $errors[] = 'assets.json contains an `assets` key that is not a list.';
+      }
+      return $errors;
+    }
+    foreach ($rows as $index => $row) {
+      if (!is_array($row)) {
+        $errors[] = sprintf('assets.json row %d is not an object.', $index);
+        continue;
+      }
+      $fileUuid = (string) ($row['file_uuid'] ?? '');
+      $sha256 = (string) ($row['sha256'] ?? '');
+      $uri = (string) ($row['uri'] ?? '');
+      $rowLabel = sprintf('assets.json row %d (file_uuid=%s)', $index, $fileUuid !== '' ? $fileUuid : '(missing)');
+
+      if ($fileUuid === '') {
+        $errors[] = sprintf('%s missing required field file_uuid.', $rowLabel);
+      }
+      if (preg_match(self::SHA256_PATTERN, $sha256) !== 1) {
+        $errors[] = sprintf('%s sha256 must be 64 lowercase hex characters.', $rowLabel);
+        // Skip the entry-existence check when sha256 is malformed —
+        // we'd just synthesize a meaningless lookup path.
+        continue;
+      }
+      if ($uri === '') {
+        $errors[] = sprintf('%s missing required field uri.', $rowLabel);
+      }
+      elseif (!$this->isSafeAssetUri($uri)) {
+        $errors[] = sprintf(
+          '%s carries unsafe destination URI %s — assets must use public:// or private:// without traversal.',
+          $rowLabel,
+          $uri,
+        );
+      }
+
+      // Package entry must exist at the canonical path.
+      $expectedEntry = 'assets/sha256/' . $sha256;
+      if (!isset($entryNames[$expectedEntry])) {
+        $errors[] = sprintf(
+          '%s references package entry %s, but it is not present in the archive.',
+          $rowLabel,
+          $expectedEntry,
+        );
+      }
+
+      // Cross-check manifest URI vs File entity payload URI. If the
+      // File entity declares public://photos/cat.jpg but the asset
+      // manifest declares private://cat.jpg, the applier (which
+      // currently trusts the manifest) would write to a path the
+      // planner never authorized.
+      if ($fileUuid !== '' && isset($fileEntityUriByUuid[$fileUuid])) {
+        $entityUri = $fileEntityUriByUuid[$fileUuid];
+        if ($uri !== '' && $entityUri !== $uri) {
+          $errors[] = sprintf(
+            '%s declares uri %s but File entity payload declares uri %s — manifest and payload must agree.',
+            $rowLabel,
+            $uri,
+            $entityUri,
+          );
+        }
+      }
+      elseif ($fileUuid !== '') {
+        // Asset row references a file UUID with no matching File
+        // entity payload in the package. Either the entity wasn't
+        // included (package shouldn't have shipped the bytes) or
+        // the uuid was forged. Refuse.
+        $errors[] = sprintf(
+          '%s references file UUID %s, but no matching File entity payload is present.',
+          $rowLabel,
+          $fileUuid,
+        );
+      }
+    }
+    return $errors;
+  }
+
+  /**
+   * Stricter `uri` check than `isSafeUri` — used for `assets.json`
+   * destination URIs only.
+   *
+   * Differences vs `isSafeUri`:
+   *   - rejects `temporary://` (entity payload allow-list permits it,
+   *     but durable file entities should not live there);
+   *   - rejects entity:/http://https://internal:/mailto:/tel: schemes
+   *     entirely — those are link-field shapes, not asset-write
+   *     destinations;
+   *   - inherits the null-byte / traversal rejection.
+   */
+  private function isSafeAssetUri(string $uri): bool {
+    if ($uri === '' || strpos($uri, "\0") !== FALSE) {
+      return FALSE;
+    }
+    foreach (self::SAFE_ASSET_SCHEMES as $safe) {
+      if (str_starts_with($uri, $safe)) {
+        $tail = substr($uri, strlen($safe));
+        if (str_contains($tail, '..')) {
+          return FALSE;
+        }
+        // Reject empty tail (`public://`) — the manifest must name a
+        // real path inside the wrapper.
+        if ($tail === '' || $tail === '/') {
+          return FALSE;
+        }
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**
@@ -286,6 +457,28 @@ final readonly class PackageValidator implements PackageValidatorInterface {
     'private://',
     'temporary://',
   ];
+
+  /**
+   * Stricter allow-list for `assets.json` URIs: durable file entities
+   * MUST land in a managed wrapper. `temporary://` is excluded
+   * because file entities pointing at temporary storage will be
+   * garbage-collected on the next cleanup pass — that's a footgun,
+   * not a legitimate import destination.
+   *
+   * If a customer legitimately needs `temporary://` imports (test
+   * fixtures, ephemeral asset processing), revisit; until then the
+   * narrower allow-list protects against accidental writes into a
+   * scheme that doesn't match the entity's durability contract.
+   */
+  private const SAFE_ASSET_SCHEMES = [
+    'public://',
+    'private://',
+  ];
+
+  /**
+   * Canonical 64-character lowercase-hex SHA-256 pattern.
+   */
+  private const SHA256_PATTERN = '/^[a-f0-9]{64}$/';
 
   /**
    * Walks a packaged payload's `uri`-keyed values and returns any unsafe ones.

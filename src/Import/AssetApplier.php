@@ -32,6 +32,23 @@ final readonly class AssetApplier implements AssetApplierInterface {
 
   private const STREAM_CHUNK_BYTES = 1048576;
 
+  /**
+   * Schemes the applier will accept as asset write destinations.
+   *
+   * Mirrors `PackageValidator::SAFE_ASSET_SCHEMES`. Duplicated here
+   * intentionally: this is the defense-in-depth gate that fires
+   * even when the validator is bypassed (planner override, test
+   * harness, future caller). If the lists drift, the applier wins
+   * — fail closed.
+   */
+  private const SAFE_ASSET_SCHEMES = ['public://', 'private://'];
+
+  /**
+   * Canonical 64-character lowercase-hex SHA-256 pattern. Defense in
+   * depth alongside the validator's check on the manifest sha.
+   */
+  private const SHA256_PATTERN = '/^[a-f0-9]{64}$/';
+
   public function __construct(
     private FileSystemInterface $fileSystem,
     private StreamWrapperManagerInterface $streamWrapperManager,
@@ -55,9 +72,26 @@ final readonly class AssetApplier implements AssetApplierInterface {
       ));
     }
 
-    $packagePath = 'assets/sha256/' . (string) $row['sha256'];
-    $targetUri = (string) $row['uri'];
+    $sha256 = (string) ($row['sha256'] ?? '');
+    if (preg_match(self::SHA256_PATTERN, $sha256) !== 1) {
+      return AssetApplyResult::failure(sprintf(
+        'Asset row for %s has malformed sha256; refusing to extract.',
+        $fileUuid,
+      ));
+    }
+    $packagePath = 'assets/sha256/' . $sha256;
+    $targetUri = (string) ($row['uri'] ?? '');
 
+    // Defense in depth — the validator rejects manifests that point
+    // at unsafe URIs (absolute paths, `..`, `temporary://`,
+    // unknown schemes), but the applier MUST also refuse them in
+    // case any caller bypasses validation. Fail closed.
+    if (!$this->isSafeAssetUri($targetUri)) {
+      return AssetApplyResult::failure(sprintf(
+        'Refusing to write asset to %s — only public:// / private:// without traversal are permitted destinations.',
+        $targetUri,
+      ));
+    }
     if (!$this->schemeAvailable($targetUri)) {
       return AssetApplyResult::failure(sprintf(
         'Target site has no stream wrapper for %s; cannot land asset.',
@@ -133,16 +167,44 @@ final readonly class AssetApplier implements AssetApplierInterface {
 
   /**
    * Returns the real-disk path the target uri resolves to (creating none).
+   *
+   * Returns NULL when the URI's stream wrapper can't resolve its
+   * directory — previously this fell back to treating the URI as a
+   * literal absolute path, which made the applier accept arbitrary
+   * filesystem destinations. The defense-in-depth gate in `apply()`
+   * already refuses non-stream-wrapper URIs, but this is the
+   * second line: fail closed rather than silently writing outside
+   * the stream wrapper.
    */
   private function resolveTargetRealPath(string $targetUri): ?string {
     $directory = $this->fileSystem->dirname($targetUri);
     $directoryReal = $this->fileSystem->realpath($directory);
     if ($directoryReal === FALSE) {
-      // The uri may already be a plain absolute path with no stream
-      // wrapper; treat it as a literal filesystem location.
-      return $targetUri;
+      return NULL;
     }
     return rtrim($directoryReal, '/') . '/' . basename($targetUri);
+  }
+
+  /**
+   * Mirrors `PackageValidator::isSafeAssetUri()` for the applier's
+   * defense-in-depth check. Rejects anything outside
+   * `public://` / `private://`, plus traversal sequences and
+   * empty-tail URIs (the path inside the wrapper must be non-empty).
+   */
+  private function isSafeAssetUri(string $uri): bool {
+    if ($uri === '' || strpos($uri, "\0") !== FALSE) {
+      return FALSE;
+    }
+    foreach (self::SAFE_ASSET_SCHEMES as $safe) {
+      if (str_starts_with($uri, $safe)) {
+        $tail = substr($uri, strlen($safe));
+        if (str_contains($tail, '..')) {
+          return FALSE;
+        }
+        return $tail !== '' && $tail !== '/';
+      }
+    }
+    return FALSE;
   }
 
   /**
@@ -162,12 +224,16 @@ final readonly class AssetApplier implements AssetApplierInterface {
 
   /**
    * Returns whether the target site can resolve the uri's scheme.
+   *
+   * Non-stream-wrapped paths are NOT accepted here — `isSafeAssetUri`
+   * above already rejects them, but if any caller reaches this
+   * method with one, we treat it as unavailable rather than falling
+   * through to the filesystem.
    */
   private function schemeAvailable(string $uri): bool {
     $scheme = $this->streamWrapperManager->getScheme($uri);
     if ($scheme === FALSE || $scheme === '') {
-      // Non-stream-wrapped (absolute) paths are accepted as-is.
-      return TRUE;
+      return FALSE;
     }
     return $this->streamWrapperManager->isValidScheme($scheme);
   }
