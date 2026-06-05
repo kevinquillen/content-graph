@@ -72,6 +72,14 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     ?string $note = NULL,
     ?string $operatorUuid = NULL,
   ): DispatchResult {
+    if ($roots === []) {
+      // A zero-root dispatch builds an empty package and pushes it,
+      // which is nonsensical and almost always a bug at the caller
+      // (empty selection in a form, drush --uuid= with no value, etc.).
+      // Refuse loudly so the bug surfaces immediately rather than
+      // ending up as an empty 'sent' row in the dispatch log.
+      throw new \InvalidArgumentException('At least one root is required for dispatch.');
+    }
     $destination = StagingDestination::load($destinationId);
     if ($destination === NULL) {
       throw new \InvalidArgumentException(sprintf('StagingDestination "%s" not found.', $destinationId));
@@ -128,6 +136,9 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     string $destinationId,
     ?string $operatorUuid = NULL,
   ): array {
+    if ($roots === []) {
+      throw new \InvalidArgumentException('At least one root is required for preview.');
+    }
     $destination = StagingDestination::load($destinationId);
     if ($destination === NULL) {
       throw new \InvalidArgumentException(sprintf('StagingDestination "%s" not found.', $destinationId));
