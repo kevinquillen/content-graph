@@ -288,7 +288,21 @@ final class SendEntityForm extends FormBase {
   }
 
   /**
-   * Loads an entity by type + uuid, 404s when missing.
+   * Loads an entity by type + uuid, 404s when missing or inaccessible.
+   *
+   * View-access check fires BEFORE the form summary renders. Without
+   * it, a user with `send content graph to staging` but no view
+   * access to a specific entity could probe UUIDs and harvest
+   * labels — the dispatcher's later `assertRootAccess()` would block
+   * the actual send, but the form-build already exposed the label.
+   * Codex finding #5.
+   *
+   * Returns 404 (not 403) on access denial — the response shape
+   * stays uniform with "uuid does not exist," which means a probing
+   * caller can't distinguish "entity exists but you can't see it"
+   * from "entity does not exist." That's the standard Drupal pattern
+   * for entity routes (see EntityViewController + node.module's
+   * grant system).
    */
   private function loadEntity(string $entityType, string $uuid): \Drupal\Core\Entity\EntityInterface {
     if ($entityType === '' || $uuid === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
@@ -298,6 +312,9 @@ final class SendEntityForm extends FormBase {
     $matches = $storage->loadByProperties(['uuid' => $uuid]);
     $entity = $matches !== [] ? reset($matches) : NULL;
     if (!$entity instanceof \Drupal\Core\Entity\EntityInterface) {
+      throw new NotFoundHttpException();
+    }
+    if (!$entity->access('view', $this->currentUser)) {
       throw new NotFoundHttpException();
     }
     return $entity;
