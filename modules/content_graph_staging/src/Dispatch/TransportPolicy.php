@@ -57,36 +57,35 @@ final class TransportPolicy {
    * Returns NULL when the (base_url, insecure_allowed) pair is
    * acceptable; a human-readable violation message otherwise.
    *
-   * Empty / unparseable URLs return NULL — the form's own URL
-   * validator catches those; this policy speaks only to scheme +
-   * host. Defense in depth at the dispatcher still throws on empty
-   * fields via the existing destination-shape check.
+   * Strict: empty, unparseable, and scheme/host-incomplete URLs all
+   * count as violations. The form has Drupal's `#type: url`
+   * validator in front of this so most malformed input never
+   * reaches the policy via that path, but config import bypasses
+   * the form — and the dispatcher's contract promises that config
+   * sync can't smuggle bad destinations past transport policy. The
+   * policy must own that promise.
    */
   public static function violation(string $baseUrl, bool $insecureAllowed): ?string {
     if ($baseUrl === '') {
-      return NULL;
+      return 'Base URL is empty.';
     }
     $parts = parse_url($baseUrl);
     if (!is_array($parts)) {
-      return NULL;
+      return sprintf('Base URL is not parseable: %s', $baseUrl);
     }
-    // Scheme check fires even when the host is missing — `file:///x`
-    // parses with scheme=file and no host, and we MUST refuse it
-    // here rather than delegate to the form's URL validator (which
-    // happily accepts file:// URLs).
-    if (isset($parts['scheme'])) {
-      $scheme = strtolower((string) $parts['scheme']);
-      if ($scheme !== 'https' && $scheme !== 'http') {
-        return sprintf(
-          'Base URL scheme must be https:// or http://; got %s://.',
-          $scheme,
-        );
-      }
-    }
-    if (!isset($parts['scheme'], $parts['host'])) {
-      return NULL;
+    if (!isset($parts['scheme'])) {
+      return sprintf('Base URL must include a scheme (https:// or http://); got %s', $baseUrl);
     }
     $scheme = strtolower((string) $parts['scheme']);
+    if ($scheme !== 'https' && $scheme !== 'http') {
+      return sprintf(
+        'Base URL scheme must be https:// or http://; got %s://.',
+        $scheme,
+      );
+    }
+    if (!isset($parts['host']) || $parts['host'] === '') {
+      return sprintf('Base URL must include a host; got %s', $baseUrl);
+    }
     if ($scheme === 'https') {
       return NULL;
     }

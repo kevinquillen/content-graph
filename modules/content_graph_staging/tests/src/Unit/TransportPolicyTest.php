@@ -75,11 +75,18 @@ final class TransportPolicyTest extends TestCase {
     yield 'file scheme rejected outright' => [
       'file:///etc/passwd', TRUE, FALSE,
     ];
-    yield 'empty string tolerated (delegated)' => [
-      '', FALSE, TRUE,
+    // Strict — the policy is the backstop for config-sync paths that
+    // bypass the form's URL validator. Form-validated input never
+    // reaches us empty/malformed, so rejecting these is dead-code via
+    // the form path but load-bearing via the dispatch path.
+    yield 'empty string rejected' => [
+      '', FALSE, FALSE,
     ];
-    yield 'malformed URL tolerated (delegated)' => [
-      'not-a-url-at-all', FALSE, TRUE,
+    yield 'unparseable garbage rejected' => [
+      'not-a-url-at-all', FALSE, FALSE,
+    ];
+    yield 'scheme without host rejected' => [
+      'http://', TRUE, FALSE,
     ];
     // Suffix-only match must not match the bare TLD — `.test` should
     // require something to its left or the rule becomes too permissive.
