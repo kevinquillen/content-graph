@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_canvas_scaffold\Unit;
 
+use Drupal\content_graph_canvas_scaffold\CanvasSchemaValidator;
 use Drupal\content_graph_canvas_scaffold\CodeComponentScaffoldEmitter;
 use Drupal\content_graph_canvas_scaffold\NormalizedComponent;
 use Drupal\content_graph_canvas_scaffold\NormalizedField;
@@ -279,6 +280,75 @@ final class EmitterTest extends TestCase {
     $result = (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
 
     $this->assertCount(1, $result->reviewNotes);
+  }
+
+  /**
+   * Cross-validator regression: every variation of component shape
+   * we can construct must emit a schema that passes
+   * CanvasSchemaValidator. Catches future PropTranslator changes
+   * that would generate Canvas-rejected output.
+   *
+   * @dataProvider emitterValidationProvider
+   */
+  public function testEmittedSchemaPassesCanvasValidator(
+    string $componentId,
+    string $label,
+    array $fieldSpecs,
+    array $slotSpecs,
+  ): void {
+    $component = $this->sampleComponent($componentId, $label, $fieldSpecs, $slotSpecs);
+    $validator = new CanvasSchemaValidator();
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+    $sdcSchema = Yaml::parseFile($this->outputDir . "/components/$componentId/$componentId.component.yml");
+    $sdcErrors = $validator->validate($sdcSchema, 'sdc');
+    $this->assertSame([], $sdcErrors, "SDC validation errors for $componentId:\n" . implode("\n", $sdcErrors));
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+    $codeSchema = Yaml::parseFile($this->outputDir . "/config/install/canvas.js_component.$componentId.yml");
+    $codeErrors = $validator->validate($codeSchema, 'code');
+    $this->assertSame([], $codeErrors, "Code Component validation errors for $componentId:\n" . implode("\n", $codeErrors));
+  }
+
+  public static function emitterValidationProvider(): array {
+    return [
+      'all simple types' => [
+        'mixed', 'Mixed',
+        [
+          ['form-input', 'heading', 'Heading', TRUE],
+          ['form-textarea', 'body', 'Body', FALSE],
+          ['form-wysiwyg', 'rich', 'Rich', FALSE],
+          ['form-checkbox-toggle', 'active', 'Active', FALSE],
+          ['form-range-slider', 'opacity', 'Opacity', FALSE],
+          ['form-colorpicker', 'brand', 'Brand color', FALSE],
+        ],
+        [],
+      ],
+      'object types' => [
+        'objects', 'Objects',
+        [
+          ['form-image', 'image', 'Image', FALSE],
+          ['form-link', 'cta', 'CTA', FALSE],
+          ['form-entity-browser', 'author', 'Author', FALSE],
+        ],
+        [],
+      ],
+      'with slots' => [
+        'sloty', 'Sloty',
+        [['form-input', 'heading', 'Heading', FALSE]],
+        [['cta-uuid', 'cta', 'CTA']],
+      ],
+      'empty component (default slot injected)' => [
+        'empty', 'Empty',
+        [],
+        [],
+      ],
+      'unknown form-field falls back cleanly' => [
+        'mystery', 'Mystery',
+        [['form-weird-unknown-type', 'mystery', 'Mystery', FALSE]],
+        [],
+      ],
+    ];
   }
 
   public function testSanitizationConvertsHyphenatedMachineNamesForJsx(): void {
