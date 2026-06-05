@@ -47,7 +47,7 @@ final readonly class PropTranslator implements PropTranslatorInterface {
       'form-field-repeater' => $this->arrayProp($field),
       'form-input-hidden' => $this->stringProp($field),
       'form-youtube-embed' => $this->urlStringProp($field),
-      'form-video-embed' => $this->urlStringProp($field),
+      'form-video-embed' => $this->videoProp($field),
       default => $this->placeholder($field),
     };
   }
@@ -155,8 +155,8 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     $rawOptions = is_array($field->settings['options'] ?? NULL) ? $field->settings['options'] : [];
     $enum = [];
     $labels = [];
-    $droppedEnumValues = [];
-    $droppedLabelValues = [];
+    $droppedMarkupValues = [];
+    $droppedUnsafeKeyValues = [];
     foreach ($rawOptions as $option) {
       if (!is_array($option) || !array_key_exists('value', $option)) {
         continue;
@@ -171,17 +171,32 @@ final readonly class PropTranslator implements PropTranslatorInterface {
         // and the migration runner doesn't need the enum constraint
         // (the prop is still `type: string` and accepts arbitrary
         // string values).
-        $droppedEnumValues[] = $value;
+        $droppedMarkupValues[] = $value;
+        continue;
+      }
+
+      // Values that can't be a Drupal config map key (notably empty
+      // strings, dot-bearing values like "1.5", and leading-digit-
+      // with-letter values like "2rem") must drop from `enum` as
+      // well as `meta:enum`. Canvas's
+      // JavaScriptComponent::checkPropMetaEnumKeys() rejects the
+      // whole component when any `enum` value has no matching
+      // `meta:enum` key — and these characters are forbidden in
+      // Drupal config map keys, so we can't add them to meta:enum
+      // either. Dropping from enum is the only valid resolution.
+      //
+      // Cohesion's "no selection" placeholder option is typically
+      // a value of `''`; Canvas models the equivalent semantics by
+      // making the prop optional (not listed in `required[]`),
+      // which is the case here for any optional form-select.
+      if ($this->isUnsafeMapKey($value)) {
+        $droppedUnsafeKeyValues[] = $value;
         continue;
       }
 
       $enum[] = $value;
 
       if (!isset($option['label']) || !is_scalar($option['label'])) {
-        continue;
-      }
-      if ($this->isUnsafeMapKey($value)) {
-        $droppedLabelValues[] = $value;
         continue;
       }
       $labels[$value] = (string) $option['label'];
@@ -211,31 +226,33 @@ final readonly class PropTranslator implements PropTranslatorInterface {
       $schema['meta:enum'] = $labels;
     }
 
-    $reviewNote = $this->selectReviewNote($field, $droppedEnumValues, $droppedLabelValues);
+    $reviewNote = $this->selectReviewNote($field, $droppedMarkupValues, $droppedUnsafeKeyValues);
     return new PropTranslation($schema, $reviewNote);
   }
 
   /**
-   * Composes a review note that explains both dropped-enum-values
-   * (markup) and dropped-meta:enum-labels (config-key constraints)
-   * to the operator. Returns NULL when nothing was dropped.
+   * Composes a review note explaining dropped values, split by reason.
+   * Returns NULL when nothing was dropped.
    *
-   * @param list<string> $droppedEnumValues
-   * @param list<string> $droppedLabelValues
+   * @param list<string> $droppedMarkupValues
+   *   Values dropped because they contain markup / multiline content.
+   * @param list<string> $droppedUnsafeKeyValues
+   *   Values dropped because they violate Drupal config map-key
+   *   rules (empty string, dots, leading-digit-with-letter).
    */
-  private function selectReviewNote(NormalizedField $field, array $droppedEnumValues, array $droppedLabelValues): ?string {
+  private function selectReviewNote(NormalizedField $field, array $droppedMarkupValues, array $droppedUnsafeKeyValues): ?string {
     $parts = [];
-    if ($droppedEnumValues !== []) {
+    if ($droppedMarkupValues !== []) {
       $parts[] = sprintf(
         '%d option(s) dropped entirely because their values contain markup or multiline content. This is almost always source-side misuse of form-select for what should have been an icon-picker (Cohesion historically lacked a proper icon field). Recommended Canvas destination patterns: (a) install the `ui_icons` contrib module and use an enum of icon machine names — the icon library lives in YAML, not in props; (b) use an enum of CSS class names and let the theme inject the icon via `background-image`; (c) hardcode the SVG variants in a Code Component and switch on an enum value. None of these embed SVG markup as a select option value.',
-        count($droppedEnumValues),
+        count($droppedMarkupValues),
       );
     }
-    if ($droppedLabelValues !== []) {
+    if ($droppedUnsafeKeyValues !== []) {
       $parts[] = sprintf(
-        '%d enum value(s) contain characters Drupal config storage rejects in map keys (`%s`). Their human-readable labels were dropped from `meta:enum` — the values themselves are preserved in `enum` and Canvas falls back to showing the raw value in the dropdown. If the labels matter, rename source values (e.g. `1_5` instead of `1.5`, `two_rem` instead of `2rem`).',
-        count($droppedLabelValues),
-        implode(', ', $droppedLabelValues),
+        '%d option(s) dropped because their values (`%s`) violate Drupal config map-key rules (empty strings, dots, or leading-digit-with-letter like `1.5` or `2rem`). Canvas requires every `enum` value to have a `meta:enum` entry, but these characters are forbidden in Drupal config map keys — keeping them in `enum` would silently exclude the whole component from Canvas\'s library. Rename source values to identifier-friendly forms (e.g. `1_5` instead of `1.5`, `two_rem` instead of `2rem`) if these options need to remain selectable.',
+        count($droppedUnsafeKeyValues),
+        implode(', ', $droppedUnsafeKeyValues),
       );
     }
     if ($parts === []) {
@@ -454,6 +471,27 @@ final readonly class PropTranslator implements PropTranslatorInterface {
       'format' => 'uri-reference',
       'title' => $field->title,
       'examples' => ['/'],
+    ]);
+  }
+
+  /**
+   * Video props use Canvas's `canvas.module/video` $ref. Example
+   * shape `{src, poster}` matches Canvas's own UI test fixture
+   * (`modules/contrib/canvas/ui/tests/fixtures/code-component-props.json`).
+   * Canvas auto-wires a video-picker widget in the editor when
+   * this $ref is present.
+   */
+  private function videoProp(NormalizedField $field): PropTranslation {
+    return new PropTranslation([
+      '$ref' => 'json-schema-definitions://canvas.module/video',
+      'type' => 'object',
+      'title' => $field->title,
+      'examples' => [
+        [
+          'src' => 'https://example.com/video.mp4',
+          'poster' => 'https://example.com/poster.jpg',
+        ],
+      ],
     ]);
   }
 

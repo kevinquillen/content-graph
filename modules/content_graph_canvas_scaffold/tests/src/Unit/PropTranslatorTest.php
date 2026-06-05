@@ -93,12 +93,23 @@ final class PropTranslatorTest extends TestCase {
   }
 
   /**
-   * Empty-string enum values (Cohesion uses these for "default" /
-   * "no value" options) still go in the `enum` sequence but get
-   * dropped from `meta:enum` since empty keys aren't valid in
-   * Drupal config map keys.
+   * Empty-string enum values (Cohesion's "no selection" placeholder)
+   * must be DROPPED from `enum` entirely, not just from `meta:enum`.
+   * Canvas's JavaScriptComponent::checkPropMetaEnumKeys() rejects
+   * any component where an enum value has no matching meta:enum
+   * entry — and an empty-string key is forbidden by Drupal config
+   * storage, so we can never add it to meta:enum. Dropping from
+   * enum is the only valid resolution.
+   *
+   * The Cohesion "no selection" semantics are modeled by making the
+   * prop optional (not listed in `required[]`).
+   *
+   * Regression: real-world Rich Text component scaffolded with `''`
+   * in enum but no `''` in meta:enum caused checkRequirements() to
+   * fail silently — component fell out of Canvas's library palette
+   * and CKE never appeared for the WYSIWYG prop.
    */
-  public function testFormSelectKeepsEmptyValueInEnumButDropsLabel(): void {
+  public function testFormSelectDropsEmptyValueFromEnum(): void {
     $field = new NormalizedField(
       cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Size',
       formFieldUid: 'form-select', modelType: NULL,
@@ -111,9 +122,8 @@ final class PropTranslatorTest extends TestCase {
       required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
     );
     $result = (new PropTranslator())->translate($field);
-    $this->assertSame(['', 'large'], $result->schema['enum']);
+    $this->assertSame(['large'], $result->schema['enum']);
     $this->assertSame(['large' => 'Large'], $result->schema['meta:enum']);
-    $this->assertNotNull($result->reviewNote);
   }
 
   /**
@@ -168,17 +178,19 @@ final class PropTranslatorTest extends TestCase {
   }
 
   /**
-   * Two real Canvas config-import bugs surfaced via testing on
-   * actual customer data:
+   * Values that violate Drupal config map-key rules — `"1.5"` (dot
+   * reserved as config-path separator), `"2rem"` / `"16xl"`
+   * (leading-digit-with-letter is neither numeric nor identifier-
+   * shaped) — must drop from BOTH `enum` and `meta:enum`. Canvas's
+   * checkPropMetaEnumKeys() requires every enum value to have a
+   * matching meta:enum key; keeping the value in enum without a
+   * label would fail validation and silently exclude the component
+   * from the library.
    *
-   * 1. "1.5" keys fail (dots reserved as config-path separators)
-   * 2. "2rem"/"16xl" keys fail (leading digit + letter looks
-   *    neither numeric nor identifier-shaped to the validator)
-   *
-   * Both patterns preserve the value in `enum` but drop the
-   * label from `meta:enum`, with a review note.
+   * Operator gets a review note enumerating dropped values so they
+   * can rename source-side if needed.
    */
-  public function testFormSelectDropsLabelsForUnsafeMapKeys(): void {
+  public function testFormSelectDropsUnsafeMapKeysFromEnum(): void {
     $field = new NormalizedField(
       cohesionFieldUuid: 'uuid', machineName: 'mn', title: 'Spacing',
       formFieldUid: 'form-select', modelType: NULL,
@@ -193,7 +205,7 @@ final class PropTranslatorTest extends TestCase {
       required: FALSE, translate: FALSE, defaultValue: NULL, requiresReview: FALSE,
     );
     $result = (new PropTranslator())->translate($field);
-    $this->assertSame(['default', '1.5', '2rem', 'triple'], $result->schema['enum']);
+    $this->assertSame(['default', 'triple'], $result->schema['enum']);
     $this->assertSame([
       'default' => 'Default',
       'triple' => 'Triple',
@@ -334,11 +346,16 @@ final class PropTranslatorTest extends TestCase {
     $this->assertNotNull($result->reviewNote);
   }
 
-  public function testFormVideoEmbedProducesUrlStringProp(): void {
+  /**
+   * Video props use Canvas's `canvas.module/video` $ref. Example
+   * shape `{src, poster}` from Canvas's own UI fixture.
+   */
+  public function testFormVideoEmbedUsesCanvasVideoRef(): void {
     $result = (new PropTranslator())->translate($this->field('form-video-embed', 'Video'));
-    $this->assertSame('string', $result->schema['type']);
-    $this->assertSame('uri-reference', $result->schema['format']);
-    $this->assertSame(['/'], $result->schema['examples']);
+    $this->assertSame('object', $result->schema['type']);
+    $this->assertSame('json-schema-definitions://canvas.module/video', $result->schema['$ref']);
+    $this->assertArrayHasKey('src', $result->schema['examples'][0]);
+    $this->assertArrayHasKey('poster', $result->schema['examples'][0]);
   }
 
   public function testFormYoutubeEmbedProducesUrlStringProp(): void {
