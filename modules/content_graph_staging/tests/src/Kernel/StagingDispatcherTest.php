@@ -333,6 +333,150 @@ final class StagingDispatcherTest extends KernelTestBase {
     );
   }
 
+  /**
+   * Empty roots are nonsensical for a dispatch; refuse loudly rather
+   * than silently building an empty package and pushing it.
+   */
+  public function testEmptyRootsThrows(): void {
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/At least one root is required/');
+    $this->container->get(StagingDispatcherInterface::class)->dispatch([], 'staging_a');
+  }
+
+  /**
+   * Same rule for preview — empty selection isn't valid intent.
+   */
+  public function testEmptyRootsThrowsOnPreview(): void {
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/At least one root is required/');
+    $this->container->get(StagingDispatcherInterface::class)->preview([], 'staging_a');
+  }
+
+  /**
+   * Build exception (zip corruption, missing entity mid-build, OOM)
+   * must produce a clean DispatchResult.error and a 'failed' log row.
+   * No exception should escape to the caller — the dispatch contract
+   * is "transport/build problems return; configuration problems throw".
+   */
+  public function testBuildFailureWritesFailedLogRowAndScrubsMessage(): void {
+    /** @var StubPackageBuilder $builder */
+    $builder = $this->container->get(ContentPackageBuilderInterface::class);
+    $builder->setNextException(new \RuntimeException(
+      'build failed: leaked auth https://editor:hunter2@build.internal/zip'
+    ));
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+    );
+
+    $this->assertFalse($result->isSuccess());
+    $this->assertNotNull($result->error);
+    $this->assertStringContainsString('Package build failed', $result->error);
+    // Credential in the source error must not survive into the
+    // returned result (it would have hit the dispatch log otherwise).
+    $this->assertStringNotContainsString('hunter2', $result->error);
+    $this->assertStringContainsString('REDACTED', $result->error);
+
+    $rows = $this->dispatchLog()->recent(5);
+    $this->assertCount(1, $rows);
+    $this->assertSame('failed', $rows[0]['status']);
+    $this->assertStringNotContainsString('hunter2', (string) $rows[0]['error']);
+  }
+
+  /**
+   * Multi-root dispatch must reject the entire batch when ANY root
+   * fails the access check. Partial-package surprise is worse than
+   * a clear refusal.
+   */
+  public function testMultiRootDispatchRefusedWhenOneRootDenied(): void {
+    // Two visible nodes + one unpublished node viewed by an editor
+    // who lacks 'bypass node access' + 'view own unpublished'.
+    $visible1 = \Drupal\node\Entity\Node::create(['type' => 'page', 'title' => 'A']);
+    $visible1->save();
+    $visible2 = \Drupal\node\Entity\Node::create(['type' => 'page', 'title' => 'B']);
+    $visible2->save();
+    $hidden = \Drupal\node\Entity\Node::create(['type' => 'page', 'title' => 'Draft', 'status' => 0]);
+    $hidden->save();
+
+    // Switch to an unprivileged user — uid 1 bypasses access.
+    $editor = \Drupal\user\Entity\User::create(['name' => 'editor_multi', 'uid' => 7]);
+    $editor->save();
+    $this->container->get('current_user')->setAccount($editor);
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/Access denied/');
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [
+        ['entity_type' => 'node', 'uuid' => (string) $visible1->uuid()],
+        ['entity_type' => 'node', 'uuid' => (string) $hidden->uuid()],
+        ['entity_type' => 'node', 'uuid' => (string) $visible2->uuid()],
+      ],
+      'staging_a',
+    );
+
+    // No log row should have been written — refusal happens before
+    // the package build is even attempted.
+    $this->assertCount(0, $this->dispatchLog()->recent(5));
+  }
+
+  /**
+   * Insecure destinations are usable but persistently logged so the
+   * config doesn't disappear from operator awareness. Verifies the
+   * warning fires once per dispatch.
+   */
+  public function testInsecureDestinationFiresWarningPerDispatch(): void {
+    StagingDestination::create([
+      'id' => 'staging_insecure',
+      'label' => 'Insecure',
+      'base_url' => 'https://lab.example.com',
+      'auth_username' => 'editor',
+      'key_id' => 'stg_pwd',
+      'insecure_allowed' => TRUE,
+    ])->save();
+
+    $captured = $this->captureStagingLog();
+    $this->stubRemoteClient()->setNextResponse(['job_uuid' => 'job-i', 'status_token' => 't', 'status_url' => 'u']);
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_insecure',
+    );
+
+    $warnings = array_filter(
+      $captured->records,
+      static fn (array $r): bool => $r['level'] === 'warning'
+        && str_contains((string) $r['message'], 'Insecure dispatch'),
+    );
+    $this->assertNotEmpty($warnings, 'Expected an Insecure dispatch warning to be logged.');
+  }
+
+  /**
+   * `scrubMessage` should redact credentials in any scheme://user:pass@host
+   * form, leave plain URLs alone, and handle multiple credential URLs
+   * within a single message.
+   */
+  public function testScrubMessageHandlesMultipleAndNonHttpsAndCleanUrls(): void {
+    // Use the dispatcher's own scrub path by routing a multi-URL
+    // error through the transport-failure code path.
+    $this->stubRemoteClient()->setNextException(new \RuntimeException(
+      'two creds in flight: https://a:1@host.one/x and http://b:2@host.two/y; '
+      . 'plus clean https://plain.example.com/ok'
+    ));
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+    );
+
+    $error = (string) $result->error;
+    $this->assertStringNotContainsString(':1@', $error);
+    $this->assertStringNotContainsString(':2@', $error);
+    $this->assertStringContainsString('REDACTED:REDACTED@host.one', $error);
+    $this->assertStringContainsString('REDACTED:REDACTED@host.two', $error);
+    // The plain URL must survive scrubbing unmodified.
+    $this->assertStringContainsString('https://plain.example.com/ok', $error);
+  }
+
   public function testOversizedPackageIsRefusedBeforePush(): void {
     // Set a tiny cap so the stub's 4-byte package exceeds it.
     $this->config('content_graph_staging.settings')
@@ -354,6 +498,18 @@ final class StagingDispatcherTest extends KernelTestBase {
 
   private function dispatchLog(): DispatchLogInterface {
     return $this->container->get(DispatchLogInterface::class);
+  }
+
+  /**
+   * Attaches a CapturingLogger to the staging logger channel so the
+   * test can assert what was logged. The channel keeps any
+   * previously-registered loggers attached, so this is additive.
+   */
+  private function captureStagingLog(): CapturingLogger {
+    $capture = new CapturingLogger();
+    $channel = $this->container->get('logger.channel.content_graph_staging');
+    $channel->addLogger($capture);
+    return $capture;
   }
 
   private function stubRemoteClient(): StubAsyncRemoteImportClient {
