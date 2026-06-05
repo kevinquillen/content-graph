@@ -24,6 +24,8 @@ final class StubPackageBuilder implements ContentPackageBuilderInterface {
    */
   private array $nextWarnings = [];
 
+  private ?\Throwable $nextException = NULL;
+
   /**
    * @param list<array{entity_type: string, uuid: string, reason: string}> $skipped
    */
@@ -39,6 +41,15 @@ final class StubPackageBuilder implements ContentPackageBuilderInterface {
   }
 
   /**
+   * Arms the builder to throw on the next build() call. Lets tests
+   * exercise the dispatcher's build-failure catch path without
+   * needing a real package-builder service in the container.
+   */
+  public function setNextException(\Throwable $e): void {
+    $this->nextException = $e;
+  }
+
+  /**
    * {@inheritdoc}
    */
   public function build(
@@ -48,6 +59,16 @@ final class StubPackageBuilder implements ContentPackageBuilderInterface {
     array $options = [],
     ?callable $progress = NULL,
   ): array {
+    if ($this->nextException !== NULL) {
+      $e = $this->nextException;
+      $this->nextException = NULL;
+      // Write the placeholder file first so we can verify the
+      // dispatcher's catch path also cleans it up. The real
+      // ContentPackageBuilder writes incrementally before throwing
+      // too — partial files on disk are a realistic failure shape.
+      file_put_contents($outputPath, "PK\x03\x04");
+      throw $e;
+    }
     file_put_contents($outputPath, "PK\x03\x04");
     $skipped = $this->nextSkipped;
     $warnings = $this->nextWarnings;
