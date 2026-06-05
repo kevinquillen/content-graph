@@ -227,7 +227,7 @@ final readonly class PropTranslator implements PropTranslatorInterface {
     $parts = [];
     if ($droppedEnumValues !== []) {
       $parts[] = sprintf(
-        '%d option(s) dropped entirely because their values contain markup or multiline content (likely Cohesion form-select misused for icon/HTML selection). Operator should review whether these belong as a different field type — Canvas Code Component with `dataDependencies`, or a dedicated icon-picker prop with an `enum` of icon machine names rather than embedded SVG. Affected values truncated for readability.',
+        '%d option(s) dropped entirely because their values contain markup or multiline content. This is almost always source-side misuse of form-select for what should have been an icon-picker (Cohesion historically lacked a proper icon field). Recommended Canvas destination patterns: (a) install the `ui_icons` contrib module and use an enum of icon machine names — the icon library lives in YAML, not in props; (b) use an enum of CSS class names and let the theme inject the icon via `background-image`; (c) hardcode the SVG variants in a Code Component and switch on an enum value. None of these embed SVG markup as a select option value.',
         count($droppedEnumValues),
       );
     }
@@ -364,18 +364,35 @@ final readonly class PropTranslator implements PropTranslatorInterface {
   }
 
   /**
-   * Color picker props use JSON Schema's `format: color` —
-   * Canvas's editor renders a color-picker widget when set.
-   * Matches the convention used by Mercury / Haven / Byte
-   * theme icon libraries.
+   * Color picker props emit `type: string` with a hex example.
+   *
+   * NOTE: Canvas's `JsonSchemaStringFormat` enum (the validator
+   * for `format:` values on string props) only accepts JSON
+   * Schema standard formats (date-time, uri-reference, email,
+   * etc.). `format: color` is NOT one of them — Canvas throws
+   * `ValueError: "color" is not a valid backing value` on import
+   * when this format is set. The `format: color` convention seen
+   * in Mercury / Haven / Byte's `.icons.yml` files belongs to
+   * Drupal's icon-library schema, NOT the SDC `.component.yml`
+   * schema; the two validators are different.
+   *
+   * Result: scaffolded color props become plain text inputs in
+   * the Canvas editor. Operator can layer a contrib color-picker
+   * widget (e.g. color_field module) on the destination if a
+   * real color picker is wanted.
    */
   private function colorProp(NormalizedField $field): PropTranslation {
-    return new PropTranslation($this->withDescription([
-      'type' => 'string',
-      'format' => 'color',
-      'title' => $field->title,
-      'examples' => ['#000000'],
-    ], $field));
+    return new PropTranslation(
+      schema: $this->withDescription([
+        'type' => 'string',
+        'title' => $field->title,
+        'examples' => ['#000000'],
+      ], $field),
+      reviewNote: sprintf(
+        'Prop `%s` (form-colorpicker): scaffolded as a plain text input — Canvas SDC doesn\'t accept `format: color` on string props (only JSON Schema standard formats are allowed). For a real color picker on the destination, layer a contrib module like `color_field` over the prop, or use a CSS-variable enum if your design system has a fixed palette.',
+        $field->sanitizedPropName(),
+      ),
+    );
   }
 
   private function numberProp(NormalizedField $field): PropTranslation {

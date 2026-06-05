@@ -272,10 +272,18 @@ final class PropTranslatorTest extends TestCase {
     $this->assertSame([FALSE], $result->schema['examples']);
   }
 
-  public function testFormColorpickerProducesStringWithHexExample(): void {
+  /**
+   * Color picker props are plain strings — Canvas's
+   * JsonSchemaStringFormat enum rejects `format: color` with a
+   * ValueError on import. Review note suggests contrib alternatives.
+   */
+  public function testFormColorpickerProducesPlainStringWithReviewNote(): void {
     $result = (new PropTranslator())->translate($this->field('form-colorpicker', 'Brand color'));
     $this->assertSame('string', $result->schema['type']);
+    $this->assertArrayNotHasKey('format', $result->schema);
     $this->assertSame(['#000000'], $result->schema['examples']);
+    $this->assertNotNull($result->reviewNote);
+    $this->assertStringContainsString('color_field', $result->reviewNote);
   }
 
   public function testFormRangeSliderProducesNumberWithExample(): void {
