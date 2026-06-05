@@ -349,12 +349,18 @@ final readonly class PackageValidator implements PackageValidatorInterface {
   ): array {
     $errors = [];
     $rows = $assets['assets'] ?? NULL;
-    if (!is_array($rows)) {
-      // No rows is fine (e.g. content-only package); a malformed
-      // `assets` key is not.
-      if (array_key_exists('assets', $assets)) {
-        $errors[] = 'assets.json contains an `assets` key that is not a list.';
-      }
+    if ($rows === NULL) {
+      // No rows is fine (e.g. content-only package).
+      return $errors;
+    }
+    if (!is_array($rows) || !array_is_list($rows)) {
+      // Strict shape: `assets` must be a JSON array (sequential
+      // integer-keyed PHP list), never a map. A map shape might
+      // still validate row-by-row in the loop below, but the
+      // package contract is that `assets` is an ordered list and
+      // we want shape drift to surface loudly rather than be
+      // tolerated quietly.
+      $errors[] = 'assets.json `assets` key must be a JSON array (list of asset rows).';
       return $errors;
     }
     foreach ($rows as $index => $row) {

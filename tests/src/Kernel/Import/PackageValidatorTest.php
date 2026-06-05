@@ -502,27 +502,24 @@ final class PackageValidatorTest extends KernelTestBase {
   }
 
   /**
-   * Valid assets.json rows pass the new validation pass cleanly.
-   * Sanity-check that the gate isn't a false positive.
+   * Valid assets.json rows pass the new validation pass AND keep the
+   * package as a whole valid. The helper is intended to produce a
+   * fully synthetic-but-valid package, so the strongest assertion
+   * we can make here is `result.valid === TRUE` — anything else
+   * reveals a regression in either the assets pass or one of the
+   * pre-existing validator passes.
    */
   public function testValidAssetManifestPasses(): void {
     $path = $this->buildPackage();
     try {
       $this->injectAsset($path, uri: 'public://photos/cat.jpg');
       $result = $this->validatePackage($path);
-      // Filter to just assets-related errors (other validator passes
-      // may report unrelated issues if the synthetic data trips
-      // checksum or shape checks — they shouldn't, but isolate the
-      // assertion to the surface this test cares about).
-      $assetsErrors = array_filter(
-        $result['errors'],
-        static fn (string $e): bool => str_contains($e, 'assets.json'),
+      $this->assertTrue(
+        $result['valid'],
+        'Expected the synthetic-but-valid package to validate cleanly. Got errors: '
+          . implode(' | ', $result['errors']),
       );
-      $this->assertSame(
-        [],
-        array_values($assetsErrors),
-        'Expected no assets.json errors. Got: ' . implode(' | ', $assetsErrors),
-      );
+      $this->assertSame([], $result['errors']);
     } finally {
       @unlink($path);
     }
