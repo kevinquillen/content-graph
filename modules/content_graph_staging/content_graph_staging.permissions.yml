@@ -5,8 +5,16 @@ administer content graph staging:
 
 send content graph to staging:
   title: 'Send content to a remote destination'
-  description: 'Use the Send to remote bulk action and per-entity operation to dispatch packages to configured destinations.'
+  description: 'Use the Send to remote bulk action and per-entity operation to dispatch packages to configured destinations. Even with per-root view access checks, this permission is exfiltration-capable across the dependency closure of any content the user can see (referenced media, related users, drafts in shared workflows, etc.). Grant to operator-grade editors only.'
+  # Marked restricted because dispatch packages a content closure and
+  # ships it to an external destination. Drupal core convention is to
+  # flag any permission with off-site / exfiltration potential so site
+  # builders see the warning in the permissions UI.
+  restrict access: TRUE
 
 dispatch to protected destinations:
   title: 'Dispatch to protected destinations'
   description: 'Required in addition to the basic send permission for any destination marked as protected (e.g. production environments). Restrict to release managers / senior editors.'
+  # Same exfiltration risk as the base send permission, on a more
+  # sensitive class of destinations (production).
+  restrict access: TRUE

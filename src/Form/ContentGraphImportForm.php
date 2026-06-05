@@ -90,8 +90,9 @@ final class ContentGraphImportForm extends FormBase {
     //    form errors out or the import finishes, the file_managed row
     //    can stick around (especially if the form is rebuilt mid-flow)
     //    and block the next upload at the same URI.
-    // 2. A fresh site may not have temporary://cg-import/ yet — managed_file
-    //    SHOULD create it but failures here are awful to debug.
+    // 2. A fresh site may not have the upload base directory yet —
+    //    managed_file SHOULD create it but failures here are awful
+    //    to debug.
     //
     // A subdirectory keyed by form_build_id keeps each form instance's
     // uploads in their own namespace; collisions only happen within
@@ -367,9 +368,15 @@ final class ContentGraphImportForm extends FormBase {
     // Remove the per-form subdirectory if empty. We don't recurse —
     // anything still inside means another upload happened concurrently
     // and cron retention will handle it.
+    //
+    // Resolve under UPLOAD_BASE_URI (private://) — the wrapper the
+    // upload was actually written to. Previously this targeted
+    // temporary:// which silently never matched the real path, so
+    // empty subdirs accumulated under private://cg-import/ until
+    // cron retention swept them.
     $subdir = $form_state->get('upload_subdir');
     if (is_string($subdir) && $subdir !== '') {
-      $real = $this->fileSystem->realpath('temporary://cg-import/' . $subdir);
+      $real = $this->fileSystem->realpath(self::UPLOAD_BASE_URI . '/' . $subdir);
       if (is_string($real) && is_dir($real)) {
         @rmdir($real);
       }
