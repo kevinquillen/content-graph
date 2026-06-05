@@ -1,0 +1,49 @@
+services:
+  content_graph_canvas_migration.mapping_registry:
+    class: Drupal\content_graph_canvas_migration\Mapping\CanvasMigrationMappingRegistry
+    arguments:
+      - '@entity_type.manager'
+  Drupal\content_graph_canvas_migration\Mapping\CanvasMigrationMappingRegistryInterface: '@content_graph_canvas_migration.mapping_registry'
+
+  content_graph_canvas_migration.reference_translator:
+    class: Drupal\content_graph_canvas_migration\Convert\ReferenceValueTranslator
+
+  content_graph_canvas_migration.instance_converter:
+    class: Drupal\content_graph_canvas_migration\Convert\InstanceConverter
+    arguments:
+      - '@content_graph_canvas_migration.reference_translator'
+
+  content_graph_canvas_migration.component_version_resolver:
+    class: Drupal\content_graph_canvas_migration\Convert\ComponentVersionResolver
+    arguments:
+      - '@entity_type.manager'
+  Drupal\content_graph_canvas_migration\Convert\ComponentVersionResolverInterface: '@content_graph_canvas_migration.component_version_resolver'
+
+  content_graph_canvas_migration.tree_converter:
+    class: Drupal\content_graph_canvas_migration\Convert\TreeConverter
+    arguments:
+      - '@content_graph_canvas_migration.mapping_registry'
+      - '@content_graph_canvas_migration.instance_converter'
+      - '@content_graph_canvas_migration.component_version_resolver'
+  Drupal\content_graph_canvas_migration\Convert\TreeConverter: '@content_graph_canvas_migration.tree_converter'
+
+  logger.channel.content_graph_canvas_migration:
+    parent: logger.channel_base
+    arguments: ['content_graph_canvas_migration']
+
+  content_graph_canvas_migration.acknowledgement_repository:
+    class: Drupal\content_graph_canvas_migration\Integrity\AcknowledgementRepository
+    arguments:
+      - '@database'
+      - '@datetime.time'
+  Drupal\content_graph_canvas_migration\Integrity\AcknowledgementRepositoryInterface: '@content_graph_canvas_migration.acknowledgement_repository'
+
+  content_graph_canvas_migration.integrity_verifier:
+    class: Drupal\content_graph_canvas_migration\Integrity\IntegrityVerifier
+    arguments:
+      - '@entity_type.manager'
+      - '@plugin.manager.migration'
+      - '@content_graph_canvas_migration.tree_converter'
+      - '@content_graph_canvas_migration.acknowledgement_repository'
+      - '@logger.channel.content_graph_canvas_migration'
+  Drupal\content_graph_canvas_migration\Integrity\IntegrityVerifierInterface: '@content_graph_canvas_migration.integrity_verifier'

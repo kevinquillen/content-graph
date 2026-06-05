@@ -1,0 +1,5 @@
+content_graph_staging.add_destination:
+  route_name: entity.staging_destination.add_form
+  title: 'Add destination'
+  appears_on:
+    - entity.staging_destination.collection

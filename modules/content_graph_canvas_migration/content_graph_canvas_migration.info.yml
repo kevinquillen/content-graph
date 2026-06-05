@@ -1,0 +1,55 @@
+name: Content Graph Canvas Migration
+type: module
+description: |
+  ⚠️ EXPERIMENTAL. The Site Studio (Cohesion) → Canvas migration
+  runner has not been validated end-to-end on a real customer site
+  yet. The scaffolder portion is more stable (it just reads source
+  configs and emits files); the migration runner that rewrites
+  cohesion_layout component trees into canvas_page entities depends
+  on the destination Canvas schema staying compatible across
+  versions, and the per-page integrity verifier has limited
+  coverage. Use on a non-prod copy and verify output before
+  trusting it.
+
+  Page-builder → Drupal Canvas migration tooling. Two complementary
+  workflows, each usable independently:
+
+  1. Scaffolder (`drush canvas-migrate:scaffold`): reads source
+     component definitions (currently cohesion_component) and emits
+     barebones Canvas SDC components or Code Components to disk.
+     Runs on a source-only site (no Canvas required) — useful when
+     you intend to take the generated components elsewhere.
+
+  2. Migration runner + integrity verifier
+     (`drush migrate:import cohesion_to_canvas` +
+     `drush canvas-migrate:verify`): converts cohesion_layout
+     entities into canvas_page entities and audits per-page
+     integrity. Requires Drupal Canvas to be installed and the
+     target canvas_page entities to be writeable.
+
+  v1 ships Cohesion (Site Studio) source support. The architecture
+  supports Layout Builder, Paragraphs, and Bricks as later
+  additions without schema changes.
+package: Content
+lifecycle: experimental
+# Drupal Canvas requires 11+; the scaffolder works on any 10.2+ but
+# pinning to 11+ keeps the dep matrix consistent with sibling
+# submodules. Loosen if a real customer case forces it.
+core_version_requirement: ^11 || ^12
+# Hard deps intentionally minimal:
+#
+# - drupal:migrate — used by the migration runner (Phase 5) and the
+#   integrity verifier (Phase 6.5). Tiny Drupal core module; trivial
+#   to enable. Listed as a hard dep because operators using the
+#   scaffolder will eventually want the migration too; one explicit
+#   dep is simpler to reason about than optional service args.
+# - content_graph:content_graph — parent module family tie.
+#
+# content_graph_canvas and content_graph_site_studio are NOT listed
+# — neither is referenced at runtime by this submodule's code. The
+# migration runner gracefully fails (no canvas_page entity type) on
+# installs without Canvas; useful for the replatform pipeline where
+# the source site doesn't have Canvas.
+dependencies:
+  - drupal:migrate
+  - content_graph:content_graph

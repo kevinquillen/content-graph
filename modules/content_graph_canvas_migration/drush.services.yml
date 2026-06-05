@@ -1,0 +1,11 @@
+services:
+  content_graph_canvas_migration.verify_commands:
+    class: Drupal\content_graph_canvas_migration\Commands\CanvasMigrationVerifyCommands
+    arguments:
+      - '@content_graph_canvas_migration.integrity_verifier'
+      - '@content_graph_canvas_migration.acknowledgement_repository'
+      - '@entity_type.manager'
+      - '@database'
+      - '@current_user'
+    tags:
+      - { name: drush.command }

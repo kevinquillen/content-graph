@@ -1,0 +1,4 @@
+administer canvas migration mappings:
+  title: 'Administer Canvas migration mappings'
+  description: 'Create, edit, and delete the per-component mapping registry used by the Canvas migration converter. Mappings are operator-authored translation rules from a source page builder''s component data (Cohesion today; Layout Builder, Paragraphs, Bricks later) to Canvas SDC props.'
+  restrict access: TRUE

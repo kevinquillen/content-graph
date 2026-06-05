@@ -19,3 +19,10 @@ services:
       - '@content_graph.import.async.job_store'
     tags:
       - { name: drush.command }
+
+  content_graph.inventory_commands:
+    class: Drupal\content_graph\Commands\InventoryCommands
+    arguments:
+      - '@content_graph.inventory_generator'
+    tags:
+      - { name: drush.command }

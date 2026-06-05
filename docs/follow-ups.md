@@ -397,111 +397,640 @@ share storage as expected.
 ### 2.5 Site Studio → Drupal Canvas migration submodule
 
 **Status:** planned, not started. Scoped against an active client
-with ~few hundred Site Studio pages who wants to exit Cohesion
-intact onto Canvas.
+with ~few hundred Site Studio pages who wants to exit Cohesion.
 
-#### Why this is feasible
+#### Product positioning: data-portability escape hatch
 
-The existing content_graph projection already carries everything
-the conversion needs to discover: every `cohesion_layout` and
-`component_content` entity is indexed, the Site Studio walker
-understands the four reference shapes (bracket-form,
-componentContentId, link-form, paired-key), and reference edges
-are tracked for media / content / componentId / custom_style.
-That means scoping + execution can both be data-driven from the
-graph rather than crawling json_values blobs ad-hoc.
+This is **NOT** a tool that promises visual fidelity. It is **NOT**
+a "rebuild your Cohesion site as a Canvas site that looks the same"
+tool. It is a one-way **data escape hatch from page-builder lock-in**:
 
-#### What this submodule covers vs what's manual
+> When you decide to exit Site Studio, your structured content
+> data — every component instance, every field value, every
+> reference — comes with you, not just the rendered HTML. The
+> visual rebuild is on your terms.
+
+That framing matters for scope: visual regression isn't required,
+theme work is bounded ("write SDC components that read this data
+shape, however you want them to look"), and the "100% data integrity"
+claim becomes defensible (verifiable per-page, see Phase 6.5).
+
+#### Why this is feasible (foundations validated 2026-06-02)
+
+Both ends of the pipeline are now validated end-to-end on real data:
+
+- Site Studio walker (`CohesionJsonReferenceWalker`) — round-tripped
+  a real homepage through export → import on 2026-06-02.
+- Canvas serializer (`CanvasPageProvider` + `ComponentTreeFieldRehydrator`)
+  — same date, same milestone.
+- Custom field type walking — the `FieldTypeClassifier` fix landed
+  walks `cohesion_entity_reference_revisions` via class inheritance,
+  proven on the real homepage.
+- Graph projection has every reference indexed as an edge — query-able
+  without re-parsing blobs.
+
+The migration tool reuses all of this. The conversion problem
+reduces to "translate one validated data shape into another
+validated data shape" rather than "build everything from scratch."
+
+#### Authoritative Canvas entity model (verified against drupal-canvas contrib)
+
+Canvas's entity types, all using `component_tree`:
+
+| Canvas entity | Type | Holds |
+|---|---|---|
+| `canvas_page` | **Content** | Page-level content with its own component_tree |
+| `pattern` | **Config** | Reusable component_tree fragment, deploys via cim |
+| `content_template` | **Config** | Per-entity-type view-mode display (replaces Layout Builder display) |
+| `component` | **Config** | SDC component definition (prop schema, version) |
+
+**There is NO `Section` entity in Canvas** — that's likely an older
+Canvas-naming-era artifact. Cohesion's `component_content` (content
+entity, editor-editable, referenced from multiple layouts) has no
+exact 1-to-1 equivalent. Three viable migration targets:
+
+| Strategy | Canvas target | When to use |
+|---|---|---|
+| **`pattern`** | Pattern config entity | Static reusable content (global CTA card, footer block). Deploys via cim; editors can place but not edit the pattern's data. |
+| **`canvas_page`** | New canvas_page per source | Genuinely editor-shared content; preserves reusability via entity_reference + editor-side editability. |
+| **`inline`** | Dereference + inline into host's component_tree | When content was reused-by-reference but not semantically shared. Denormalizes the data. **Default.** |
+
+Default to **`inline`** because most real-world componentContent
+usage in Cohesion sites is reuse-by-reference (a Cohesion implementation
+detail), not semantic sharing. Inlining produces simpler post-migration
+data. `pattern` and `canvas_page` strategies are available per
+component_content type via the mapping registry.
+
+#### What is automatable vs what's irreducible
 
 **Automatable in the submodule:**
-- Inventory / audit (which components are used, frequency, dead components)
-- Mapping registry (Cohesion field UUID → Canvas SDC prop name, per-component)
+- Inventory / audit (component frequency, reference fan-out, dead components)
+- Mapping registry (Cohesion field UUID → Canvas SDC prop name)
 - Content converter (cohesion_layout → canvas_page with component_tree)
-- Drush command with --dry-run and per-page reporting
-- Verification pass after conversion
+- componentContent strategy router (pattern / canvas_page / inline)
+- Drush command with --dry-run + per-page reporting
+- **Per-page integrity verification** with auditable score (Phase 6.5)
 
 **Manual, irreducible theme work (per Cohesion component):**
-- Author the SDC Twig template
-- Author the Component config entity (prop_field_definitions)
-- Port CSS / JS / behavioral styles from Cohesion theme
-- Resolve Cohesion-specific tokens (spacing, icons, responsive
-  values) that have no SDC equivalent
+- Author the SDC Twig template + Component config (prop_field_definitions)
+- Port CSS / JS for the component
+- Decide what to do with Cohesion-specific value types (spacing tokens,
+  icon pickers, responsive values) — themer's SDC reads them however
+  they want; tool just delivers the raw value as a string
 
 The mapping is a one-time per-component-pair cost; the converter
 runs N times until clean.
 
-#### Proposed build order (~2 weeks of focused tooling)
+#### Build phases (~14-16 days tooling effort)
 
-1. **`drush content-graph:cohesion-inventory`** (1-2 days) — audit
-   report from the existing graph: total cohesion_layout count,
-   distinct componentIds + frequency, custom_style + template
-   references + frequency, field-type signatures, orphan
-   components (configured but unused). Ships first because it
-   works against any client's current site immediately with no
-   themer dependency — gives real scoping numbers ("23 active
-   components, 4 account for 78% of usage") instead of estimates.
-2. **`CohesionToCanvasMapping` config entity** (~2 days) — schema,
-   admin UI, validation that referenced Canvas Component configs
-   exist. Themer populates this as they build each Canvas
-   component pair. Config-syncable across environments.
-3. **`CohesionToCanvasConverter` service** (4-5 days) — takes a
-   cohesion_layout's json_values + mapping, produces a canvas_page
-   with component_tree items. Reference translation
-   (`[media-reference:media:UUID]` → `{target_uuid, target_entity_type}`).
-   Tree → parent_uuid + slot resolution. Unit + kernel tests
-   using fixtures (don't need real Canvas components to test the
-   transformation logic).
-4. **`drush content-graph:cohesion-convert`** (1-2 days) — batch
-   wrapper, --dry-run, --limit, per-page reporting. Side-by-side
-   mode (new canvas_page next to source) vs in-place mode
-   (replaces source) as a flag.
-5. **Verification command** (1 day) — runs after conversion: every
-   component_tree item references a Canvas Component that exists,
-   no orphan UUIDs, prop names line up with target schema.
+**Phase 0 — Inventory** (1-2 days; ships independently of theme work)
 
-#### Open decision: side-by-side vs in-place conversion
+`drush content-graph:cohesion-inventory` produces the audit report
+from the existing graph projection:
+- Distinct componentIds in use + frequency
+- Distinct cohesion_custom_style + cohesion_template references
+- Field-type signatures per component
+- Reference fan-out per layout
+- Orphan components (configured but unused)
+- Sample json_values dump per component for themer reference
 
-- **Side-by-side**: create `canvas_page` entities next to existing
-  `cohesion_layout` content. Safer (A/B compare, cutover when
-  satisfied) but doubles storage during the migration window. Default.
-- **In-place**: replace the cohesion content with canvas content
-  under the same node. Clean but no rollback.
+Pure read against the existing graph. No new tables, no Canvas
+dependency. Ships first; lets the customer scoping conversation
+use real numbers.
 
-Default to side-by-side; in-place can be a config flag for sites
-that want it.
+**Phase 1 — Foundations** (~3 days) ✓ DONE (generalized shape)
 
-#### Pitch to a client
+- `CanvasMigrationMapping` config entity in the
+  `content_graph_canvas_migration` submodule. Fields: id, label,
+  **source_builder** (cohesion / layout_builder / paragraphs /
+  bricks — discriminator), source_type_id, canvas_component_id,
+  field_mapping, slot_mapping, prop_defaults,
+  component_content_target_strategy. v1 only supports
+  `source_builder=cohesion`; other walkers are deferred until each
+  source builder's walker lands, no schema changes needed when they
+  do.
+- Admin CRUD UI at `/admin/config/content-graph/migration-mappings`.
+- `CanvasMigrationMappingRegistry` service with
+  `findBySource($builder, $typeId)`, `allFor($builder)`, and
+  `missingFor($builder, $referencedIds)`. Two-level index keyed by
+  `(source_builder, source_type_id)` so different builders can have
+  identically-named source types without colliding.
+- 9 unit tests covering builder-scoped lookups + diff logic.
 
-> "We can give you a tool that automates the content-side conversion
-> completely — every cohesion_layout becomes a canvas_page
-> automatically — but the visual conversion of each component is
-> manual theme work. The tool reduces what would be a 6-month manual
-> migration to maybe 2 months."
+**Phase 1.5 — Mapping-authoring assist** (~5-6 days, split into three sub-phases that ship independently)
 
-The tool moves their content; their themer moves their look.
+The structural mapping between Site Studio and Canvas is clean:
+**form elements become props, dropzones become slots**. Once that
+parlance is established, the per-component mapping authoring is
+mostly mechanical — and tractable to automate.
 
-#### Realistic project shape
+Three sub-phases of increasing ambition:
 
-For a customer with ~30 active components and ~few hundred pages:
+- **1.5a — Source component dropdown** (~1 day) ✓ DONE
+  Source_type_id widget renders as a select populated from
+  installed `cohesion_component` configs when source_builder=cohesion
+  AND Cohesion is installed. Falls back to textfield for builders
+  whose walkers don't exist yet (LB, Paragraphs, Bricks).
 
-| Phase | Effort | Owner |
-|-------|--------|-------|
-| Build conversion submodule | ~2 weeks | Module dev |
-| Author SDC templates + styles | 4-20 hours per component | Themer |
-| Map fields + run convert | 2-4 hours per component | Build engineer |
-| QA / visual regression | Per-page basis | QA |
+- **1.5b — Per-component "Suggest" button** (~3 days)
 
-Total ~2-3 months end-to-end for a real customer, of which only
-the first 2 weeks is "build the tool." The rest is theme work
-that no tool can short-circuit.
+  *Built around a pluggable ComponentPropMapper registry, NOT a
+  hardcoded translation table.* Every customer site that's been on
+  Cohesion for any length of time has at least one custom form
+  element built to solve some specific need. A hardcoded table
+  makes those custom elements a "wait for upstream" blocker.
+  Plugins make them a 20-line extension in the customer's own
+  module.
 
-#### When to start
+  Naming: `ComponentPropMapper` is deliberately builder-agnostic.
+  v1 only ships Cohesion source plugins, but the same plugin point
+  serves future Layout Builder, Paragraphs, and Bricks walkers —
+  each contributes its own per-source-builder mappers without
+  collision (see `appliesTo` signature below). Uses Canvas's
+  `prop` vocabulary because the output is always a Canvas SDC
+  prop schema fragment regardless of source.
 
-Defer until the active client engagement is scoped. Run the
-inventory command (step 1) first on their site to produce real
-numbers — that's a 1-2 day investment that pays for itself by
-turning client scoping conversations from "depends" into "23
-components, here's the port order."
+  **`ComponentPropMapperInterface`** + `#[ComponentPropMapper]`
+  attribute. Each plugin declares which `(source_builder,
+  source_element_type)` pairs it handles and returns a suggested
+  Canvas SDC prop schema fragment. Plugin manager picks first-
+  applicable by priority — higher priority wins, so custom
+  mappers can override built-ins for site-specific interpretations.
+
+  Plugin contract:
+
+  ```php
+  interface ComponentPropMapperInterface {
+
+    /**
+     * Returns TRUE when this mapper handles the given source
+     * element type for a specific source builder.
+     *
+     * Source-builder-aware so a single plugin manager serves all
+     * supported builders. A Cohesion-specific mapper checks
+     * $sourceBuilder === 'cohesion'; a Paragraphs-specific one
+     * checks $sourceBuilder === 'paragraphs'. No collision; clean
+     * scoping.
+     */
+    public function appliesTo(string $sourceBuilder, string $sourceElementType): bool;
+
+    /**
+     * Returns the suggested Canvas SDC prop schema fragment.
+     *
+     * Output goes verbatim under `props.properties.<prop_name>`
+     * in the generated SDC schema.
+     *
+     * @param array<string, mixed> $sourceElement
+     *   The full source element record (label, defaults, options,
+     *   cardinality, type). Lets mappers produce richer
+     *   suggestions than a type-only lookup would.
+     *
+     * @return array<string, mixed>
+     */
+    public function suggestProp(array $sourceElement): array;
+
+  }
+  ```
+
+  Plugin sees the FULL source element (label, defaults, options,
+  cardinality), not just the type — lets mappers produce richer
+  suggestions like emitting a Canvas enum with the same options
+  when the source is a select with known choices.
+
+  Ships with built-in plugins covering Cohesion's common form
+  element types (one per row of the translation table below).
+  Each built-in is small (~20 lines) and has a unit test. Custom
+  modules ship additional plugins for site-specific types.
+
+  **Fallback for unmapped types**: when no plugin claims a
+  Cohesion form element type, the suggester emits
+  `{type: string, title: <label>, '#requires_review': true}` and
+  logs at notice level. Operator sees a flagged suggestion
+  rather than silent omission.
+
+  **Supporting pieces:**
+
+  - `CohesionComponentSchemaReader` parallel to the existing
+    Canvas one. Walks `cohesion_component.json_values` and emits
+    a normalized `(field_uuid, field_type, label, is_multi)` list
+    + `(dropzone_uuid, name)` list. Passes the full element record
+    to plugins so they can inspect labels / options / defaults.
+  - `MigrationMappingSuggester` service. Iterates source elements,
+    dispatches to plugin manager per type, assembles suggested
+    SDC schema YAML + pre-populated `field_mapping` /
+    `slot_mapping`.
+  - "Suggest mappings" button on the migration mapping form.
+    Click → run suggester for the selected source+target pair →
+    fill the textareas with `# AUTO:` line prefixes so operator
+    sees what's suggested vs operator-authored.
+
+  **Adjacent extension points worth noting but defer**:
+
+  - `CanvasPropConsumerInterface` — symmetric plugin point for
+    the Canvas TARGET side, for cases where the inference walks
+    an existing target Component to figure out what shape it
+    expects. Build when first customer needs it.
+  - `hook_canvas_migration_suggestion_alter()` — fires after all
+    plugins have run; lets a module post-process the whole
+    suggestion as a cross-cutting tweak ("all our headings
+    default to h2"). Hooks earn their place as alteration
+    points; plugins earn theirs as registration points.
+
+  **HTML attribute mapping** (~0.5 day extension, contract change):
+
+  Site Studio components support per-component HTML attribute
+  configuration (class, id, data-*, aria-*) that lands on the
+  rendered wrapper. Canvas's equivalent is opt-in by the SDC
+  author: a prop typed as `object` (or as Drupal's `Attribute`
+  type) that the SDC twig renders via
+  `{{ create_attribute(wrapper_attributes) }}`. Code Components
+  consume the same shape from the JS side.
+
+  To route it:
+
+  1. Add one optional field to `CanvasMigrationMappingInterface`:
+     `attribute_target: <prop_name>` (single string, NULL when no
+     attribute prop is declared on the target).
+  2. `InstanceConverter` detects Site Studio's `attributes`
+     config on the source instance and, when `attribute_target`
+     is set, writes the `{name: value}` map into the named target
+     prop. When unset, the attributes are added to
+     `InstanceConversionResult.droppedFields` with reason
+     `no_attribute_target_declared` so Phase 6.5's integrity
+     verifier records them.
+  3. `MigrationMappingSuggester` auto-detects an attributes-
+     shaped prop on the target SDC (heuristic: prop name matches
+     `attributes`/`wrapper_attributes`/`*_attributes` OR type is
+     declared as Drupal's Attribute) and pre-fills
+     `attribute_target` in the suggestion.
+
+  Honest line for the customer pitch: "if you want HTML attribute
+  fidelity, your SDC must declare an attributes prop — we'll point
+  you at exactly which components need one."
+
+  Worth pinning in an ADR (low confidence ~55% on whether to write
+  one — small contract extension, but it does change the mapping
+  shape).
+
+- **1.5c — Bulk bootstrap** (~2-3 days)
+  `drush content-graph:canvas-migrate:bootstrap` command. Walks
+  every Cohesion component referenced in the graph projection
+  (Phase 0's inventory already finds these), runs the per-
+  component suggester for each, and writes:
+   - Draft `CanvasMigrationMapping` configs (status=auto) for
+     each, linked to suggested target component ids
+   - Component scaffolds in one of two target flavors (see
+     `--target` flag below)
+   - A confidence-scored report: high (clear type match),
+     medium (operator review), low (Cohesion-specific type
+     requires decision — spacing tokens, icon pickers, etc.
+     pass through as raw strings; themer's SDC decides what to
+     do with them)
+
+  Output is a complete skeleton: every Canvas component scaffold
+  + every mapping. Themer/front-end dev focuses on the rendering
+  layer (Twig+CSS for SDC, JSX for Code Components). Operator
+  reviews and approves the auto-generated configs.
+
+  **`--target=sdc|code` flag (default: sdc).**
+
+  Same prop/slot inference for both targets — the difference is
+  the rendering layer the scaffolder writes:
+
+  - `--target=sdc` (default). For each Cohesion component, emits:
+    - `<theme>/components/<name>/<name>.component.yml` — SDC schema
+      with props (from ComponentPropMapper) and slots (from
+      dropzones)
+    - `<theme>/components/<name>/<name>.twig` — Twig skeleton
+      that destructures the props in a minimal placeholder
+      layout for the themer to iterate on
+    - Optional `<name>.css` stub
+  - `--target=code` (opt-in). For each Cohesion component, emits:
+    - `<module>/config/install/canvas.js_component.<name>.yml`
+      — js_component config entity carrying machineName, name,
+      props (same JSON-schema shape SDC uses — props are
+      portable between targets), slots, and `js.original`
+      containing a JSX skeleton (`.jsx`, no TypeScript for v1)
+    - The JSX skeleton destructures props/slots inside a single
+      `<div>` wrapper, with one `<div>` per prop/slot echoing the
+      value — no semantic HTML, no styling, no aria, nothing
+      opinionated. Front-end dev iterates from there.
+  - One root `README.md` at the output directory level
+    covers the whole batch — compile-on-import callout, target
+    explanation, and per-component listing. Not one README per
+    component.
+
+  **Why expose both targets:** some teams have front-end
+  specialists who prefer JSX/React over Twig — for them, Code
+  Components feel more native and frictionless. Same migration
+  pipeline, same prop inference; only the rendering technology
+  differs. SDC is the safe default because it has no build step
+  and is fully server-rendered; Code Components are best for
+  teams that already have a JS-first front-end practice.
+
+  **Confirmed by reading Canvas: Code Components ARE config
+  entities.** `js_component` config travels through standard
+  Drupal config sync (`drush cim`/`cdi`) just like any other
+  config. Exported keys: `machineName`, `name`, `props`,
+  `required`, `slots`, `js`, `css`, `dataDependencies`. The
+  scaffolder writes the YAML config to a module's
+  `config/install/` directory; on the target site,
+  `drush en <module>` (or `drush cim` after staging) makes the
+  Code Components show up in Canvas immediately. No build step
+  needed at import time — Canvas compiles the JSX on save and
+  caches the compiled output.
+
+  **What this is NOT:** a way to ship a pre-built JS bundle.
+  The scaffolder emits SOURCE (JSX in `js.original`); Canvas's
+  own toolchain compiles on save. If a customer needs a
+  pre-compiled artifact for security review, that's a separate
+  follow-up. For migration scaffolding purposes, source-only
+  output is the right primitive.
+
+  **Cross-target migration paths**: an SDC and a Code Component
+  with identical prop names are interchangeable from the
+  mapping registry's perspective (both produce the same
+  `component_id` → prop shape). A team can start with SDC and
+  later swap to Code Components without re-authoring mappings,
+  or vice versa.
+
+**Field-type translation table** (used by 1.5b + 1.5c):
+
+| Cohesion form element | Suggested Canvas prop |
+|---|---|
+| Text input | `{type: string, title: <label>}` |
+| Textarea / WYSIWYG | `{type: string, title: <label>}` (themer adds `format: html` if appropriate) |
+| Number | `{type: number, title: <label>}` |
+| Checkbox / toggle | `{type: boolean, title: <label>}` |
+| Select with options | `{type: string, enum: [...], title: <label>}` |
+| Media picker | `{$ref: json-schema-definitions://canvas.module/image, title: <label>}` |
+| Link | `{$ref: json-schema-definitions://canvas.module/link, title: <label>}` |
+| Entity reference (node/term) | `{$ref: ..., title: <label>}` (target_type hint from source) |
+| Color picker | `{type: string, title: <label>}` (hex passes through) |
+| Cohesion-specific (spacing tokens, icons, responsive) | `{type: string, title: <label>}` — value passes through; themer decides |
+| Dropzone | Slot at same name (or operator-edited slot name) |
+
+**The bigger pitch this unlocks:**
+
+> Run our bootstrap command. We generate every Canvas Component
+> scaffold and every mapping config from your current Site Studio
+> data. Your themer focuses on Twig + CSS — nothing else. We
+> verify per-page that 100% of your content data made it across.
+
+That's the customer-facing value prop when 1.5c lands. Reduces
+the engagement from "5-month manual rebuild" to "5-week tool-
+driven migration with theming refinement."
+
+**Phase 2 — Field-level converter** (~4-5 days)
+
+- `InstanceConverter` — model[uuid] map → Canvas inputs JSON via mapping
+- `ReferenceValueTranslator` — four Cohesion reference shapes →
+  Canvas's `{target_uuid, target_entity_type}` shape
+- Field-type sanity checks (multi-value cardinality, required props,
+  missing mappings)
+- Unit tests with fixture data; no Canvas runtime needed
+
+**Phase 3 — Tree converter** (~3 days)
+
+- `TreeConverter` — Site Studio's nested canvas tree → Canvas's
+  flat component_tree with parent_uuid + slot
+- Component version lookup (read target's
+  `versioned_properties.active.id` for each component_id)
+- Mapping-miss modes: skip / placeholder / error
+
+**Phase 4 — Reference + componentContent bridging** (~2.5-3 days)
+
+Branches on the mapping's `component_content_target_strategy`:
+- `inline` — dereference + copy data into host's component_tree
+- `pattern` — write a Canvas Pattern config entity, reference from host
+- `canvas_page` — write a separate canvas_page, reference from host
+
+Plus: drop `cohesion_custom_style` / `cohesion_template` references
+with logged warnings (theme work, not data work).
+
+**Phase 5 — Bulk runner** (~2 days)
+
+`drush content-graph:cohesion-convert`:
+- `--dry-run` — print plan, write nothing
+- `--limit=N` — process N layouts
+- `--mode=side-by-side|in-place` (default side-by-side)
+- `--unmapped=skip|placeholder|error`
+- Per-page progress + outcome reporting
+
+**Phase 6 — Verification** (~1-2 days)
+
+`drush content-graph:cohesion-convert-verify`:
+- Every component_id resolves to an existing Canvas Component config
+- Every component_version matches the target's active version
+- Every input prop name is declared in target's `prop_field_definitions`
+- Every target_uuid resolves to a real entity on this site
+- Reuses existing `CanvasComponentVersionPreflight` +
+  `CohesionComponentPreflight` infrastructure
+
+**Phase 6.5 — Integrity verification (NEW — central to the contract)** (~2 days)
+
+`ContentIntegrityVerifier` service computes per-page integrity score
+after each conversion. Compares source cohesion_layout vs target
+canvas_page along three dimensions:
+
+- **Instance-count match**: source instance_count == target component_tree_item_count
+- **Reference-set equality**: source reference_uuids set == target reference_uuids set
+- **Scalar-value match per mapped field**: every source field value
+  is reachable in target inputs
+
+Per-page outcomes:
+- `100%` (clean — pass)
+- `99%` etc (one or more operator-acknowledged drops — pass with note)
+- `FAIL` (mismatch — page marked needs-review, conversion incomplete)
+
+The tool **refuses to mark a conversion "complete"** until every
+page is either 100% or operator-acknowledged. This is the auditable
+proof of the data-integrity contract — customer can hand the per-page
+integrity log to auditors.
+
+**Phase 7 — Documentation** (~1 day)
+
+- Customer-facing pitch (data portability, not visual fidelity)
+- Operator runbook (configure mappings → run inventory → run convert →
+  run verify → run integrity verifier → cut over)
+- Themer guide (the SDC contract: read this data shape, freedom on
+  visual rendering)
+- Risk catalogue: lossy field types, custom_style drops, componentContent
+  strategy choices
+
+**Phase 8 — Replatform integration** (~2-3 days)
+
+The canvas_migration submodule and content_graph's existing package
+export/import compose into a complete **clean-replatform pipeline**.
+Convert legacy → Canvas on the source site; export the
+freshly-minted canvas_page entities; install destination on a NEW
+Drupal site with zero legacy module debt. Two tools, one pipeline,
+two independent receipts (per-page integrity score + package
+checksum).
+
+The pieces that make this real already exist independently — Phase 5
+delivers `migrate:import cohesion_to_canvas`; Phase 6.5 delivers the
+integrity verifier; `content_graph_canvas`'s `CanvasPageProvider`
++ `ComponentTreeFieldRehydrator` already serialize and rehydrate
+canvas_page entities for portable transport. Phase 8 ties them
+together with three small pieces of glue:
+
+1. **Replatform gate — integrity-verifier-blocked exports**
+
+   Add a `content_graph` package-builder hook that consults the
+   canvas_migration_run table when canvas_page entities are about to
+   ship. If any source page has an unacknowledged integrity drop, the
+   export refuses with a structured error:
+
+   > "5 canvas_pages have integrity-FAIL; resolve with
+   >  `canvas-migrate:acknowledge <uuid>` or pass `--allow-unverified`
+   >  to override."
+
+   Same auditable-contract logic as Phase 6.5, extended to the
+   transport boundary. Operator can't accidentally ship an
+   unverified page off the source site.
+
+2. **Replatform orchestration command**
+
+   A single drush command bundles the steps so the operator runs ONE
+   command instead of three:
+
+   ```
+   drush canvas-migrate:replatform-export \
+     --output /path/to/package.zip \
+     [--skip-verify] [--allow-unverified] [--with-config]
+   ```
+
+   Steps:
+   - Runs Phase 6.5 integrity verification across all converted
+     canvas_pages (unless `--skip-verify`)
+   - Walks canvas_page entities as the seed entity type into the
+     existing package builder
+   - Pulls in referenced media, files, and (with `--with-config`)
+     the SDC Component config entities the canvas_pages depend on
+   - Emits one bundled `.zip` with checksum
+
+   Output: a single replatform-package.zip ready to ship to the
+   destination.
+
+3. **Destination-side documentation + test**
+
+   The clean install procedure on the new site:
+   - Install Drupal + Canvas + content_graph (no Cohesion, no Site
+     Studio, no migration submodule needed)
+   - Optionally `drush cim` to deploy the SDC Component config
+     (if `--with-config` was used at export, this is bundled in
+     the package; otherwise deploy separately)
+   - `drush content-graph:import /path/to/package.zip` via existing
+     content_graph import workflow
+   - canvas_page entities land with full integrity
+
+   End-to-end kernel test: fixture cohesion_layout → migrate →
+   verify → export package → spin up a second Drupal kernel (no
+   Cohesion installed) → import package → assert canvas_page
+   contents match the original source structure.
+
+**What this is NOT**: a new conversion tool. The conversion
+(Phase 5) and verifier (Phase 6.5) and exporter
+(`CanvasPageProvider`) do the actual work — Phase 8 is the wiring
+that turns "three tools" into "one auditable pipeline."
+
+**Customer-facing framing**:
+
+> Two-stage migration with auditable hand-offs. Stage 1
+> (canvas_migration) proves 100% data fidelity at conversion.
+> Stage 2 (content_graph package) proves 100% transport integrity
+> via package checksums. Destination site starts clean — no
+> legacy modules, no dead dependencies, no Cohesion to maintain.
+> Auditable contract end-to-end.
+
+**Why this matters strategically**: changes the product
+positioning from "we converted your pages" (in-place tool) to "we
+replatformed your site cleanly with proof at every boundary"
+(pipeline). Replatform is a bigger budget conversation than
+conversion, and the destination-is-clean property is a material
+benefit for compliance, security review, and long-term
+maintenance cost.
+
+**Dependencies**:
+
+- Phase 5 (canvas_migration run records — exist after Phase 5)
+- Phase 6.5 (integrity verifier — Phase 8 reads its findings)
+- Existing `CanvasPageProvider` + `ComponentTreeFieldRehydrator`
+  (done, on `feat/canvas` branch)
+- Existing content_graph package builder + content_graph import
+  workflow (done)
+
+#### Effort summary
+
+| Phase | Effort | Blockers |
+|---|---|---|
+| 0. Inventory | 1-2 days | None — ships now |
+| 1. Foundations | 3 days | None |
+| 2. Field converter | 4-5 days | Phase 1 |
+| 3. Tree converter | 3 days | Phases 1, 2 |
+| 4. References + componentContent | 2.5-3 days | Phases 2, 3 |
+| 5. Bulk runner | 2 days | Phase 3 |
+| 6. Verification | 1-2 days | Phase 5 |
+| 6.5. Integrity verifier | 2 days | Phase 6 |
+| 7. Documentation | 1 day | Whole thing |
+| 8. Replatform integration | 2-3 days | Phases 5, 6.5 + existing CanvasPageProvider |
+| **Total tooling** | **~21-25 days (~4-5 weeks focused)** | |
+
+Plus per-component theme work (4-20 hours per component, customer's
+themer, scales with library size — but bounded by data-portability
+framing).
+
+#### Open decisions left for customer engagement
+
+- **Side-by-side vs in-place conversion**: side-by-side default
+  (new canvas_page next to source, A/B compare, cutover when satisfied).
+  in-place available as a flag.
+- **componentContent strategy default per type**: `inline` is the
+  recommended default; operator overrides per-type to `pattern` or
+  `canvas_page` based on customer's actual reuse patterns.
+
+#### Customer pitch
+
+> Site Studio → Canvas data migration. We extract every component
+> instance, every field value, every reference from your Site Studio
+> content and write equivalent canvas_page entities. Visual rebuild
+> is your themer's call — they write SDC components that read the
+> migrated data. We verify per-page that 100% of the data made it
+> across, and we refuse to mark any conversion "complete" without
+> operator sign-off on any explicit drops.
+
+Honest, defensible, bounded contract. Distinguishes the tractable
+(data) from the manual (theme).
+
+#### Risks I'd flag explicitly to the customer
+
+1. **Field-type fidelity is lossy.** Cohesion's spacing tokens, icon
+   pickers, responsive values pass through as strings; the SDC
+   component does what it wants with them. Lossless data-wise,
+   semantically lossy.
+2. **componentContent strategy default matters.** `inline` is safe
+   for one-time migrations; `pattern` preserves reusability but
+   commits to Canvas's config-vs-content boundary; `canvas_page`
+   preserves editor-side editability but creates many pages.
+3. **Multi-value cardinality mismatches** in field mappings are
+   tool-detectable and logged; operator decides whether to truncate,
+   re-map, or fail.
+4. **Custom_style + template references drop with warning.** Theme
+   work, not data work. Customer's themer rebuilds via SDC libraries.
+
+#### Recommended starting point
+
+**Build Phase 0 (inventory) first, standalone.** 1-2 days. Runs
+against the customer's existing site immediately, no Canvas dependency.
+Lets the engagement scoping conversation start with real numbers:
+"you have 27 active components, 5 account for 70% of usage, here's
+the port order."
+
+**Then Phases 1-7 as a single branch over the following ~4 weeks.**
+Build with the customer's actual component list. Themer ports one
+representative SDC component pair early to validate the converter
+end-to-end against real Canvas data. Iterate from there.
 
 ---
 
