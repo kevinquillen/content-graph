@@ -55,12 +55,27 @@ detectable failures rather than silent successes.
 ### 3. Zip bomb mitigations enforced before extraction
 
 The package validator (Phase 2 pre-apply step) caps:
-- Max decompressed size: 2 GB (config-overridable)
-- Max file count: 50,000 entries
-- Max compression ratio: 1000:1 (refused, not even logged as warning)
+- Max total decompressed size: 2 GiB (config: `package_max_total_bytes`)
+- Max per-entry decompressed size: 2 GiB (config: `package_max_entry_bytes`,
+  stays below the pre-ZIP64 4 GiB single-entry ceiling)
+- Max file count: 50,000 entries (config: `package_max_file_count`)
+- Max compression ratio: 1000:1 (config: `package_max_compression_ratio`,
+  refused, not even logged as warning)
+
+All four are config-overridable via `drush config:set content_graph.async <key> <value>`.
+Values ≤ 0 fall back to the `DEFAULT_*` constants in `PackageValidator`.
 
 Stream-decompress per-entry; never extract the full zip to disk in
 one shot. Validator runs before any apply work.
+
+> **Revision history (2026-06-05).** Reconciled with implementation
+> after Codex review: prior wording said "2 GB" without specifying
+> total vs per-entry. The implementation had drifted to 5 GiB total /
+> 2 GiB per-entry undocumented. Aligned both ends to 2 GiB / 2 GiB
+> and added the two missing config keys. Operators on the prior
+> default get a stricter total cap and should test against their
+> typical package sizes; raise `package_max_total_bytes` if needed
+> and document the deviation in the deployment notes.
 
 ### 4. Path traversal prevention on package contents
 

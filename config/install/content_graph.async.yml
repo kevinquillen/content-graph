@@ -55,3 +55,15 @@ package_max_file_count: 50000
 # 5-20x; the 1000:1 cap blocks pathological inputs without
 # affecting any legitimate package.
 package_max_compression_ratio: 1000
+
+# Maximum total uncompressed package size across all entries.
+# Matches ADR 0002 §"Pipeline boundary" — 2 GiB. Operators can
+# raise this for genuinely large migrations, but exceeding 2 GiB
+# usually indicates an opportunity to split via `cgxp --chunk-size=N`
+# rather than ship a single oversized archive. 2 GiB = 2 * 1024^3.
+package_max_total_bytes: 2147483648
+
+# Maximum single-entry uncompressed size. Stay below the pre-ZIP64
+# 4 GiB single-entry limit so archives stay readable in legacy
+# tools. 2 GiB = 2 * 1024^3.
+package_max_entry_bytes: 2147483648

@@ -34,9 +34,14 @@ final readonly class PackageValidator implements PackageValidatorInterface {
   private const SUPPORTED_SCHEMA_VERSION = PackageManifestBuilderInterface::SCHEMA;
 
   /**
-   * Maximum total uncompressed package size in bytes (default 5 GiB).
+   * Maximum total uncompressed package size in bytes (default 2 GiB).
+   *
+   * Matches ADR 0002's stated commitment. The previous 5 GiB default
+   * was an undocumented drift; aligning to the ADR keeps the
+   * security posture predictable and gives operators a stable
+   * baseline they can document against.
    */
-  public const DEFAULT_MAX_TOTAL_BYTES = 5 * 1024 * 1024 * 1024;
+  public const DEFAULT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 
   /**
    * Maximum single-entry uncompressed size in bytes (default 2 GiB).
@@ -98,10 +103,19 @@ final readonly class PackageValidator implements PackageValidatorInterface {
   /**
    * Service factory that reads cap values from content_graph.async config.
    *
-   * Lets operators tune `package_max_file_count` and
-   * `package_max_compression_ratio` via `drush config:set` without
-   * editing service definitions. Tests can still instantiate the
-   * validator directly with explicit caps for targeted scenarios.
+   * All four caps are config-overridable via `drush config:set`:
+   *
+   *   - package_max_file_count
+   *   - package_max_compression_ratio
+   *   - package_max_total_bytes
+   *   - package_max_entry_bytes
+   *
+   * Empty / non-positive config values fall back to the DEFAULT_*
+   * constants — that's the documented contract per
+   * `content_graph.async.yml` install defaults.
+   *
+   * Tests can still instantiate the validator directly with explicit
+   * caps for targeted scenarios; the constructor is unchanged.
    */
   public static function fromConfig(
     PackageChecksumInterface $checksum,
@@ -110,10 +124,12 @@ final readonly class PackageValidator implements PackageValidatorInterface {
     $config = $configFactory->get('content_graph.async');
     $maxFileCount = (int) $config->get('package_max_file_count');
     $maxCompressionRatio = (int) $config->get('package_max_compression_ratio');
+    $maxTotalBytes = (int) $config->get('package_max_total_bytes');
+    $maxEntryBytes = (int) $config->get('package_max_entry_bytes');
     return new self(
       checksum: $checksum,
-      maxTotalBytes: self::DEFAULT_MAX_TOTAL_BYTES,
-      maxEntryBytes: self::DEFAULT_MAX_ENTRY_BYTES,
+      maxTotalBytes: $maxTotalBytes > 0 ? $maxTotalBytes : self::DEFAULT_MAX_TOTAL_BYTES,
+      maxEntryBytes: $maxEntryBytes > 0 ? $maxEntryBytes : self::DEFAULT_MAX_ENTRY_BYTES,
       maxFileCount: $maxFileCount > 0 ? $maxFileCount : self::DEFAULT_MAX_FILE_COUNT,
       maxCompressionRatio: $maxCompressionRatio > 0 ? $maxCompressionRatio : self::DEFAULT_MAX_COMPRESSION_RATIO,
     );
