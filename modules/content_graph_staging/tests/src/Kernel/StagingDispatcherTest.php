@@ -451,6 +451,105 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
+   * Plaintext HTTP destinations are refused at dispatch time even if
+   * config sync (or direct YAML edits) bypassed the form's validator.
+   * Mirrors the form-level rejection so an attacker editing config
+   * out-of-band can't sneak Basic Auth + content closures onto the
+   * wire in cleartext.
+   */
+  public function testPlaintextHttpDestinationIsRefusedAtDispatch(): void {
+    // Save directly via the entity API to simulate config sync —
+    // the form's validateForm() never runs in this path.
+    StagingDestination::create([
+      'id' => 'staging_plain',
+      'label' => 'Plain HTTP',
+      'base_url' => 'http://prod.example.com',
+      'auth_username' => 'editor',
+      'key_id' => 'stg_pwd',
+      'insecure_allowed' => FALSE,
+    ])->save();
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/Plaintext http:\/\/ destinations require/');
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_plain',
+    );
+  }
+
+  /**
+   * Even with `insecure_allowed=TRUE`, a non-local plaintext host
+   * is refused. The flag only lifts TLS for local-dev environments
+   * where TLS isn't possible — it never permits cleartext to a
+   * public host.
+   */
+  public function testInsecureFlagDoesNotPermitPublicHttpHost(): void {
+    StagingDestination::create([
+      'id' => 'staging_public_insecure',
+      'label' => 'Public Insecure',
+      'base_url' => 'http://prod.example.com',
+      'auth_username' => 'editor',
+      'key_id' => 'stg_pwd',
+      'insecure_allowed' => TRUE,
+    ])->save();
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/only permitted for local-development hosts/');
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_public_insecure',
+    );
+  }
+
+  /**
+   * Local-dev plaintext (e.g. `http://content-graph.ddev.site`) is
+   * permitted when the flag is set — that's the legitimate use case.
+   */
+  public function testLocalDevPlaintextIsPermittedWithInsecureFlag(): void {
+    StagingDestination::create([
+      'id' => 'staging_local',
+      'label' => 'Local DDEV',
+      'base_url' => 'http://content-graph.ddev.site',
+      'auth_username' => 'editor',
+      'key_id' => 'stg_pwd',
+      'insecure_allowed' => TRUE,
+    ])->save();
+
+    $this->stubRemoteClient()->setNextResponse([
+      'job_uuid' => 'job-local',
+      'status_token' => 't',
+      'status_url' => 'u',
+    ]);
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_local',
+    );
+    $this->assertTrue($result->isSuccess());
+  }
+
+  /**
+   * Preview applies the same transport policy as dispatch — would
+   * leak the same Basic Auth creds on plaintext otherwise.
+   */
+  public function testPreviewAlsoRefusesPlaintextHttp(): void {
+    StagingDestination::create([
+      'id' => 'staging_plain_preview',
+      'label' => 'Plain Preview',
+      'base_url' => 'http://prod.example.com',
+      'auth_username' => 'editor',
+      'key_id' => 'stg_pwd',
+    ])->save();
+
+    $this->expectException(\InvalidArgumentException::class);
+    $this->expectExceptionMessageMatches('/Preview denied for destination/');
+    $this->container->get(StagingDispatcherInterface::class)->preview(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_plain_preview',
+    );
+  }
+
+  /**
    * Source-side defense in depth: `DispatchLog::record` strips HTML
    * tags from the note before storage so the column never holds
    * markup. Mirrors `AsyncImportController::sanitizeNote` on the
