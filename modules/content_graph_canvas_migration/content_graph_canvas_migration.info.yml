@@ -1,6 +1,16 @@
 name: Content Graph Canvas Migration
 type: module
 description: |
+  ⚠️ EXPERIMENTAL. The Site Studio (Cohesion) → Canvas migration
+  runner has not been validated end-to-end on a real customer site
+  yet. The scaffolder portion is more stable (it just reads source
+  configs and emits files); the migration runner that rewrites
+  cohesion_layout component trees into canvas_page entities depends
+  on the destination Canvas schema staying compatible across
+  versions, and the per-page integrity verifier has limited
+  coverage. Use on a non-prod copy and verify output before
+  trusting it.
+
   Page-builder → Drupal Canvas migration tooling. Two complementary
   workflows, each usable independently:
 
@@ -21,6 +31,7 @@ description: |
   supports Layout Builder, Paragraphs, and Bricks as later
   additions without schema changes.
 package: Content
+lifecycle: experimental
 # Drupal Canvas requires 11+; the scaffolder works on any 10.2+ but
 # pinning to 11+ keeps the dep matrix consistent with sibling
 # submodules. Loosen if a real customer case forces it.
