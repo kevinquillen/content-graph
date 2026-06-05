@@ -51,12 +51,14 @@ final class CanvasScaffoldCommands extends DrushCommands {
    * @usage drush canvas-scaffold:component --output-dir=/tmp/scaffold
    *   Generate SDC scaffolds for every cohesion_component into /tmp/scaffold.
    * @usage drush canvas-scaffold:component --target=code --output-dir=/tmp/jsx
-   *   Generate Code Component (JSX) scaffolds.
+   *   Generate Code Component (JSX) scaffolds. EXPERIMENTAL — Canvas's
+   *   code-editor / SWC compile / Redux state pipeline has more moving
+   *   parts than SDC; the SDC target is the supported default.
    * @usage drush canvas-scaffold:component --component=cpt_image --output-dir=/tmp/scaffold
    *   Generate just one component scaffold.
    */
   #[CLI\Command(name: 'canvas-scaffold:component', aliases: ['cgcs'])]
-  #[CLI\Option(name: 'target', description: 'Scaffold flavor: sdc (default) | code.')]
+  #[CLI\Option(name: 'target', description: 'Scaffold flavor: `sdc` (default, supported) | `code` (EXPERIMENTAL — Code Components / JSX).')]
   #[CLI\Option(name: 'output-dir', description: 'Directory to write scaffold files into. Required.')]
   #[CLI\Option(name: 'component', description: 'Cohesion component id to scaffold (default: all).')]
   #[CLI\Option(name: 'strip-prefix', description: 'Cohesion prefix to strip from generated component names. Default `cpt_`. Pass empty (--strip-prefix=) to keep the original ids verbatim.')]
@@ -73,6 +75,16 @@ final class CanvasScaffoldCommands extends DrushCommands {
     if (!in_array($target, ['sdc', 'code'], TRUE)) {
       $this->io()->error(sprintf('Unknown --target=%s. Use sdc or code.', $target));
       return DrushCommands::EXIT_FAILURE;
+    }
+
+    if ($target === 'code') {
+      $this->io()->warning(
+        "Target `code` (Code Components / JSX) is EXPERIMENTAL.\n"
+        . "Canvas's code-editor pipeline involves SWC compilation, Redux state, and prop-key re-serialization "
+        . "(`camelCase(title)`) that the scaffolder has to anticipate exactly. Expect to hand-fix output more "
+        . "often than with SDC. SDC is the supported default — use `--target=sdc` (or omit `--target`) unless "
+        . "you genuinely need React component composition."
+      );
     }
 
     if (!is_dir($outputDir) && !mkdir($outputDir, 0775, TRUE) && !is_dir($outputDir)) {
@@ -160,6 +172,15 @@ final class CanvasScaffoldCommands extends DrushCommands {
     $lines[] = '';
     $lines[] = sprintf('Generated %d component scaffolds (target: `%s`).', count($components), $target);
     $lines[] = '';
+    if ($target === 'code') {
+      $lines[] = '> ⚠️ **Experimental target.** Code Component (JSX) output goes through Canvas\'s';
+      $lines[] = '> code-editor → SWC compile → Redux state pipeline; the scaffolder has to anticipate';
+      $lines[] = '> Canvas\'s `camelCase(title)` prop-key convention exactly, and the runtime depends on';
+      $lines[] = '> compile-on-save populating `js.compiled`. Expect more hand-fixing than the SDC target.';
+      $lines[] = '> SDC is the supported default — use `--target=sdc` (or omit `--target`) unless you need';
+      $lines[] = '> React component composition (`<FormattedText>`, imports from `@/lib/*`, etc.).';
+      $lines[] = '';
+    }
     $lines[] = '## What this is';
     $lines[] = '';
     $lines[] = 'Canvas-installable component scaffolds generated from Cohesion component';
