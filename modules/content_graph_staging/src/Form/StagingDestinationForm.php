@@ -80,9 +80,9 @@ final class StagingDestinationForm extends EntityForm {
 
     $form['insecure_allowed'] = [
       '#type' => 'checkbox',
-      '#title' => $this->t('Allow insecure transport (HTTP + relaxed TLS)'),
+      '#title' => $this->t('Allow local plaintext HTTP'),
       '#default_value' => $entity->isInsecureAllowed(),
-      '#description' => $this->t('Permits plaintext <code>http://</code> for the base URL and skips TLS verification. Only valid for local hosts (<code>localhost</code>, <code>127.0.0.1</code>, <code>*.test</code>, etc.); HTTPS is required for any other destination regardless of this flag. ADR 0002 §7 documents the security consequences.'),
+      '#description' => $this->t('Permits plaintext <code>http://</code> for the base URL when the host matches a local-dev pattern (<code>localhost</code>, <code>127.0.0.1</code>, <code>*.test</code>, <code>*.ddev.site</code>, etc.). HTTPS is required for any non-local destination regardless of this flag — TLS verification is always strict; this flag does not relax it. ADR 0002 §7 documents the security consequences.'),
     ];
 
     $form['protected'] = [

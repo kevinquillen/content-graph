@@ -445,9 +445,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $warnings = array_filter(
       $captured->records,
       static fn (array $r): bool => $r['level'] === 'warning'
-        && str_contains((string) $r['message'], 'Insecure dispatch'),
+        && str_contains((string) $r['message'], 'Permissive transport'),
     );
-    $this->assertNotEmpty($warnings, 'Expected an Insecure dispatch warning to be logged.');
+    $this->assertNotEmpty($warnings, 'Expected a Permissive transport warning to be logged.');
   }
 
   /**

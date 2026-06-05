@@ -65,9 +65,11 @@ Each destination holds:
   secret is NEVER stored in config; only the reference travels via
   config-sync.
 - `timeout_seconds` — per-push HTTP timeout (default 600).
-- `insecure_allowed` — boolean opt-in to skipped TLS verify; only
-  for trusted local environments. ADR 0002 §7 documents the
-  consequences.
+- `insecure_allowed` — boolean opt-in permitting plaintext
+  `http://` for local-development hosts only (`localhost`,
+  `127.0.0.1`, `*.test`, `*.ddev.site`, etc.). TLS verification is
+  always strict regardless of this flag — it does not relax
+  certificate validation. ADR 0002 §7 documents the consequences.
 
 ### Setting up the Key
 

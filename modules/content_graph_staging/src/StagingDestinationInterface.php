@@ -48,11 +48,22 @@ interface StagingDestinationInterface extends ConfigEntityInterface {
   public function getTimeoutSeconds(): int;
 
   /**
-   * Whether the destination accepts insecure HTTP / skipped TLS verify.
+   * Whether the destination accepts plaintext HTTP for local-dev hosts.
    *
-   * Defaults to FALSE. Setting TRUE is an operator decision documented
-   * in ADR 0002 §7; the dispatcher passes through to Guzzle which
-   * still emits a warning into the dispatch log.
+   * Defaults to FALSE. Setting TRUE permits `http://` URLs *only* when
+   * the host matches `TransportPolicy`'s local-dev allow-list
+   * (`localhost`, `127.0.0.1`, `*.test`, `*.ddev.site`, etc.);
+   * non-local hosts are still required to use HTTPS regardless.
+   *
+   * **TLS verification is always strict.** Setting this flag does
+   * NOT relax certificate validation — Guzzle's default
+   * `verify: true` is in effect for every outbound request. If
+   * self-signed-HTTPS support is ever needed, it's a separate
+   * deliberate implementation, not a side effect of this flag.
+   *
+   * The dispatcher logs a warning at every dispatch when this is
+   * set so the persistent presence of a permissive-transport config
+   * stays visible in dblog.
    */
   public function isInsecureAllowed(): bool;
 

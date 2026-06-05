@@ -95,7 +95,12 @@ final class StagingDestination extends ConfigEntityBase implements StagingDestin
   protected int $timeout_seconds = 600;
 
   /**
-   * Whether to allow insecure TLS / plain HTTP.
+   * Whether to allow plaintext HTTP for local-dev hosts only.
+   *
+   * TLS verification is always strict regardless of this flag — see
+   * `StagingDestinationInterface::isInsecureAllowed()` for the full
+   * policy. The name is retained for back-compat with existing
+   * destination configs.
    */
   protected bool $insecure_allowed = FALSE;
 

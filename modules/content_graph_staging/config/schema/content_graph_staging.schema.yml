@@ -39,7 +39,7 @@ content_graph_staging.destination.*:
       label: 'Push timeout (seconds)'
     insecure_allowed:
       type: boolean
-      label: 'Allow insecure TLS'
+      label: 'Allow local plaintext HTTP'
     protected:
       type: boolean
       label: 'Requires protected-destinations permission'

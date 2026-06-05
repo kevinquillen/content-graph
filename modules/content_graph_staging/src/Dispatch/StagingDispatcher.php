@@ -118,12 +118,18 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       ));
     }
 
-    // Loud-log every dispatch to an insecure destination so operators
-    // notice the persistent presence of an insecure config in the
-    // log feed. Goes to dblog at warning level.
+    // Loud-log every dispatch to a permissive-transport destination
+    // so operators notice the persistent presence of the config in
+    // the log feed. Goes to dblog at warning level.
+    //
+    // The flag only relaxes the scheme gate (plaintext `http://` to
+    // local-dev hosts); TLS verification stays strict. The previous
+    // log copy claimed "traffic may travel without TLS verification"
+    // — that was misleading because the HTTP client never disables
+    // verify. Wording corrected after the 2026-06-05 Codex re-review.
     if ($destination->isInsecureAllowed()) {
       $this->logger->warning(
-        'Insecure dispatch: destination %dest is configured with insecure_allowed=TRUE. Traffic may travel without TLS verification.',
+        'Permissive transport: destination %dest is configured with insecure_allowed=TRUE. Plaintext http:// is accepted for local-dev hosts on this destination.',
         ['%dest' => $destinationId],
       );
     }
