@@ -56,7 +56,11 @@ content_graph.inventory:
 content_graph.import_upload_delete:
   path: '/admin/config/content-graph/uploads/{fid}/delete'
   defaults:
-    _controller: '\Drupal\content_graph\Controller\ImportUploadDashboardController::deleteUpload'
+    # Confirm form (Drupal core ConfirmFormBase) — GET renders the
+    # confirmation, POST + form-token deletes. Replaces the prior
+    # _controller route which mutated state on GET without CSRF
+    # protection (Codex finding #3).
+    _form: '\Drupal\content_graph\Form\ImportUploadDeleteConfirmForm'
     _title: 'Delete upload'
   requirements:
     _permission: 'apply content graph imports'
