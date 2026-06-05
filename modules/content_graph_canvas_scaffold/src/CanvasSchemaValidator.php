@@ -300,6 +300,32 @@ final readonly class CanvasSchemaValidator {
       }
     }
 
+    // Canvas's JavaScriptComponent::checkPropMetaEnumKeys() rejects
+    // any prop whose `enum` contains values without a matching
+    // `meta:enum` entry. The whole code component then fails
+    // checkRequirements() and gets silently filtered out of
+    // Canvas's library palette — and props on that component fall
+    // back to plain inputs in the editor (e.g. WYSIWYG-marked
+    // props lose CKEditor). Catching this here lets tests fail
+    // loudly instead of waiting for runtime symptoms.
+    if (isset($schema['enum'], $schema['meta:enum'])
+      && is_array($schema['enum'])
+      && is_array($schema['meta:enum'])
+    ) {
+      $expected = array_map(
+        static fn (mixed $v): string => str_replace('.', '_', (string) $v),
+        $schema['enum'],
+      );
+      $missing = array_diff($expected, array_map('strval', array_keys($schema['meta:enum'])));
+      if ($missing !== []) {
+        $errors[] = sprintf(
+          '%s: enum values without matching meta:enum keys: `%s`. Canvas\'s checkPropMetaEnumKeys() will reject the component and exclude it from the library palette. Drop these values from `enum` (they likely violate Drupal config map-key rules — empty strings, dots, leading-digit-with-letter).',
+          $path,
+          implode(', ', $missing),
+        );
+      }
+    }
+
     // URL-format examples can't be `#` (Canvas rejects on validation).
     if (
       isset($schema['format'])

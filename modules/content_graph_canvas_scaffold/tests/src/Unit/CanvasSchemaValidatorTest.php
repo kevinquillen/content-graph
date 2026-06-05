@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Drupal\Tests\content_graph_canvas_scaffold\Unit;
 
 use Drupal\content_graph_canvas_scaffold\CanvasSchemaValidator;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * Validator that codifies Canvas's known schema acceptance rules.
@@ -209,6 +211,30 @@ final class CanvasSchemaValidatorTest extends TestCase {
     $this->assertSame([], $errors);
   }
 
+  /**
+   * Regression: real Rich Text component scaffolded with `''` in
+   * enum but no `''` in meta:enum. Canvas silently rejected the
+   * component → fell out of library palette → CKE never appeared.
+   * Validator should catch this before it ships.
+   */
+  public function testRejectsEnumValueMissingFromMetaEnum(): void {
+    $errors = $this->validator->validate($this->sdcWithProp('spacing', [
+      'type' => 'string',
+      'enum' => ['', 'large', 'small'],
+      'meta:enum' => ['large' => 'Large', 'small' => 'Small'],
+    ]), 'sdc');
+    $this->assertContainsString('enum values without matching meta:enum keys', $errors);
+  }
+
+  public function testAcceptsCompletelyAlignedEnumAndMetaEnum(): void {
+    $errors = $this->validator->validate($this->sdcWithProp('spacing', [
+      'type' => 'string',
+      'enum' => ['large', 'small'],
+      'meta:enum' => ['large' => 'Large', 'small' => 'Small'],
+    ]), 'sdc');
+    $this->assertSame([], $errors);
+  }
+
   public function testAcceptsIdentifierStyleMetaEnumKeys(): void {
     $errors = $this->validator->validate($this->sdcWithProp('size', [
       'type' => 'string',
@@ -277,6 +303,112 @@ final class CanvasSchemaValidatorTest extends TestCase {
       'examples' => ['/'],
     ]), 'sdc');
     $this->assertSame([], $errors);
+  }
+
+  // ------------------------------------------------------------
+  // Permissive treatment of optional SDC metadata keys.
+  //
+  // The validator only checks what Canvas actually enforces.
+  // SDC-level decoration like `group:`, `description:`,
+  // `libraryOverrides:`, `replaces:`, and forward-compat `x-*`
+  // keys are passed through silently — verified by these tests.
+  // ------------------------------------------------------------
+
+  public function testAcceptsGroupKey(): void {
+    $errors = $this->validator->validate([
+      '$schema' => 'X',
+      'name' => 'X',
+      'group' => 'Hero',
+      'props' => ['type' => 'object', 'properties' => [], 'additionalProperties' => FALSE],
+    ], 'sdc');
+    $this->assertSame([], $errors);
+  }
+
+  public function testAcceptsDescriptionKey(): void {
+    $errors = $this->validator->validate([
+      '$schema' => 'X',
+      'name' => 'X',
+      'description' => 'A component for showing hero content.',
+      'props' => ['type' => 'object', 'properties' => [], 'additionalProperties' => FALSE],
+    ], 'sdc');
+    $this->assertSame([], $errors);
+  }
+
+  public function testAcceptsLibraryOverridesKey(): void {
+    $errors = $this->validator->validate([
+      '$schema' => 'X',
+      'name' => 'X',
+      'libraryOverrides' => [
+        'dependencies' => ['core/drupal'],
+      ],
+      'props' => ['type' => 'object', 'properties' => [], 'additionalProperties' => FALSE],
+    ], 'sdc');
+    $this->assertSame([], $errors);
+  }
+
+  public function testAcceptsReplacesKey(): void {
+    $errors = $this->validator->validate([
+      '$schema' => 'X',
+      'name' => 'X',
+      'replaces' => 'other_theme:hero',
+      'props' => ['type' => 'object', 'properties' => [], 'additionalProperties' => FALSE],
+    ], 'sdc');
+    $this->assertSame([], $errors);
+  }
+
+  public function testAcceptsUnknownXPrefixedKeys(): void {
+    // Forward-compat: Canvas may add new `x-*` keys; the validator
+    // shouldn't reject ones it doesn't know.
+    $errors = $this->validator->validate($this->sdcWithProp('field', [
+      'type' => 'string',
+      'x-future-canvas-hint' => 'something',
+      'x-canvas-version' => '2.0',
+    ]), 'sdc');
+    $this->assertSame([], $errors);
+  }
+
+  public function testAcceptsPropLevelGroupAndDescription(): void {
+    $errors = $this->validator->validate($this->sdcWithProp('heading', [
+      'type' => 'string',
+      'title' => 'Heading',
+      'description' => 'The card heading.',
+    ]), 'sdc');
+    $this->assertSame([], $errors);
+  }
+
+  // ------------------------------------------------------------
+  // Cross-validation against Canvas's own canvas_test_sdc corpus.
+  //
+  // Each fixture below is a real SDC component shipped with
+  // Canvas's test module. If validating any of them produces
+  // errors, our rules are stricter than Canvas's — either fix
+  // the rule or document the deviation in the corpus README.
+  // ------------------------------------------------------------
+
+  /**
+   * @return iterable<string, array{0: string}>
+   */
+  public static function canvasTestSdcFixtures(): iterable {
+    $dir = __DIR__ . '/../../fixtures/canvas_sdc_reference';
+    foreach (glob($dir . '/*.component.yml') ?: [] as $path) {
+      yield basename($path) => [$path];
+    }
+  }
+
+  #[DataProvider('canvasTestSdcFixtures')]
+  public function testCanvasTestSdcFixturePassesValidation(string $path): void {
+    /** @var array<string, mixed> $schema */
+    $schema = Yaml::parseFile($path);
+    $errors = $this->validator->validate($schema, 'sdc');
+    $this->assertSame(
+      [],
+      $errors,
+      sprintf(
+        "Canvas's own SDC fixture `%s` should validate clean — if errors appear, our rules are stricter than Canvas itself.\nErrors:\n  - %s",
+        basename($path),
+        implode("\n  - ", $errors),
+      ),
+    );
   }
 
   /**
