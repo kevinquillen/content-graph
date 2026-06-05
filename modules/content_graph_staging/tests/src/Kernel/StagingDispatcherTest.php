@@ -451,6 +451,33 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
+   * Source-side defense in depth: `DispatchLog::record` strips HTML
+   * tags from the note before storage so the column never holds
+   * markup. Mirrors `AsyncImportController::sanitizeNote` on the
+   * receiver. Admin render paths rely on Drupal's auto-escape today;
+   * the strip ensures any future render-path change can't introduce
+   * XSS through stored notes.
+   */
+  public function testDispatchLogStripsHtmlFromNote(): void {
+    $this->stubRemoteClient()->setNextResponse([
+      'job_uuid' => 'job-note',
+      'status_token' => 't',
+      'status_url' => 'u',
+    ]);
+
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+      'click <script>alert(1)</script> here',
+    );
+
+    $rows = $this->dispatchLog()->recent(5);
+    $this->assertCount(1, $rows);
+    $this->assertSame('click alert(1) here', $rows[0]['note']);
+    $this->assertStringNotContainsString('<script>', (string) $rows[0]['note']);
+  }
+
+  /**
    * `scrubMessage` should redact credentials in any scheme://user:pass@host
    * form, leave plain URLs alone, and handle multiple credential URLs
    * within a single message.

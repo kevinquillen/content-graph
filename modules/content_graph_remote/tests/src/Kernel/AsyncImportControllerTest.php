@@ -287,15 +287,82 @@ final class AsyncImportControllerTest extends KernelTestBase {
    * operator_uuid.
    */
   public function testOperatorUuidIsAuditOnlyNotAuthorization(): void {
-    $response = $this->controller->receive($this->buildPostRequest(operatorUuid: 'claimed-as-someone-else'));
+    // The value is recorded verbatim for audit but never gates
+    // authorization. A real UUID is used because the controller now
+    // enforces shape on the audit field (see
+    // testInvalidOperatorUuidIsRejected); the security point —
+    // received_by_uid is the authoritative principal — is unchanged.
+    $claimedUuid = '00000000-0000-4000-8000-000000000001';
+    $response = $this->controller->receive($this->buildPostRequest(operatorUuid: $claimedUuid));
     $payload = json_decode($response->getContent(), TRUE);
     $job = $this->store->load($payload['job_uuid']);
-    $this->assertSame('claimed-as-someone-else', $job->operatorUuid, 'operator_uuid recorded for audit.');
+    $this->assertSame($claimedUuid, $job->operatorUuid, 'operator_uuid recorded for audit.');
     // The current user in kernel tests is anonymous (uid=0); the
     // controller correctly stored received_by_uid=NULL rather than
     // trusting the client-supplied operator_uuid as the authorization
     // principal.
-    $this->assertNotSame('claimed-as-someone-else', (string) $job->receivedByUid);
+    $this->assertNotSame($claimedUuid, (string) $job->receivedByUid);
+  }
+
+  /**
+   * `operator_uuid` is audit data that lands in the admin import-jobs
+   * table. Drupal's `#type: table` auto-escapes cell content today,
+   * but defense in depth: the receiver rejects non-UUID values at the
+   * boundary so a future render-path change to `#markup` /
+   * `#allowed_tags` can't introduce XSS through this field.
+   */
+  public function testInvalidOperatorUuidIsRejected(): void {
+    $response = $this->controller->receive(
+      $this->buildPostRequest(operatorUuid: '<script>alert(1)</script>'),
+    );
+    $this->assertSame(400, $response->getStatusCode());
+    $payload = json_decode($response->getContent(), TRUE);
+    $this->assertSame('invalid_operator_uuid', $payload['error']);
+  }
+
+  /**
+   * Empty / absent `operator_uuid` is legitimate — the field is
+   * optional. Receiver must accept omission without complaint.
+   */
+  public function testEmptyOperatorUuidIsAcceptedAsNull(): void {
+    // No operator_uuid in the multipart at all.
+    $response = $this->controller->receive($this->buildPostRequest());
+    $this->assertSame(202, $response->getStatusCode());
+    $payload = json_decode($response->getContent(), TRUE);
+    $job = $this->store->load($payload['job_uuid']);
+    $this->assertNull($job->operatorUuid);
+  }
+
+  /**
+   * HTML-bearing notes are stripped on receive; the stored value is
+   * plain text. Output paths (admin table, status payload) today
+   * rely on Drupal's auto-escape, but the storage invariant
+   * guarantees no tags survive the boundary regardless of where the
+   * value is rendered.
+   */
+  public function testNoteIsStrippedOfHtml(): void {
+    $response = $this->controller->receive(
+      $this->buildPostRequest(note: 'click <script>alert(1)</script> here'),
+    );
+    $this->assertSame(202, $response->getStatusCode());
+    $payload = json_decode($response->getContent(), TRUE);
+    $job = $this->store->load($payload['job_uuid']);
+    $this->assertSame('click alert(1) here', $job->note);
+  }
+
+  /**
+   * A note that's all-tags after stripping reduces to `NULL` rather
+   * than persisting an empty string — keeps the column semantics
+   * "either content or absent."
+   */
+  public function testNoteThatIsOnlyTagsBecomesNull(): void {
+    $response = $this->controller->receive(
+      $this->buildPostRequest(note: '<b></b><i></i>'),
+    );
+    $this->assertSame(202, $response->getStatusCode());
+    $payload = json_decode($response->getContent(), TRUE);
+    $job = $this->store->load($payload['job_uuid']);
+    $this->assertNull($job->note);
   }
 
   /**
@@ -309,6 +376,7 @@ final class AsyncImportControllerTest extends KernelTestBase {
     ?string $packageSha256 = NULL,
     ?string $requestId = NULL,
     ?string $operatorUuid = NULL,
+    ?string $note = NULL,
   ): Request {
     $timestamp ??= time();
     $packageSha256 ??= hash_file('sha256', $this->tempZipPath);
@@ -321,6 +389,9 @@ final class AsyncImportControllerTest extends KernelTestBase {
     }
     if ($operatorUuid !== NULL) {
       $params['operator_uuid'] = $operatorUuid;
+    }
+    if ($note !== NULL) {
+      $params['note'] = $note;
     }
     // Symfony's test UploadedFile constructor takes a real path and
     // emulates the upload by moving it. We pass test=TRUE so PHP's
