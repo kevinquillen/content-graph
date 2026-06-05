@@ -77,9 +77,10 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
     $required = [];
     $slots = [];
     $notes = [];
+    $propKeys = $this->resolvePropKeys($component);
 
     foreach ($component->fields as $field) {
-      $propName = $field->sanitizedPropName();
+      $propName = $propKeys[$field->cohesionFieldUuid];
       $translation = $this->translator->translate($field, PropTranslatorInterface::TARGET_CODE);
       $props[$propName] = $translation->schema;
       if ($field->required) {
@@ -101,12 +102,13 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
       ];
     }
 
-    // Top-level key layout merges Haven's
-    // canvas.js_component.global_css.yml shape (block_override:
-    // null) with Canvas's test fixture shapes (dataDependencies:
-    // [] as empty list when empty). Empty maps via stdClass so
-    // required / props / slots render as `{  }` not `[  ]` on
-    // empty input — matches Haven's normalized output.
+    // Top-level key layout matches Canvas's
+    // canvas.js_component.hero.yml reference fixture:
+    //   - `dependencies` / `props` / `slots` / `dataDependencies` =
+    //     empty map `{  }` (schema types are mapping)
+    //   - `required` = sequence; omit the key when empty rather
+    //     than emitting `{  }` (which violates the sequence type).
+    //   - `block_override: null` — null literal, per fixture.
     $config = [
       'langcode' => 'en',
       'status' => TRUE,
@@ -114,19 +116,21 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
       'machineName' => $component->targetMachineName,
       'name' => $component->label,
       'block_override' => NULL,
-      'required' => $required === [] ? new \stdClass() : $required,
-      'props' => $props === [] ? new \stdClass() : $props,
-      'slots' => $slots === [] ? new \stdClass() : $slots,
-      'js' => [
-        'original' => $this->buildJsx($component),
-        'compiled' => '',
-      ],
-      'css' => [
-        'original' => '',
-        'compiled' => '',
-      ],
-      'dataDependencies' => [],
     ];
+    if ($required !== []) {
+      $config['required'] = $required;
+    }
+    $config['props'] = $props === [] ? new \stdClass() : $props;
+    $config['slots'] = $slots === [] ? new \stdClass() : $slots;
+    $config['js'] = [
+      'original' => $this->buildJsx($component, $propKeys),
+      'compiled' => '',
+    ];
+    $config['css'] = [
+      'original' => '',
+      'compiled' => '',
+    ];
+    $config['dataDependencies'] = new \stdClass();
 
     $banner = $this->banner($component);
     $yaml = Yaml::dump($config, 8, 2, Yaml::DUMP_MULTI_LINE_LITERAL_BLOCK | Yaml::DUMP_OBJECT_AS_MAP);
@@ -134,21 +138,67 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
   }
 
   /**
+   * Resolves the prop key for every field, handling collisions when
+   * two Cohesion fields produce the same camelCased title (e.g. two
+   * fields both titled "Select"). First occurrence wins the bare
+   * key; subsequent ones get `2`, `3`, ... appended.
+   *
+   * Indexed by `cohesionFieldUuid` so the emitter and JSX builder
+   * agree on which physical field gets which key.
+   *
+   * @return array<string, string>
+   *   Map of cohesionFieldUuid → resolved prop key.
+   */
+  private function resolvePropKeys(NormalizedComponent $component): array {
+    $keys = [];
+    $used = [];
+    foreach ($component->fields as $field) {
+      $base = $field->codeComponentPropKey();
+      $name = $base;
+      $suffix = 2;
+      while (isset($used[$name])) {
+        $name = $base . $suffix;
+        $suffix++;
+      }
+      $used[$name] = TRUE;
+      $keys[$field->cohesionFieldUuid] = $name;
+    }
+    return $keys;
+  }
+
+  /**
    * Barebones JSX markup per ADR-0005.
    *
    * Destructured props inside a single <div> wrapper, one inner
-   * <div> per prop / slot, no styling, no semantic HTML, no
-   * defensive logic. Object props (image, link) will render as
-   * `[object Object]` until the front-end dev replaces the
-   * placeholder with field-aware markup — expected for barebones.
+   * <div> per prop / slot. Props with `contentMediaType: text/html`
+   * are wrapped in `<FormattedText>` — matches Canvas's own
+   * canvas.js_component.hero.yml reference fixture. Without the
+   * wrapper, React escapes the HTML string and the prop appears to
+   * have no output (or shows the literal markup as text).
+   *
+   * @param array<string, string> $propKeys
+   *   Map of cohesionFieldUuid → resolved prop key (from
+   *   `resolvePropKeys()`). Same keys appear in both the destructure
+   *   and the body so the JSX is consistent with the schema.
    */
-  private function buildJsx(NormalizedComponent $component): string {
+  private function buildJsx(NormalizedComponent $component, array $propKeys): string {
     $componentName = $this->jsxComponentName($component->targetMachineName);
-    $allNames = array_merge(
-      array_map(static fn (NormalizedField $f): string => $f->sanitizedPropName(), $component->fields),
-      array_map(static fn (NormalizedSlot $s): string => $s->machineName, $component->slots),
-    );
-    $destructured = $allNames === [] ? '' : ' ' . implode(', ', $allNames) . ' ';
+    $hasFormattedText = FALSE;
+    foreach ($component->fields as $field) {
+      if ($this->fieldNeedsFormattedText($field)) {
+        $hasFormattedText = TRUE;
+        break;
+      }
+    }
+
+    $destructureParts = [];
+    foreach ($component->fields as $field) {
+      $destructureParts[] = $propKeys[$field->cohesionFieldUuid];
+    }
+    foreach ($component->slots as $slot) {
+      $destructureParts[] = $slot->machineName;
+    }
+    $destructured = $destructureParts === [] ? '' : ' ' . implode(', ', $destructureParts) . ' ';
 
     $lines = [];
     $lines[] = sprintf('// Generated from Cohesion component "%s" (id: %s).', $component->label, $component->cohesionComponentId);
@@ -159,11 +209,21 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
     $lines[] = '// after importing the config on the destination site, open this';
     $lines[] = '// component once in the Canvas code editor to populate js.compiled.';
     $lines[] = '';
+    if ($hasFormattedText) {
+      $lines[] = "import FormattedText from '@/lib/FormattedText';";
+      $lines[] = '';
+    }
     $lines[] = sprintf('const %s = ({%s}) => {', $componentName, $destructured);
     $lines[] = '  return (';
     $lines[] = '    <div>';
     foreach ($component->fields as $field) {
-      $lines[] = sprintf('      <div>{%s}</div>', $field->sanitizedPropName());
+      $propKey = $propKeys[$field->cohesionFieldUuid];
+      if ($this->fieldNeedsFormattedText($field)) {
+        $lines[] = sprintf('      <div><FormattedText>{%s}</FormattedText></div>', $propKey);
+      }
+      else {
+        $lines[] = sprintf('      <div>{%s}</div>', $propKey);
+      }
     }
     foreach ($component->slots as $slot) {
       $lines[] = sprintf('      <div>{%s}</div>', $slot->machineName);
@@ -174,6 +234,19 @@ final readonly class CodeComponentScaffoldEmitter implements ScaffoldEmitterInte
     $lines[] = '';
     $lines[] = sprintf('export default %s;', $componentName);
     return implode("\n", $lines) . "\n";
+  }
+
+  /**
+   * Whether a field's translated schema is text/html → JSX needs
+   * `<FormattedText>` wrapping or React will render escaped HTML.
+   *
+   * Mirrors PropTranslator's wysiwygProp() — `form-wysiwyg` (and
+   * future text/html-emitting uids) get HTML-rendering treatment.
+   * Checking the form-field uid here rather than re-running the
+   * translator keeps the JSX builder side-effect-free.
+   */
+  private function fieldNeedsFormattedText(NormalizedField $field): bool {
+    return $field->formFieldUid === 'form-wysiwyg';
   }
 
   private function jsxComponentName(string $machineName): string {

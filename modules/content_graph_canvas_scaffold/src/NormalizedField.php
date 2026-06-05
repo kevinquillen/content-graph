@@ -44,14 +44,59 @@ final readonly class NormalizedField {
   }
 
   /**
-   * Returns a sanitized prop name suitable for SDC / JSX.
-   *
-   * Replaces hyphens with underscores. SDC props are typically
-   * snake_case; the JSON-schema-ish prop name also has to be a
-   * valid identifier when used as a destructured JSX variable.
+   * Prop key used in SDC `.component.yml` output. SDC convention is
+   * snake_case (verified across canvas_test_sdc fixtures:
+   * `text_limited`, `relative_link_limited`, `list_int_limited`,
+   * etc.). Derives from the operator-defined Cohesion machine name;
+   * hyphens become underscores so the name is a valid JS identifier
+   * when destructured by an SDC consumer.
    */
   public function sanitizedPropName(): string {
     return str_replace('-', '_', $this->machineName);
+  }
+
+  /**
+   * Prop key used in Code Component (`canvas.js_component.*`) output.
+   * MUST be `camelCase($this->title)` — that's what Canvas's editor
+   * uses when re-serializing a saved code component
+   * (`ui/src/features/code-editor/utils/utils.ts:20`,
+   * `getPropMachineName(name) => camelCase(name)`).
+   *
+   * If we emit a different key, the first time an operator opens the
+   * component in Canvas's code editor and saves, Canvas re-keys
+   * everything to `camelCase(title)` — but the JSX still references
+   * the original key, so prop values never flow through. The fix is
+   * to pre-emit the camelCased title as the key so Canvas's
+   * re-serialize is idempotent.
+   *
+   * Falls back to `sanitizedPropName()` (snake_case machine name)
+   * only when the title is empty or sanitizes to empty.
+   */
+  public function codeComponentPropKey(): string {
+    $camel = self::camelCase($this->title);
+    return $camel !== '' ? $camel : $this->sanitizedPropName();
+  }
+
+  /**
+   * Mirrors lodash `camelCase()` — splits on non-alphanumeric
+   * boundaries and inter-case transitions, lowercases the first
+   * group, capitalizes subsequent groups. Examples:
+   *   "WYSIWYG"           → "wysiwyg"
+   *   "Spacing options"   → "spacingOptions"
+   *   "Rich Text Field"   → "richTextField"
+   *   "form-video-embed"  → "formVideoEmbed"
+   */
+  private static function camelCase(string $input): string {
+    $normalized = preg_replace('/([a-z])([A-Z])/', '$1 $2', $input) ?? $input;
+    $normalized = preg_replace('/[^a-zA-Z0-9]+/', ' ', $normalized) ?? '';
+    $normalized = trim($normalized);
+    if ($normalized === '') {
+      return '';
+    }
+    $words = preg_split('/\s+/', $normalized) ?: [];
+    $first = strtolower((string) array_shift($words));
+    $rest = array_map(static fn (string $w): string => ucfirst(strtolower($w)), $words);
+    return $first . implode('', $rest);
   }
 
 }

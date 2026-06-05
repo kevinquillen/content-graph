@@ -171,9 +171,14 @@ final class EmitterTest extends TestCase {
    *   (sequence)
    */
   /**
-   * Combined Haven + Canvas-test-fixture shape verification:
-   * block_override present, dependencies/required/props as `{  }`
-   * maps when empty, dataDependencies present as empty list `[  ]`.
+   * Empty-component shape matches canvas.js_component.hero.yml:
+   * - `block_override: null` literal
+   * - `dependencies` / `props` / `slots` / `dataDependencies` =
+   *   empty map `{  }` (these keys are schema type `mapping`)
+   * - `required` is OMITTED when empty (the canvas.schema.yml types
+   *   it as `sequence`; emitting `required: {  }` would be a
+   *   schema-type violation — silently rejected during validation,
+   *   which excluded the component from Canvas's library palette).
    */
   public function testCodeComponentEmptyComponentMatchesReferenceShape(): void {
     $component = $this->sampleComponent('empty', 'Empty', [], []);
@@ -184,7 +189,7 @@ final class EmitterTest extends TestCase {
     $this->assertStringContainsString('block_override: null', $yaml);
     $this->assertStringContainsString('dataDependencies: {  }', $yaml);
     $this->assertStringContainsString('dependencies: {  }', $yaml);
-    $this->assertStringContainsString('required: {  }', $yaml);
+    $this->assertStringNotContainsString('required:', $yaml);
     $this->assertStringContainsString('props: {  }', $yaml);
   }
 
@@ -351,19 +356,135 @@ final class EmitterTest extends TestCase {
     ];
   }
 
-  public function testSanitizationConvertsHyphenatedMachineNamesForJsx(): void {
+  /**
+   * Code Component prop keys are camelCased from the title — matches
+   * Canvas's `getPropMachineName(name) => camelCase(name)`
+   * (`ui/src/features/code-editor/utils/utils.ts:20`). Without this,
+   * the first save in Canvas's code editor re-keys everything to
+   * camelCase(title), breaking the JSX which referenced the
+   * original key.
+   *
+   * Note that SDC output (`SdcScaffoldEmitter`) still uses
+   * snake_case via `sanitizedPropName()` — verified against the
+   * canvas_test_sdc reference corpus (`text_limited`,
+   * `relative_link_limited`, etc.).
+   */
+  public function testCodeComponentPropKeysAreCamelCasedFromTitle(): void {
     $component = $this->sampleComponent('image', 'Image', [
       ['form-select', 'image-size', 'Image size', FALSE],
-      ['form-input', 'alt-tag', 'Alt', FALSE],
+      ['form-input', 'alt-tag', 'Alt tag', FALSE],
+      ['form-wysiwyg', 'body_field', 'WYSIWYG', FALSE],
     ], []);
 
     (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
 
     $parsed = Yaml::parseFile($this->outputDir . '/config/install/canvas.js_component.image.yml');
-    $this->assertArrayHasKey('image_size', $parsed['props']);
-    $this->assertArrayHasKey('alt_tag', $parsed['props']);
-    $this->assertStringContainsString('{ image_size, alt_tag }', $parsed['js']['original']);
-    $this->assertStringContainsString('{image_size}', $parsed['js']['original']);
+    $this->assertArrayHasKey('imageSize', $parsed['props']);
+    $this->assertArrayHasKey('altTag', $parsed['props']);
+    $this->assertArrayHasKey('wysiwyg', $parsed['props']);
+    $this->assertStringContainsString('{ imageSize, altTag, wysiwyg }', $parsed['js']['original']);
+    $this->assertStringContainsString('<FormattedText>{wysiwyg}</FormattedText>', $parsed['js']['original']);
+    $this->assertStringContainsString("import FormattedText from '@/lib/FormattedText';", $parsed['js']['original']);
+  }
+
+  /**
+   * Regression: real-world Rich Text component (`cpt_rich_text`)
+   * with a WYSIWYG field and two form-selects whose first option
+   * is the empty-string "no selection" placeholder. The original
+   * emitter kept `''` in `enum` but couldn't add it to `meta:enum`
+   * (empty string isn't a valid Drupal config map key) — Canvas's
+   * checkPropMetaEnumKeys() then silently rejected the whole
+   * component, dropping it from the library palette and falling
+   * back to plain inputs for all props (including the WYSIWYG one,
+   * which lost its CKEditor).
+   *
+   * Verifies the fix produces output that:
+   *   - has no empty string in either `enum` or `meta:enum`
+   *   - omits `required:` rather than emitting `{  }`
+   *   - keys props by camelCase(title) so Canvas's resave is
+   *     idempotent (`wysiwyg`, `spacingOptions`, `select`)
+   *   - wraps the WYSIWYG prop in `<FormattedText>` so HTML
+   *     content actually renders in the JSX preview
+   */
+  public function testRichTextComponentMatchesCorrectedShape(): void {
+    $wysiwygField = new NormalizedField(
+      cohesionFieldUuid: 'fld-text',
+      machineName: 'text',
+      title: 'WYSIWYG',
+      formFieldUid: 'form-wysiwyg',
+      modelType: NULL,
+      settings: [],
+      required: FALSE,
+      translate: FALSE,
+      defaultValue: NULL,
+      requiresReview: FALSE,
+    );
+    $spacingField = new NormalizedField(
+      cohesionFieldUuid: 'fld-spacing',
+      machineName: 'spacing_options',
+      title: 'Spacing options',
+      formFieldUid: 'form-select',
+      modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => 'None', 'value' => ''],
+          ['label' => 'Padding top bottom large', 'value' => 'coh-style-padding-top-bottom-large'],
+          ['label' => 'Padding top bottom small', 'value' => 'coh-style-padding-top-bottom-small'],
+        ],
+      ],
+      required: FALSE,
+      translate: FALSE,
+      defaultValue: NULL,
+      requiresReview: FALSE,
+    );
+    $colorField = new NormalizedField(
+      cohesionFieldUuid: 'fld-select',
+      machineName: 'select',
+      title: 'Select',
+      formFieldUid: 'form-select',
+      modelType: NULL,
+      settings: [
+        'options' => [
+          ['label' => 'Default', 'value' => ''],
+          ['label' => 'White text', 'value' => 'coh-style-text-color-dark-background'],
+        ],
+      ],
+      required: FALSE,
+      translate: FALSE,
+      defaultValue: NULL,
+      requiresReview: FALSE,
+    );
+    $component = new NormalizedComponent(
+      cohesionComponentId: 'cpt_rich_text',
+      cohesionUuid: 'comp-rich-text',
+      label: 'Rich Text',
+      targetMachineName: 'cg_rich_text',
+      fields: [$wysiwygField, $spacingField, $colorField],
+      slots: [],
+    );
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/config/install/canvas.js_component.cg_rich_text.yml');
+
+    $this->assertSame(['wysiwyg', 'spacingOptions', 'select'], array_keys($parsed['props']));
+
+    $this->assertNotContains('', $parsed['props']['spacingOptions']['enum']);
+    $this->assertCount(2, $parsed['props']['spacingOptions']['enum']);
+    $this->assertArrayNotHasKey('', $parsed['props']['spacingOptions']['meta:enum']);
+
+    $this->assertNotContains('', $parsed['props']['select']['enum']);
+    $this->assertCount(1, $parsed['props']['select']['enum']);
+
+    $this->assertArrayNotHasKey('required', $parsed);
+
+    $this->assertStringContainsString("import FormattedText from '@/lib/FormattedText';", $parsed['js']['original']);
+    $this->assertStringContainsString('<FormattedText>{wysiwyg}</FormattedText>', $parsed['js']['original']);
+    $this->assertStringContainsString('{ wysiwyg, spacingOptions, select }', $parsed['js']['original']);
+
+    $errors = (new \Drupal\content_graph_canvas_scaffold\CanvasSchemaValidator())
+      ->validate($parsed, 'code');
+    $this->assertSame([], $errors, 'Validator should accept the emitted Rich Text component clean: ' . implode('; ', $errors));
   }
 
   /**
