@@ -2,6 +2,10 @@ view content graph:
   title: 'View content graph'
   description: 'View graph dependency previews for indexed content.'
 
+write layout position cache:
+  title: 'Persist content graph layout positions'
+  description: 'Allows the graph preview JS to write x/y positions back to the layout cache so subsequent loads paint instantly. Separated from "View content graph" so a read-only role does not silently gain a write endpoint.'
+
 administer content graph:
   title: 'Administer content graph'
   description: 'Administer content graph indexing and previews.'

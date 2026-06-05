@@ -359,6 +359,31 @@
    * the graph view. The hash is the closure's content_hash digest,
    * so any entity mutation invalidates the cache for free.
    */
+  // Cached CSRF token for the layout-cache write endpoint. Drupal
+  // issues a single token per session; we fetch it once on first
+  // need and reuse for subsequent PUTs within the same page load.
+  // Cleared on fetch failure so the next attempt re-issues.
+  let csrfTokenPromise = null;
+
+  function getCsrfToken(basePath) {
+    if (csrfTokenPromise === null) {
+      csrfTokenPromise = fetch(`${basePath}session/token`, {
+        credentials: 'same-origin',
+      })
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error(`token fetch HTTP ${response.status}`);
+          }
+          return response.text();
+        })
+        .catch((err) => {
+          csrfTokenPromise = null;
+          throw err;
+        });
+    }
+    return csrfTokenPromise;
+  }
+
   function persistLayoutPositions(cy, hash, state) {
     const positions = {};
     cy.nodes().forEach((node) => {
@@ -370,12 +395,21 @@
     // ring around the parent.
     state.cachedPositions = positions;
     const basePath = (drupalSettings.path && drupalSettings.path.baseUrl) || '/';
-    fetch(`${basePath}admin/content/content-graph/layout-cache/${encodeURIComponent(hash)}`, {
-      method: 'PUT',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(positions),
-    }).catch(() => { /* best-effort cache; non-fatal */ });
+
+    // The PUT route requires `_csrf_token`; Drupal's CsrfAccessCheck
+    // looks for ?token=<value> in the query string. Without this the
+    // write returns 403 even with the correct session cookie.
+    getCsrfToken(basePath)
+      .then((token) => {
+        const url = `${basePath}admin/content/content-graph/layout-cache/${encodeURIComponent(hash)}?token=${encodeURIComponent(token)}`;
+        return fetch(url, {
+          method: 'PUT',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(positions),
+        });
+      })
+      .catch(() => { /* best-effort cache; non-fatal */ });
   }
 
   /**

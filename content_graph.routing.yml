@@ -126,7 +126,14 @@ content_graph.layout_cache_write:
   defaults:
     _controller: '\Drupal\content_graph\Controller\LayoutPositionCacheController::write'
   requirements:
-    _permission: 'view content graph'
+    # Dedicated cache-write permission, not the read-only "view"
+    # permission a read-only role would have (Codex finding #4).
+    _permission: 'write layout position cache'
+    # State-changing endpoint reachable by AJAX — CSRF protection
+    # is mandatory. Drupal's CsrfAccessCheck looks for `?token=`
+    # in the URL; the JS client requests one from /session/token
+    # and appends it.
+    _csrf_token: 'TRUE'
     hash: '[0-9a-f]{64}'
   methods: [PUT]
   options:
