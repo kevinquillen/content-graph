@@ -41,6 +41,32 @@ final class AsyncImportControllerTest extends KernelTestBase {
 
   private string $tempZipPath;
 
+  private string $privateRealDir = '';
+
+  /**
+   * {@inheritdoc}
+   *
+   * Set `file_private_path` here (after bootKernel initializes
+   * Settings, before module install runs) so the private:// stream
+   * wrapper is registered the first time FileSystem services touch
+   * it. The original setUp()-body placement landed the setting too
+   * late and triggered "Unable to find the wrapper 'private'"
+   * warnings from internal is_dir() / is_writable() calls.
+   *
+   * sys_get_temp_dir() rather than $this->siteDirectory: the
+   * controller calls UploadedFile::move() + ZipArchive operations
+   * which can't read vfs:// paths. Real disk keeps the receive +
+   * apply round-trip exercisable. Cleanup happens in tearDown().
+   */
+  protected function setUpFilesystem(): void {
+    parent::setUpFilesystem();
+    $this->privateRealDir = sys_get_temp_dir() . '/cg-async-private-' . bin2hex(random_bytes(6));
+    if (!is_dir($this->privateRealDir)) {
+      mkdir($this->privateRealDir, 0775, TRUE);
+    }
+    $this->setSetting('file_private_path', $this->privateRealDir);
+  }
+
   /**
    * {@inheritdoc}
    */
@@ -56,10 +82,6 @@ final class AsyncImportControllerTest extends KernelTestBase {
       'content_graph_import_job',
     ]);
     $this->installEntitySchema('user');
-    $this->setSetting('file_private_path', $this->siteDirectory . '/private');
-    if (!is_dir($this->siteDirectory . '/private')) {
-      mkdir($this->siteDirectory . '/private', 0775, TRUE);
-    }
     $this->store = $this->container->get(ImportJobStoreInterface::class);
     $this->controller = AsyncImportController::create($this->container);
 
@@ -79,6 +101,14 @@ final class AsyncImportControllerTest extends KernelTestBase {
   protected function tearDown(): void {
     if (file_exists($this->tempZipPath)) {
       @unlink($this->tempZipPath);
+    }
+    if ($this->privateRealDir !== '' && is_dir($this->privateRealDir)) {
+      foreach (glob($this->privateRealDir . '/*') ?: [] as $f) {
+        if (is_file($f)) {
+          @unlink($f);
+        }
+      }
+      @rmdir($this->privateRealDir);
     }
     parent::tearDown();
   }

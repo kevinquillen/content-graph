@@ -19,8 +19,9 @@ use PHPUnit\Framework\TestCase;
  *    is a recognized local-development pattern.
  *  - HTTP to a public host fails even with the flag set.
  *  - Non-HTTP(S) schemes fail.
- *  - Empty / unparseable URLs are tolerated (delegated to the form's
- *    URL validator + dispatcher's incomplete-destination check).
+ *  - Empty, unparseable, and scheme/host-incomplete URLs all fail —
+ *    the policy is the backstop for config-sync paths that bypass
+ *    the form's URL validator, so it must not delegate.
  */
 #[Group('content_graph_staging')]
 final class TransportPolicyTest extends TestCase {
