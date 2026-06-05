@@ -349,6 +349,298 @@ final class PackageValidatorTest extends KernelTestBase {
   }
 
   /**
+   * `assets.json` URIs that name absolute filesystem paths are
+   * rejected — even with the validator bypassed, the applier would
+   * happily write to `/tmp/...` or `/var/www/...`. This is the
+   * primary fix for Codex finding #1: assets.json was untrusted
+   * input until this commit.
+   */
+  public function testAssetManifestRejectsAbsoluteFilesystemPath(): void {
+    $path = $this->buildPackage();
+    try {
+      $this->injectAsset($path, uri: '/tmp/payload.txt');
+      $result = $this->validatePackage($path);
+      $this->assertFalse($result['valid']);
+      $this->assertNotEmpty(
+        array_filter(
+          $result['errors'],
+          static fn (string $e): bool => str_contains($e, 'unsafe destination URI'),
+        ),
+        'Expected an unsafe-destination-URI error for /tmp/payload.txt. Got: ' . implode(' | ', $result['errors']),
+      );
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * Traversal sequences inside an allowed stream wrapper are rejected.
+   */
+  public function testAssetManifestRejectsTraversalInsideWrapper(): void {
+    $path = $this->buildPackage();
+    try {
+      $this->injectAsset($path, uri: 'private://../../escape.txt');
+      $result = $this->validatePackage($path);
+      $this->assertFalse($result['valid']);
+      $this->assertNotEmpty(
+        array_filter(
+          $result['errors'],
+          static fn (string $e): bool => str_contains($e, 'unsafe destination URI'),
+        ),
+      );
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * `php://` and other dangerous PHP stream wrappers are rejected.
+   */
+  public function testAssetManifestRejectsPhpStreamWrapper(): void {
+    $path = $this->buildPackage();
+    try {
+      $this->injectAsset($path, uri: 'php://filter/convert.base64-encode/resource=/etc/passwd');
+      $result = $this->validatePackage($path);
+      $this->assertFalse($result['valid']);
+      $this->assertNotEmpty(
+        array_filter(
+          $result['errors'],
+          static fn (string $e): bool => str_contains($e, 'unsafe destination URI'),
+        ),
+      );
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * `file://` URLs are rejected — they're not Drupal stream wrappers,
+   * just an HTTP-shaped path to arbitrary local filesystem.
+   */
+  public function testAssetManifestRejectsFileScheme(): void {
+    $path = $this->buildPackage();
+    try {
+      $this->injectAsset($path, uri: 'file:///etc/passwd');
+      $result = $this->validatePackage($path);
+      $this->assertFalse($result['valid']);
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * `temporary://` is *not* in the asset allow-list — durable file
+   * entities don't belong in a wrapper that gets garbage-collected.
+   */
+  public function testAssetManifestRejectsTemporaryScheme(): void {
+    $path = $this->buildPackage();
+    try {
+      $this->injectAsset($path, uri: 'temporary://foo.txt');
+      $result = $this->validatePackage($path);
+      $this->assertFalse($result['valid']);
+      $this->assertNotEmpty(
+        array_filter(
+          $result['errors'],
+          static fn (string $e): bool => str_contains($e, 'temporary://')
+            || str_contains($e, 'unsafe destination URI'),
+        ),
+      );
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * sha256 outside the 64-lowercase-hex canonical shape is rejected.
+   * Uppercase / wrong length / non-hex chars all qualify.
+   */
+  public function testAssetManifestRejectsMalformedSha256(): void {
+    $path = $this->buildPackage();
+    try {
+      $this->injectAsset($path, uri: 'public://ok.txt', sha256: 'NOT-A-VALID-SHA');
+      $result = $this->validatePackage($path);
+      $this->assertFalse($result['valid']);
+      $this->assertNotEmpty(
+        array_filter(
+          $result['errors'],
+          static fn (string $e): bool => str_contains($e, 'sha256 must be 64 lowercase hex'),
+        ),
+      );
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * The asset row's `uri` must agree with its File entity payload's
+   * own `uri` field. A mismatch means the manifest and payload
+   * disagree on the destination, which would let an attacker
+   * stage one URI for the planner to authorize and another URI
+   * for the applier to actually write to.
+   */
+  public function testAssetManifestUriMustMatchFileEntityPayload(): void {
+    $path = $this->buildPackage();
+    try {
+      // File entity payload says `public://from-payload.txt`,
+      // assets.json row says `public://different.txt`.
+      $this->injectAsset(
+        $path,
+        uri: 'public://different.txt',
+        fileEntityUri: 'public://from-payload.txt',
+      );
+      $result = $this->validatePackage($path);
+      $this->assertFalse($result['valid']);
+      $this->assertNotEmpty(
+        array_filter(
+          $result['errors'],
+          static fn (string $e): bool => str_contains($e, 'manifest and payload must agree'),
+        ),
+      );
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * Valid assets.json rows pass the new validation pass cleanly.
+   * Sanity-check that the gate isn't a false positive.
+   */
+  public function testValidAssetManifestPasses(): void {
+    $path = $this->buildPackage();
+    try {
+      $this->injectAsset($path, uri: 'public://photos/cat.jpg');
+      $result = $this->validatePackage($path);
+      // Filter to just assets-related errors (other validator passes
+      // may report unrelated issues if the synthetic data trips
+      // checksum or shape checks — they shouldn't, but isolate the
+      // assertion to the surface this test cares about).
+      $assetsErrors = array_filter(
+        $result['errors'],
+        static fn (string $e): bool => str_contains($e, 'assets.json'),
+      );
+      $this->assertSame(
+        [],
+        array_values($assetsErrors),
+        'Expected no assets.json errors. Got: ' . implode(' | ', $assetsErrors),
+      );
+    } finally {
+      @unlink($path);
+    }
+  }
+
+  /**
+   * Runs the validator against a package on disk; returns the
+   * result array. Centralizes the open/close ceremony so individual
+   * tests stay focused on the input mutation + assertion.
+   *
+   * @return array{valid: bool, errors: list<string>, warnings: list<string>}
+   */
+  private function validatePackage(string $path): array {
+    $reader = $this->container->get(PackageReaderInterface::class);
+    $reader->open($path);
+    try {
+      return $this->container->get(PackageValidatorInterface::class)->validate($reader);
+    }
+    finally {
+      $reader->close();
+    }
+  }
+
+  /**
+   * Injects a synthetic asset row, matching File entity payload,
+   * asset bytes, and updated checksums into an existing valid
+   * package. Per-test mutations pass overrides to exercise the
+   * specific rejection path being tested.
+   *
+   * @param string $path
+   *   Package zip path.
+   * @param string $uri
+   *   `assets.json` row URI (the destination the applier would
+   *   write to).
+   * @param string|null $sha256
+   *   Override the manifest row's sha256 (e.g. malformed values).
+   *   When NULL, the helper computes a real hash of synthetic bytes.
+   * @param string|null $fileEntityUri
+   *   The File entity payload's own `uri` value. Defaults to $uri
+   *   so manifest and payload agree; passing a different value
+   *   exercises the cross-check mismatch path.
+   */
+  private function injectAsset(
+    string $path,
+    string $uri,
+    ?string $sha256 = NULL,
+    ?string $fileEntityUri = NULL,
+  ): void {
+    $bytes = 'synthetic asset bytes for validator coverage';
+    $realSha = hash('sha256', $bytes);
+    // Manifest sha (what the row claims) may be a malformed
+    // placeholder; entry path is keyed off the same value so the
+    // entry-existence check still fires when sha is malformed.
+    $manifestSha = $sha256 ?? $realSha;
+    $fileUuid = '11111111-1111-4111-8111-111111111111';
+
+    $manifest = ['assets' => [
+      [
+        'file_uuid' => $fileUuid,
+        'sha256' => $manifestSha,
+        'size' => strlen($bytes),
+        'mime' => 'text/plain',
+        'filename' => 'synth.txt',
+        'uri' => $uri,
+      ],
+    ]];
+    $manifestJson = json_encode($manifest, JSON_UNESCAPED_SLASHES);
+
+    $fileEntity = [
+      'entity_type' => 'file',
+      'uuid' => $fileUuid,
+      'bundle' => 'file',
+      'fields' => [
+        'uri' => [
+          'type' => 'uri',
+          'values' => [['value' => $fileEntityUri ?? $uri]],
+        ],
+      ],
+    ];
+    $fileEntityJson = json_encode($fileEntity, JSON_UNESCAPED_SLASHES);
+    $fileEntityEntry = 'entities/file/' . $fileUuid . '.json';
+    $assetEntry = 'assets/sha256/' . $realSha;
+
+    $zip = new \ZipArchive();
+    $this->assertTrue($zip->open($path) === TRUE);
+
+    // Insert / replace each entry.
+    if ($zip->locateName('assets.json') !== FALSE) {
+      $zip->deleteName('assets.json');
+    }
+    $zip->addFromString('assets.json', $manifestJson);
+
+    if ($zip->locateName($fileEntityEntry) !== FALSE) {
+      $zip->deleteName($fileEntityEntry);
+    }
+    $zip->addFromString($fileEntityEntry, $fileEntityJson);
+
+    if ($zip->locateName($assetEntry) !== FALSE) {
+      $zip->deleteName($assetEntry);
+    }
+    $zip->addFromString($assetEntry, $bytes);
+
+    // Rewrite checksums.json to include the inserted entries —
+    // PackageValidator verifies every entry against this map and
+    // would otherwise short-circuit at the checksum step.
+    $checksumsRaw = (string) $zip->getFromName('checksums.json');
+    $checksums = json_decode($checksumsRaw, TRUE) ?: ['algorithm' => 'sha256', 'files' => []];
+    $checksums['files']['assets.json'] = hash('sha256', $manifestJson);
+    $checksums['files'][$fileEntityEntry] = hash('sha256', $fileEntityJson);
+    $checksums['files'][$assetEntry] = $realSha;
+    $newChecksumsJson = json_encode($checksums, JSON_UNESCAPED_SLASHES);
+    $zip->deleteName('checksums.json');
+    $zip->addFromString('checksums.json', $newChecksumsJson);
+
+    $zip->close();
+  }
+
+  /**
    * Builds a small valid package and returns its path.
    */
   private function buildPackage(): string {

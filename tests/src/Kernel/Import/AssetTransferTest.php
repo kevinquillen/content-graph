@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Import;
 
+use Drupal\content_graph\Import\AssetApplierInterface;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
+use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\file\Entity\File;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\user\Entity\User;
@@ -28,6 +30,45 @@ final class AssetTransferTest extends KernelTestBase {
     'system',
     'user',
   ];
+
+  private string $privateRealDir = '';
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUpFilesystem(): void {
+    parent::setUpFilesystem();
+    // private:// must be configured before any service that touches
+    // the filesystem is resolved. File entities under content_graph
+    // imports MUST land in a managed wrapper (per ADR 0002 §4 +
+    // PackageValidator::SAFE_ASSET_SCHEMES); `temporary://` is
+    // excluded from the asset allow-list because durable file
+    // entities shouldn't be garbage-collected on the next cleanup.
+    //
+    // Use a real sys_get_temp_dir() path rather than $this->siteDirectory.
+    // The default kernel-test site directory routes through vfsstream,
+    // which ZipArchive::addFile() can't read — the package builder
+    // would error trying to add a vfs://root/... path. Real disk
+    // keeps the asset round-trip path testable.
+    $this->privateRealDir = sys_get_temp_dir() . '/cg-asset-test-' . bin2hex(random_bytes(6));
+    if (!is_dir($this->privateRealDir)) {
+      mkdir($this->privateRealDir, 0775, TRUE);
+    }
+    $this->setSetting('file_private_path', $this->privateRealDir);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function tearDown(): void {
+    if ($this->privateRealDir !== '' && is_dir($this->privateRealDir)) {
+      foreach (glob($this->privateRealDir . '/*') ?: [] as $f) {
+        @unlink($f);
+      }
+      @rmdir($this->privateRealDir);
+    }
+    parent::tearDown();
+  }
 
   /**
    * {@inheritdoc}
@@ -56,13 +97,14 @@ final class AssetTransferTest extends KernelTestBase {
     $author = User::create(['name' => 'asset xfer author', 'status' => 1]);
     $author->save();
 
-    // Use the temporary:// stream wrapper for the File entity's URI —
-    // this matches real Drupal usage (File entities always carry a
-    // stream-wrapper URI, never an absolute path) and lets the
-    // PackageValidator's URI safety check pass without relaxing it.
+    // Use `private://` for the File entity URI. PackageValidator's
+    // asset allow-list permits public:// and private:// only —
+    // durable file entities don't belong in `temporary://` because
+    // the next cleanup pass would garbage-collect their backing
+    // bytes.
     $fileSystem = $this->container->get('file_system');
     $stableName = 'imported-' . bin2hex(random_bytes(4)) . '.txt';
-    $sourceUri = 'temporary://' . $stableName;
+    $sourceUri = 'private://' . $stableName;
     $bytes = 'asset bytes that round-trip through the package';
     $expectedHash = hash('sha256', $bytes);
     file_put_contents($sourceUri, $bytes);
@@ -89,6 +131,9 @@ final class AssetTransferTest extends KernelTestBase {
       $this->container->get(ContentPackageBuilderInterface::class)->build(
         roots: [['entity_type' => 'file', 'uuid' => $fileUuid]],
         outputPath: $output,
+        // private:// assets are skipped by default; opt in for the
+        // round-trip path the test is exercising.
+        options: ['include_private' => TRUE],
       );
 
       // Wipe target-side state so the apply has to recreate everything.
@@ -123,6 +168,70 @@ final class AssetTransferTest extends KernelTestBase {
   }
 
   /**
+   * Defense-in-depth: even if `PackageValidator` is bypassed, the
+   * applier refuses to write to absolute filesystem paths. Codex
+   * finding #1 explicitly requested this second line of defense
+   * because the validator runs at the package boundary but the
+   * applier could be called from a different entry point.
+   */
+  public function testApplierRefusesAbsolutePathDestination(): void {
+    $applier = $this->container->get(AssetApplierInterface::class);
+    $reader = $this->container->get(PackageReaderInterface::class);
+
+    $manifest = ['assets' => [[
+      'file_uuid' => 'deadbeef-dead-beef-dead-beefdeadbeef',
+      // sha256 doesn't matter — applier should refuse before reaching
+      // it. Use a real-shape value so we know we're testing the URI
+      // gate, not the sha pattern gate.
+      'sha256' => str_repeat('a', 64),
+      'size' => 4,
+      'mime' => 'text/plain',
+      'filename' => 'evil.txt',
+      'uri' => '/tmp/cg-evil.txt',
+    ]]];
+
+    $result = $applier->apply(
+      'deadbeef-dead-beef-dead-beefdeadbeef',
+      $manifest,
+      $reader,
+    );
+    $this->assertFalse($result->success);
+    $this->assertStringContainsString(
+      'only public:// / private:// without traversal',
+      (string) $result->errorMessage,
+    );
+    // The absolute path must not exist on disk after the refused apply.
+    $this->assertFileDoesNotExist('/tmp/cg-evil.txt');
+  }
+
+  /**
+   * Defense in depth: applier refuses `temporary://` even though the
+   * stream wrapper exists on the destination. Mirrors the validator's
+   * narrower asset allow-list.
+   */
+  public function testApplierRefusesTemporarySchemeDestination(): void {
+    $applier = $this->container->get(AssetApplierInterface::class);
+    $reader = $this->container->get(PackageReaderInterface::class);
+
+    $manifest = ['assets' => [[
+      'file_uuid' => 'deadbeef-dead-beef-dead-beefdeadbeef',
+      'sha256' => str_repeat('a', 64),
+      'size' => 4,
+      'mime' => 'text/plain',
+      'filename' => 'evil.txt',
+      'uri' => 'temporary://cg-evil.txt',
+    ]]];
+
+    $result = $applier->apply(
+      'deadbeef-dead-beef-dead-beefdeadbeef',
+      $manifest,
+      $reader,
+    );
+    $this->assertFalse($result->success);
+    $this->assertStringContainsString('only public:// / private://', (string) $result->errorMessage);
+  }
+
+  /**
    * Identical bytes already on disk are not re-written (dedup).
    */
   public function testRepeatedApplyDoesNotRewriteIdenticalBytes(): void {
@@ -131,7 +240,7 @@ final class AssetTransferTest extends KernelTestBase {
 
     $fileSystem = $this->container->get('file_system');
     $stableName = 'dedup-' . bin2hex(random_bytes(4)) . '.txt';
-    $sourceUri = 'temporary://' . $stableName;
+    $sourceUri = 'private://' . $stableName;
     $bytes = 'identical bytes for the dedup check';
     file_put_contents($sourceUri, $bytes);
     $sourcePath = $fileSystem->realpath($sourceUri);
@@ -156,6 +265,7 @@ final class AssetTransferTest extends KernelTestBase {
       $this->container->get(ContentPackageBuilderInterface::class)->build(
         roots: [['entity_type' => 'file', 'uuid' => $fileUuid]],
         outputPath: $output,
+        options: ['include_private' => TRUE],
       );
 
       // First apply — should land bytes (target already has them, dedup
