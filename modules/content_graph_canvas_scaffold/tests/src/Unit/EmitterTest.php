@@ -457,6 +457,44 @@ final class EmitterTest extends TestCase {
   }
 
   /**
+   * Object-shaped props (from `$ref: canvas.module/*`) must render
+   * sub-properties, not the whole value — Drupal's renderer chokes
+   * on `{{ image }}` when image is `{src, alt, width, height}`
+   * with: "`src` is an invalid render array key. Value should be an
+   * array but got a string."
+   *
+   * Regression: real-world Cohesion components scaffolded with image
+   * / video / entity-reference props crashed Canvas's component
+   * preview because every prop got the generic `{{ propname }}`
+   * rendering.
+   */
+  public function testSdcTwigUsesShapeAwareRenderingForObjectProps(): void {
+    $component = $this->sampleComponent('media_card', 'Media Card', [
+      ['form-image', 'media', 'Media', FALSE],
+      ['form-video-embed', 'clip', 'Clip', FALSE],
+      ['form-entity-reference', 'related', 'Related', FALSE],
+      ['form-input', 'caption', 'Caption', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $twig = file_get_contents($this->outputDir . '/components/media_card/media_card.twig');
+
+    // Image: sub-property access guarded by {% if %}.
+    $this->assertStringContainsString('{% if media %}<img src="{{ media.src }}" alt="{{ media.alt }}">{% endif %}', $twig);
+    $this->assertStringNotContainsString('{{ media }}', $twig);
+
+    // Video: same pattern, src + poster sub-props.
+    $this->assertStringContainsString('{% if clip %}<video src="{{ clip.src }}" poster="{{ clip.poster }}"></video>{% endif %}', $twig);
+
+    // Entity reference: comment placeholder (themer-dependent rendering).
+    $this->assertStringContainsString('related: entity-reference object prop', $twig);
+
+    // Scalar prop unchanged — plain {{ }} works.
+    $this->assertStringContainsString('{{ caption }}', $twig);
+  }
+
+  /**
    * Regression: real-world Rich Text component (`cpt_rich_text`)
    * with a WYSIWYG field and two form-selects whose first option
    * is the empty-string "no selection" placeholder. The original

@@ -136,11 +136,18 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
    * Slot variables use the `{{ slot_name }}` convention (SDC consumer
    * slots), not `{% block %}` (template inheritance).
    *
-   * Twig auto-escapes string variables by default; HTML-bearing props
-   * (form-wysiwyg → `contentMediaType: text/html`) emit the `|raw`
-   * filter so the rich content actually renders. Without it the
-   * WYSIWYG markup appears as escaped literal text in the page —
-   * same "no output" symptom as JSX without `<FormattedText>`.
+   * Per-prop rendering is shape-aware — emitting `{{ propname }}`
+   * for every prop crashes Drupal's renderer when the value is an
+   * object (`{src, alt, width, height}` from `$ref: canvas.module/image`
+   * etc.) because Drupal interprets the associative array as a
+   * render array and rejects non-`#` keys:
+   *
+   *   "src" is an invalid render array key. Value should be an
+   *   array but got a string.
+   *
+   * The Canvas-shipping convention (verified across canvas_test_sdc
+   * + Haven theme + Mercury theme) is to access object sub-properties
+   * explicitly: `{{ image.src }}`, never `{{ image }}`.
    */
   private function buildTwig(NormalizedComponent $component): string {
     $lines = ['{#'];
@@ -150,15 +157,55 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
     $lines[] = '#}';
     $lines[] = '<div>';
     foreach ($component->fields as $field) {
-      $propName = $field->sanitizedPropName();
-      $filter = $field->formFieldUid === 'form-wysiwyg' ? '|raw' : '';
-      $lines[] = sprintf('  <div>{{ %s%s }}</div>', $propName, $filter);
+      $lines[] = '  ' . $this->renderFieldTwig($field);
     }
     foreach ($component->slots as $slot) {
       $lines[] = sprintf('  <div>{{ %s }}</div>', $slot->machineName);
     }
     $lines[] = '</div>';
     return implode("\n", $lines) . "\n";
+  }
+
+  /**
+   * Per-field Twig rendering. Returns one line of markup for a
+   * single prop, shape-appropriate to the field's form-field uid:
+   *
+   * - form-image / canvas.module/image — `<img>` with src + alt
+   *   from sub-properties, guarded by `{% if %}` so empty props
+   *   render nothing rather than a broken `<img src="">`.
+   * - form-video-embed / canvas.module/video — `<video>` with src
+   *   + poster sub-properties, same `{% if %}` guard.
+   * - form-entity-browser / form-entity-reference — emits a
+   *   comment placeholder; entity-reference rendering requires
+   *   theme-specific knowledge of which entity fields to surface.
+   * - form-wysiwyg — `{{ prop|raw }}` so HTML renders instead of
+   *   being escaped (same intent as `<FormattedText>` in JSX).
+   * - everything else (scalar string / number / boolean / enum) —
+   *   plain `{{ prop }}`.
+   */
+  private function renderFieldTwig(NormalizedField $field): string {
+    $propName = $field->sanitizedPropName();
+    return match ($field->formFieldUid) {
+      'form-image' => sprintf(
+        '<div>{%% if %s %%}<img src="{{ %s.src }}" alt="{{ %s.alt }}">{%% endif %%}</div>',
+        $propName,
+        $propName,
+        $propName,
+      ),
+      'form-video-embed' => sprintf(
+        '<div>{%% if %s %%}<video src="{{ %s.src }}" poster="{{ %s.poster }}"></video>{%% endif %%}</div>',
+        $propName,
+        $propName,
+        $propName,
+      ),
+      'form-entity-browser', 'form-entity-reference' => sprintf(
+        '<div>{# %s: entity-reference object prop — themer: render via {{ %s.entity.* }} #}</div>',
+        $propName,
+        $propName,
+      ),
+      'form-wysiwyg' => sprintf('<div>{{ %s|raw }}</div>', $propName),
+      default => sprintf('<div>{{ %s }}</div>', $propName),
+    };
   }
 
   private function banner(NormalizedComponent $component): string {
