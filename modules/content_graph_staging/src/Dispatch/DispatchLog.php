@@ -12,6 +12,11 @@ use Drupal\Core\Database\Connection;
  */
 final readonly class DispatchLog implements DispatchLogInterface {
 
+  /**
+   * Note column width matches `content_graph_staging_dispatch.note`.
+   */
+  private const NOTE_MAX_LENGTH = 512;
+
   public function __construct(
     private Connection $database,
     private TimeInterface $time,
@@ -40,10 +45,31 @@ final readonly class DispatchLog implements DispatchLogInterface {
         'bytes_uploaded' => $result->bytesUploaded,
         'root_count' => count($roots),
         'roots_json' => json_encode(array_values($roots), JSON_UNESCAPED_SLASHES),
-        'note' => $note !== NULL ? mb_substr($note, 0, 512) : NULL,
+        'note' => $this->sanitizeNote($note),
         'error' => $result->error,
       ])
       ->execute();
+  }
+
+  /**
+   * Strips HTML tags and truncates to the DB column width.
+   *
+   * Mirrors `AsyncImportController::sanitizeNote()` on the receiver
+   * end so the invariant holds across both sides: stored notes are
+   * plain text, never markup. Admin render paths today rely on
+   * Drupal's auto-escape (table cells, `@` placeholders in `t()`);
+   * stripping on input is defense in depth so a future render-path
+   * change to `#markup` can't introduce XSS through the note field.
+   */
+  private function sanitizeNote(?string $note): ?string {
+    if ($note === NULL || $note === '') {
+      return NULL;
+    }
+    $stripped = strip_tags($note);
+    if ($stripped === '') {
+      return NULL;
+    }
+    return mb_substr($stripped, 0, self::NOTE_MAX_LENGTH);
   }
 
   /**

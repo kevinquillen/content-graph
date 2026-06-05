@@ -79,6 +79,24 @@ final class AsyncImportController implements ContainerInjectionInterface {
    */
   private const REQUEST_ID_MAX_LENGTH = 128;
 
+  /**
+   * Hard cap on the note length matching the staging-side DB column.
+   */
+  private const NOTE_MAX_LENGTH = 512;
+
+  /**
+   * Canonical UUID v1-v5 hex pattern with hyphens (`8-4-4-4-12`).
+   *
+   * `operator_uuid` is audit-only — it isn't used for authentication —
+   * but the value reaches admin render paths (the import-jobs list).
+   * Drupal core's `#type: table` auto-escapes cell content, so today
+   * a hostile string can't render as markup; this regex is defense in
+   * depth against a future render path that uses `#markup` or
+   * `#allowed_tags`. Worst case if drift: we reject a legitimate UUID
+   * because of accidental whitespace.
+   */
+  private const UUID_PATTERN = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
+
   public function __construct(
     private readonly ImportJobStoreInterface $jobStore,
     private readonly ImportJobDispatcherInterface $jobDispatcher,
@@ -153,10 +171,11 @@ final class AsyncImportController implements ContainerInjectionInterface {
       $rollbackOnFailure = (bool) (int) $request->request->get('rollback_on_failure');
     }
 
-    $operatorUuid = $request->request->get('operator_uuid');
-    $operatorUuid = $operatorUuid !== NULL && $operatorUuid !== '' ? (string) $operatorUuid : NULL;
-    $note = $request->request->get('note');
-    $note = $note !== NULL && $note !== '' ? mb_substr((string) $note, 0, 512) : NULL;
+    $operatorUuid = $this->sanitizeOperatorUuid($request->request->get('operator_uuid'));
+    if ($operatorUuid === FALSE) {
+      return $this->errorResponse(400, 'invalid_operator_uuid', 'operator_uuid must be a UUID (8-4-4-4-12 hex with hyphens) when present.');
+    }
+    $note = $this->sanitizeNote($request->request->get('note'));
 
     // Ensure the parking directory exists and is writable. private://
     // misconfiguration is the most common deploy issue; refuse early
@@ -500,6 +519,53 @@ final class AsyncImportController implements ContainerInjectionInterface {
       'error' => $token,
       'message' => $message,
     ], $status);
+  }
+
+  /**
+   * Validates and normalizes a multipart `operator_uuid` field.
+   *
+   * Returns `NULL` when empty (legitimate — the field is optional);
+   * the validated string when shape-compliant; `FALSE` when the
+   * caller supplied a non-empty value that isn't UUID-shaped (the
+   * caller signals 400). Trinary return because we need to
+   * distinguish "absent" (NULL, success) from "malformed" (FALSE,
+   * reject).
+   */
+  private function sanitizeOperatorUuid(mixed $raw): null|false|string {
+    if ($raw === NULL || $raw === '') {
+      return NULL;
+    }
+    if (!is_string($raw)) {
+      return FALSE;
+    }
+    return preg_match(self::UUID_PATTERN, $raw) === 1 ? $raw : FALSE;
+  }
+
+  /**
+   * Strips HTML tags from a multipart `note` field and truncates to
+   * the DB column width.
+   *
+   * `strip_tags()` removes any embedded HTML rather than escaping it
+   * — operators typing notes don't expect markup to survive. The
+   * truncation matches `content_graph_staging_dispatch.note`'s 512-
+   * char VARCHAR so the receiver and source agree on the storable
+   * length.
+   *
+   * Output-render paths today rely on Drupal's auto-escape (table
+   * cells, `@` placeholders in `t()`). This input-side strip is
+   * defense in depth — a future render-path change to `#markup` or
+   * `#allowed_tags` can't introduce XSS through the note field
+   * because the value never carries tags after this point.
+   */
+  private function sanitizeNote(mixed $raw): ?string {
+    if ($raw === NULL || $raw === '') {
+      return NULL;
+    }
+    $stripped = strip_tags((string) $raw);
+    if ($stripped === '') {
+      return NULL;
+    }
+    return mb_substr($stripped, 0, self::NOTE_MAX_LENGTH);
   }
 
 }
