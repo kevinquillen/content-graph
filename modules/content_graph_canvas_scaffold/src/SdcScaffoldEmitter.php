@@ -135,6 +135,12 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
    *
    * Slot variables use the `{{ slot_name }}` convention (SDC consumer
    * slots), not `{% block %}` (template inheritance).
+   *
+   * Twig auto-escapes string variables by default; HTML-bearing props
+   * (form-wysiwyg → `contentMediaType: text/html`) emit the `|raw`
+   * filter so the rich content actually renders. Without it the
+   * WYSIWYG markup appears as escaped literal text in the page —
+   * same "no output" symptom as JSX without `<FormattedText>`.
    */
   private function buildTwig(NormalizedComponent $component): string {
     $lines = ['{#'];
@@ -145,7 +151,8 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
     $lines[] = '<div>';
     foreach ($component->fields as $field) {
       $propName = $field->sanitizedPropName();
-      $lines[] = sprintf('  <div>{{ %s }}</div>', $propName);
+      $filter = $field->formFieldUid === 'form-wysiwyg' ? '|raw' : '';
+      $lines[] = sprintf('  <div>{{ %s%s }}</div>', $propName, $filter);
     }
     foreach ($component->slots as $slot) {
       $lines[] = sprintf('  <div>{{ %s }}</div>', $slot->machineName);

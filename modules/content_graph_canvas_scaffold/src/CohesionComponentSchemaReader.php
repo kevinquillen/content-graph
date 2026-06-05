@@ -426,10 +426,29 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
   /**
    * Sanitizes a human label to a snake_case machine name.
    */
+  /**
+   * Sanitizes an arbitrary string into a Canvas-valid machine name.
+   *
+   * Strips non-alphanumeric to underscores, lowercases, trims edge
+   * underscores. The result must satisfy Canvas's machineName
+   * constraint (`/^[a-z]([a-zA-Z0-9_-]*[a-zA-Z0-9])*$/`) which
+   * requires a leading lowercase letter — for digit-leading or
+   * empty inputs (e.g. a Cohesion component literally named
+   * "50/50"), prepends `cg_` via `NormalizedField::prefixIfNeeded()`.
+   * Without that prefix:
+   *
+   *  - `machineName` validation fails on import.
+   *  - The JSX `const ${ComponentName} = ...` may also fail
+   *    (jsxComponentName() does Pascal-case from snake_case parts).
+   *  - The generated filename `canvas.js_component.50_50.yml` is a
+   *    valid Drupal config name, but the component inside cannot
+   *    load.
+   */
   private function sanitizeMachineName(string $raw): string {
     $lower = strtolower($raw);
     $underscored = preg_replace('/[^a-z0-9]+/', '_', $lower) ?? '';
-    return trim($underscored, '_');
+    $trimmed = trim($underscored, '_');
+    return NormalizedField::prefixIfNeeded($trimmed);
   }
 
 }

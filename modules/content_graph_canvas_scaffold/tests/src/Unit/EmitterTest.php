@@ -388,6 +388,75 @@ final class EmitterTest extends TestCase {
   }
 
   /**
+   * Digit-leading identifiers get a `cg` prefix so JSX parses and
+   * Canvas's machineName constraint
+   * (`/^[a-z]([a-zA-Z0-9_-]*[a-zA-Z0-9])*$/`) is satisfied:
+   *
+   *   - Code Component prop key (camelCase): "5050" → "cg5050"
+   *   - SDC prop key (snake_case):           "5050" → "cg_5050"
+   *   - Component machineName (snake_case):  "50_50" → "cg_50_50"
+   *
+   * Regression: a real-world "50/50" Cohesion component scaffolded
+   * with `machineName: 50_50` and JSX `const 5050 = ({ ... })` —
+   * Canvas's code editor failed to open the component because the
+   * JSX couldn't be parsed.
+   */
+  public function testDigitLeadingNamesGetCgPrefix(): void {
+    $component = new NormalizedComponent(
+      cohesionComponentId: 'cpt_50_50',
+      cohesionUuid: 'comp-50-50',
+      label: '50/50',
+      targetMachineName: 'cg_50_50',
+      fields: [
+        new NormalizedField(
+          cohesionFieldUuid: 'fld-1',
+          machineName: '50_split',
+          title: '50/50 split',
+          formFieldUid: 'form-input',
+          modelType: NULL,
+          settings: [],
+          required: FALSE,
+          translate: FALSE,
+          defaultValue: NULL,
+          requiresReview: FALSE,
+        ),
+      ],
+      slots: [],
+    );
+
+    (new CodeComponentScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $codeParsed = Yaml::parseFile($this->outputDir . '/config/install/canvas.js_component.cg_50_50.yml');
+    $this->assertArrayHasKey('cg5050Split', $codeParsed['props']);
+    $this->assertSame('cg_50_50', $codeParsed['machineName']);
+    $this->assertStringContainsString('{ cg5050Split }', $codeParsed['js']['original']);
+
+    $sdcParsed = Yaml::parseFile($this->outputDir . '/components/cg_50_50/cg_50_50.component.yml');
+    $this->assertArrayHasKey('cg_50_split', $sdcParsed['props']['properties']);
+  }
+
+  /**
+   * SDC Twig template for WYSIWYG (form-wysiwyg) props emits the
+   * `|raw` filter — Twig auto-escapes string variables by default,
+   * which renders `<p>example</p>` as literal text. Equivalent of
+   * the `<FormattedText>` wrapper on the JSX side.
+   */
+  public function testSdcTwigUsesRawFilterForWysiwygProps(): void {
+    $component = $this->sampleComponent('article', 'Article', [
+      ['form-wysiwyg', 'body', 'Body', FALSE],
+      ['form-input', 'title', 'Title', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $twig = file_get_contents($this->outputDir . '/components/article/article.twig');
+    $this->assertStringContainsString('{{ body|raw }}', $twig);
+    $this->assertStringContainsString('{{ title }}', $twig);
+    $this->assertStringNotContainsString('{{ title|raw }}', $twig);
+  }
+
+  /**
    * Regression: real-world Rich Text component (`cpt_rich_text`)
    * with a WYSIWYG field and two form-selects whose first option
    * is the empty-string "no selection" placeholder. The original

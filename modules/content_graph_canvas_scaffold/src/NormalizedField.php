@@ -47,12 +47,15 @@ final readonly class NormalizedField {
    * Prop key used in SDC `.component.yml` output. SDC convention is
    * snake_case (verified across canvas_test_sdc fixtures:
    * `text_limited`, `relative_link_limited`, `list_int_limited`,
-   * etc.). Derives from the operator-defined Cohesion machine name;
-   * hyphens become underscores so the name is a valid JS identifier
-   * when destructured by an SDC consumer.
+   * etc.). Non-alphanumeric chars collapse to underscores; the
+   * result gets a `cg_` prefix when it would otherwise start with
+   * a digit or be empty (see `prefixIfNeeded()` for rationale).
    */
   public function sanitizedPropName(): string {
-    return str_replace('-', '_', $this->machineName);
+    $lower = strtolower($this->machineName);
+    $underscored = preg_replace('/[^a-z0-9]+/', '_', $lower) ?? '';
+    $trimmed = trim($underscored, '_');
+    return self::prefixIfNeeded($trimmed, '_');
   }
 
   /**
@@ -74,7 +77,15 @@ final readonly class NormalizedField {
    */
   public function codeComponentPropKey(): string {
     $camel = self::camelCase($this->title);
-    return $camel !== '' ? $camel : $this->sanitizedPropName();
+    if ($camel === '') {
+      return $this->sanitizedPropName();
+    }
+    // No separator between `cg` and the camelCased rest — keeps the
+    // identifier camelCase-consistent. `cg_5050` would visually
+    // suggest snake_case and clash with Canvas's `getPropMachineName`
+    // convention; `cg5050` is what `camelCase("cg 5050")` would
+    // produce naturally.
+    return self::prefixIfNeeded($camel, '');
   }
 
   /**
@@ -85,6 +96,7 @@ final readonly class NormalizedField {
    *   "Spacing options"   → "spacingOptions"
    *   "Rich Text Field"   → "richTextField"
    *   "form-video-embed"  → "formVideoEmbed"
+   *   "50/50 split"       → "5050Split"  (callers must prefix)
    */
   private static function camelCase(string $input): string {
     $normalized = preg_replace('/([a-z])([A-Z])/', '$1 $2', $input) ?? $input;
@@ -97,6 +109,35 @@ final readonly class NormalizedField {
     $first = strtolower((string) array_shift($words));
     $rest = array_map(static fn (string $w): string => ucfirst(strtolower($w)), $words);
     return $first . implode('', $rest);
+  }
+
+  /**
+   * Prepends `cg<separator>` when the input starts with a digit OR
+   * is empty. Required because:
+   *
+   * - Canvas's `machineName` constraint is
+   *   `/^[a-z]([a-zA-Z0-9_-]*[a-zA-Z0-9])*$/` — must start with a
+   *   lowercase letter.
+   * - JSX destructured identifiers can't start with a digit;
+   *   `const X = ({ 5050 }) => ...` is a syntax error and the
+   *   Canvas code editor can't open the component.
+   * - Drupal config map keys reject empty strings.
+   *
+   * The separator picks the prefix style. Pass `'_'` for snake_case
+   * outputs (SDC prop keys, component machineNames) so the prefix
+   * reads `cg_5050`; pass `''` for camelCase outputs (Code Component
+   * prop keys) so it reads `cg5050`. Examples:
+   *   "5050"     + "_" → "cg_5050"
+   *   "5050"     + ""  → "cg5050"
+   *   "richText" + "_" → "richText"   (unchanged — already valid)
+   *   ""         + "_" → "cg_"        (final fallback; callers
+   *                                    should handle empty upstream)
+   */
+  public static function prefixIfNeeded(string $value, string $separator = '_'): string {
+    if ($value === '' || preg_match('/^[0-9]/', $value) === 1) {
+      return 'cg' . $separator . $value;
+    }
+    return $value;
   }
 
 }
