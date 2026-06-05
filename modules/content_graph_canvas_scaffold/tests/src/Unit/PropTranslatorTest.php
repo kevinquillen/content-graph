@@ -16,6 +16,26 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph_canvas_scaffold')]
 final class PropTranslatorTest extends TestCase {
 
+  /**
+   * Regression: form-textarea emits `pattern: "(.|\r?\n)*"` so
+   * Canvas renders a multi-line textarea instead of a single-line
+   * input. Convention used by Mercury, Haven, and Byte.
+   */
+  public function testFormTextareaEmitsMultilinePattern(): void {
+    $result = (new PropTranslator())->translate($this->field('form-textarea', 'Body'));
+    $this->assertSame('string', $result->schema['type']);
+    $this->assertSame("(.|\\r?\\n)*", $result->schema['pattern']);
+  }
+
+  /**
+   * Regression: form-input does NOT emit the multi-line pattern —
+   * single-line input is the default behavior we want.
+   */
+  public function testFormInputDoesNotEmitMultilinePattern(): void {
+    $result = (new PropTranslator())->translate($this->field('form-input', 'Heading'));
+    $this->assertArrayNotHasKey('pattern', $result->schema);
+  }
+
   public function testFormInputProducesStringPropWithExample(): void {
     $result = (new PropTranslator())->translate($this->field('form-input', 'Heading'));
     $this->assertSame('string', $result->schema['type']);

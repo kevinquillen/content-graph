@@ -68,6 +68,37 @@ final class EmitterTest extends TestCase {
     }
   }
 
+  /**
+   * Regression: components with zero props emit
+   * `props.additionalProperties: FALSE` per the SDC spec
+   * (Drupal.org annotated example requires this when properties
+   * is empty). Catches a Drupal-side validation failure mode.
+   */
+  public function testSdcEmptyPropsEmitsAdditionalPropertiesFalse(): void {
+    $component = $this->sampleComponent('empty', 'Empty', [], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/components/empty/empty.component.yml');
+    $this->assertFalse($parsed['props']['additionalProperties']);
+  }
+
+  /**
+   * Regression: components WITH props do NOT emit
+   * additionalProperties — that key is only meaningful (and the
+   * SDC spec only requires it) for the empty-properties case.
+   */
+  public function testSdcNonEmptyPropsDoesNotEmitAdditionalProperties(): void {
+    $component = $this->sampleComponent('hero', 'Hero', [
+      ['form-input', 'heading', 'Heading', FALSE],
+    ], []);
+
+    (new SdcScaffoldEmitter(new PropTranslator()))->emit($component, $this->outputDir);
+
+    $parsed = Yaml::parseFile($this->outputDir . '/components/hero/hero.component.yml');
+    $this->assertArrayNotHasKey('additionalProperties', $parsed['props']);
+  }
+
   public function testSdcSchemaNeverEmitsRequiresReviewKey(): void {
     $component = $this->sampleComponent('mystery', 'Mystery', [
       ['form-weird-unknown-type', 'mystery', 'Mystery field', FALSE],
