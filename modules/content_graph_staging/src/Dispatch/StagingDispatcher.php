@@ -88,6 +88,25 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       throw new \InvalidArgumentException(sprintf('StagingDestination "%s" is incomplete (base_url / auth_username / key_id required).', $destinationId));
     }
 
+    // Transport policy: HTTPS by default; HTTP only for local-dev
+    // hosts with insecure_allowed=TRUE. The form enforces this on
+    // save, but we run the same check here so a config imported via
+    // `drush config:import` or hand-edited YAML can't smuggle an
+    // insecure destination into production. Refuses BEFORE
+    // resolving the key (which would expose Key-module behavior to
+    // an attacker probing destinations).
+    $transportViolation = TransportPolicy::violation(
+      $destination->getBaseUrl(),
+      $destination->isInsecureAllowed(),
+    );
+    if ($transportViolation !== NULL) {
+      throw new \InvalidArgumentException(sprintf(
+        'Dispatch denied for destination "%s": %s',
+        $destinationId,
+        $transportViolation,
+      ));
+    }
+
     // Protected destinations require the additional permission. We
     // check BEFORE resolving the key so an unauthorized caller can't
     // probe for which destinations have which keys configured by
@@ -145,6 +164,20 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     }
     if ($destination->getBaseUrl() === '' || $destination->getAuthUsername() === '' || $destination->getKeyId() === '') {
       throw new \InvalidArgumentException(sprintf('StagingDestination "%s" is incomplete.', $destinationId));
+    }
+    // Same transport policy as dispatch() — preview makes the same
+    // outbound HTTP call and would leak the same Basic Auth creds on
+    // plaintext.
+    $transportViolation = TransportPolicy::violation(
+      $destination->getBaseUrl(),
+      $destination->isInsecureAllowed(),
+    );
+    if ($transportViolation !== NULL) {
+      throw new \InvalidArgumentException(sprintf(
+        'Preview denied for destination "%s": %s',
+        $destinationId,
+        $transportViolation,
+      ));
     }
     if ($destination->isProtected() && !$this->currentUser->hasPermission('dispatch to protected destinations')) {
       throw new \InvalidArgumentException(sprintf(

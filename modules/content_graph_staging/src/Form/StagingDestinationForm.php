@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging\Form;
 
+use Drupal\content_graph_staging\Dispatch\TransportPolicy;
 use Drupal\content_graph_staging\StagingDestinationInterface;
 use Drupal\Core\Entity\EntityForm;
 use Drupal\Core\Form\FormStateInterface;
@@ -79,9 +80,9 @@ final class StagingDestinationForm extends EntityForm {
 
     $form['insecure_allowed'] = [
       '#type' => 'checkbox',
-      '#title' => $this->t('Allow insecure TLS'),
+      '#title' => $this->t('Allow insecure transport (HTTP + relaxed TLS)'),
       '#default_value' => $entity->isInsecureAllowed(),
-      '#description' => $this->t('Skip TLS verification. Only enable for trusted local environments. ADR 0002 §7 documents the security consequences.'),
+      '#description' => $this->t('Permits plaintext <code>http://</code> for the base URL and skips TLS verification. Only valid for local hosts (<code>localhost</code>, <code>127.0.0.1</code>, <code>*.test</code>, etc.); HTTPS is required for any other destination regardless of this flag. ADR 0002 §7 documents the security consequences.'),
     ];
 
     $form['protected'] = [
@@ -92,6 +93,25 @@ final class StagingDestinationForm extends EntityForm {
     ];
 
     return $form;
+  }
+
+  /**
+   * {@inheritdoc}
+   *
+   * Enforces the transport policy (HTTPS-by-default, HTTP only for
+   * local hosts when `insecure_allowed` is checked). Form-level
+   * validation catches typos in the UI; `StagingDispatcher` runs the
+   * same check on every dispatch as defense in depth for configs
+   * imported via `drush config:import` or hand-edited YAML.
+   */
+  public function validateForm(array &$form, FormStateInterface $form_state): void {
+    parent::validateForm($form, $form_state);
+    $baseUrl = (string) $form_state->getValue('base_url', '');
+    $insecure = (bool) $form_state->getValue('insecure_allowed');
+    $violation = TransportPolicy::violation($baseUrl, $insecure);
+    if ($violation !== NULL) {
+      $form_state->setErrorByName('base_url', $violation);
+    }
   }
 
   /**
