@@ -87,14 +87,25 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
     // Canvas-shipping SDC components use. Drupal core's SDC reader
     // validates against it; Canvas reuses it for component
     // discovery.
+    //
+    // `group:` and `description:` follow the patterns observed
+    // across Mercury / Haven / Byte / canvas_test_sdc: `group:`
+    // organizes the Canvas component picker (Base, Layout, Card,
+    // etc.) and `description:` shows up in the editor's component
+    // help text. Both are derived from the source Cohesion data.
     $schema = [
       '$schema' => 'https://git.drupalcode.org/project/drupal/-/raw/HEAD/core/assets/schemas/v1/metadata.schema.json',
       'name' => $component->label,
+      'description' => sprintf('%s — migrated from Site Studio component `%s`.', $component->label, $component->cohesionComponentId),
       'status' => 'experimental',
-      'props' => [
-        'type' => 'object',
-        'properties' => $properties,
-      ],
+    ];
+    $group = $this->categoryToGroup($component->cohesionCategoryId);
+    if ($group !== NULL) {
+      $schema['group'] = $group;
+    }
+    $schema['props'] = [
+      'type' => 'object',
+      'properties' => $properties,
     ];
     if ($required !== []) {
       $schema['props']['required'] = $required;
@@ -151,6 +162,35 @@ final readonly class SdcScaffoldEmitter implements ScaffoldEmitterInterface {
       $component->cohesionComponentId,
       $component->cohesionUuid,
     );
+  }
+
+  /**
+   * Sanitizes a Cohesion category id (e.g. `cpt_cat_content`,
+   * `cpt_cat_secondary_navigation`) into a Title Case SDC
+   * `group:` label. Matches conventions observed in real
+   * Canvas-shipping themes (Base, Layout, Card, Hero, Navigation).
+   *
+   * Returns NULL when no category is set or the value sanitizes
+   * to empty — emitter omits the `group:` key entirely in that
+   * case (preferable to emitting an empty string).
+   */
+  private function categoryToGroup(string $categoryId): ?string {
+    if ($categoryId === '') {
+      return NULL;
+    }
+    $lower = strtolower($categoryId);
+    foreach (['cpt_cat_', 'cpt_category_'] as $prefix) {
+      if (str_starts_with($lower, $prefix)) {
+        $lower = substr($lower, strlen($prefix));
+        break;
+      }
+    }
+    $lower = preg_replace('/[^a-z0-9]+/', ' ', $lower) ?? '';
+    $lower = trim($lower);
+    if ($lower === '') {
+      return NULL;
+    }
+    return ucfirst($lower);
   }
 
 }

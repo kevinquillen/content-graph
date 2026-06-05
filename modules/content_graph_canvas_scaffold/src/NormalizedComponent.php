@@ -31,6 +31,11 @@ final readonly class NormalizedComponent {
    *   canvas tree (Drupal blocks, composite Cohesion refs, View
    *   elements, custom render elements). Aggregated across every
    *   scaffolded component into DEPENDENCIES.md.
+   * @param string $cohesionCategoryId
+   *   The source Cohesion category id (e.g. `cpt_cat_content`,
+   *   `cpt_cat_secondary_navigation`). Drives the SDC `group:`
+   *   value so generated components organize cleanly in Canvas's
+   *   component picker. Empty when no category was assigned.
    */
   public function __construct(
     public string $cohesionComponentId,
@@ -41,6 +46,7 @@ final readonly class NormalizedComponent {
     public array $slots,
     public array $componentLevelNotes = [],
     public ?CanvasDependencies $canvasDependencies = NULL,
+    public string $cohesionCategoryId = '',
   ) {
   }
 

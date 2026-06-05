@@ -135,7 +135,17 @@ final class CanvasScaffoldCommands extends DrushCommands {
           $jsonValues = $raw;
         }
       }
-      $components[] = $this->schemaReader->read($id, $label, $uuid, $jsonValues, $stripPrefix);
+      // Cohesion components carry a `category` config field
+      // referencing a cohesion_component_category entity. Pass
+      // it through; the SDC emitter turns it into `group:`.
+      $categoryId = '';
+      if (method_exists($entity, 'get')) {
+        $rawCategory = $entity->get('category');
+        if (is_string($rawCategory)) {
+          $categoryId = $rawCategory;
+        }
+      }
+      $components[] = $this->schemaReader->read($id, $label, $uuid, $jsonValues, $stripPrefix, $categoryId);
     }
     return $components;
   }

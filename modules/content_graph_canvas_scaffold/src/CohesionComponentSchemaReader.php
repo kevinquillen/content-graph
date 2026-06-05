@@ -94,7 +94,7 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
     'site_studio_views_element',
   ];
 
-  public function read(string $cohesionComponentId, string $label, string $cohesionUuid, string $jsonValues, string $stripPrefix = 'cpt_'): NormalizedComponent {
+  public function read(string $cohesionComponentId, string $label, string $cohesionUuid, string $jsonValues, string $stripPrefix = 'cpt_', string $cohesionCategoryId = ''): NormalizedComponent {
     $decoded = $jsonValues !== '' ? json_decode($jsonValues, TRUE) : NULL;
     if (!is_array($decoded)) {
       $decoded = [];
@@ -147,6 +147,7 @@ final readonly class CohesionComponentSchemaReader implements CohesionComponentS
       slots: $slots,
       componentLevelNotes: $componentLevelNotes,
       canvasDependencies: $dependencies,
+      cohesionCategoryId: $cohesionCategoryId,
     );
   }
 
