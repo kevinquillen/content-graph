@@ -2,7 +2,7 @@ name: 'Content Graph custom field test'
 type: module
 description: 'Test fixture — declares a custom field type that extends entity_reference_revisions to verify the walker catches inheritance-based custom types (cohesion_entity_reference_revisions is the real-world motivator).'
 package: Testing
-core_version_requirement: ^10.2 || ^11 || ^12
+core_version_requirement: ^11.2 || ^12
 dependencies:
   - drupal:entity_reference_revisions
 hidden: true

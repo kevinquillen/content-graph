@@ -2,7 +2,7 @@ name: Content Graph Layout Builder
 type: module
 description: Indexes inline blocks and block_content references inside Layout Builder fields.
 package: Content
-core_version_requirement: ^10.2 || ^11 || ^12
+core_version_requirement: ^11.2 || ^12
 dependencies:
   - content_graph:content_graph
   - drupal:layout_builder
