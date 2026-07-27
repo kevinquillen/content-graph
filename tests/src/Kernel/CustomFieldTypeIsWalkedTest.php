@@ -11,6 +11,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Verifies that custom reference field types declared by contrib /
@@ -126,7 +127,7 @@ final class CustomFieldTypeIsWalkedTest extends KernelTestBase {
       ->condition('source_entity_type', 'node')
       ->condition('source_uuid', $node->uuid())
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
 
     $matches = array_filter($rows, static fn (array $r): bool =>
       $r['field_name'] === 'field_custom_layout'

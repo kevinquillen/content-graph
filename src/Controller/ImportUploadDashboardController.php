@@ -12,6 +12,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Lists pending import-upload files staged under
@@ -58,7 +59,7 @@ final class ImportUploadDashboardController extends ControllerBase {
       ->condition('uri', $base . '%', 'LIKE')
       ->orderBy('created', 'DESC')
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
 
     $userStorage = $this->etm->getStorage('user');
     $now = time();

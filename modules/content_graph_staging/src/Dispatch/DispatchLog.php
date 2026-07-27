@@ -6,6 +6,7 @@ namespace Drupal\content_graph_staging\Dispatch;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Default DispatchLog backed by `content_graph_staging_dispatch`.
@@ -68,7 +69,7 @@ final readonly class DispatchLog implements DispatchLogInterface {
       ->orderBy('id', 'DESC')
       ->range(0, $limit)
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
     return is_array($rows) ? $rows : [];
   }
 
