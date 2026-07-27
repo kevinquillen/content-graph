@@ -11,7 +11,10 @@ Snapshot of what's parked, in three tiers:
 3. **Background roadmap** — submodules, alternative backends,
    adjacent tools.
 
-Last updated 2026-05-28 — async pipeline merged through Phase 7.
+Last updated 2026-07-27. Section 6 hygiene items closed out. All
+DONE markers below were audited against the code on this date and
+confirmed accurate. The canvas migration and scaffold submodules
+were split out of this repo (see section 2.5).
 
 ---
 
@@ -1142,22 +1145,51 @@ demand justifies:
 
 ## 6. Smaller hygiene items
 
-- **Concurrency test for SELECT FOR UPDATE.** Kernel tests
-  exercise the sequential equivalent ("second call observes
-  status changed"). True concurrent claim from two workers needs
-  process-level parallelism — possibly a phpunit-with-pcntl
-  setup, or moved to functional/D8-like with two separate Drush
-  invocations.
-- **AsyncRemoteImportClient unit tests.** Mock the Guzzle
-  client, verify the multipart body shape, the X-Content-Graph-
-  Status-Token header on GET, the DELETE call structure. Today
-  the client is exercised only by the controller's POST
-  receiving path, not its outbound shape.
-- **Pre-existing AssetTransferTest cleanup warning.** Has been
-  surfacing for months. Worth a 30-minute investigation to see
-  whether it indicates a real cleanup-ordering issue or just a
-  noisy test that needs an `@cleanup` annotation.
-- **Drupal 11.3+ #[RunTestsInSeparateProcesses] attribute.** Core
-  is warning that kernel tests must add this attribute in 12.0.
-  All our kernel tests are affected. Mechanical fix, but worth
-  doing before the next major Drupal upgrade.
+All four closed out 2026-07-27.
+
+- **Concurrency test for SELECT FOR UPDATE.** ✓ DONE.
+  `ImportJobStoreConcurrencyTest` opens a second, independent
+  database connection standing in for a second worker: worker B
+  holds the job row lock inside an open transaction while worker
+  A (the store) attempts the same claim under a one-second
+  `innodb_lock_wait_timeout`. A observing a lock-wait timeout
+  proves the two claimants serialize on the row lock rather than
+  both transitioning the job. MySQL / MariaDB only; skips on
+  SQLite, where whole-database serialization makes the scenario
+  meaningless.
+- **AsyncRemoteImportClient unit tests.** ✓ DONE.
+  `AsyncRemoteImportClientTest` mocks the Guzzle client and pins
+  the outbound shape of all four methods: POST multipart fields
+  (package stream, package_sha256, request_timestamp,
+  rollback_on_failure, optional request_id / note), the
+  `X-Content-Graph-Status-Token` header on GET without basic
+  auth, the DELETE carrying both auth and token, URL-encoding of
+  the job uuid in the path, and the error paths (non-success
+  status, transport failure, non-JSON body). 13 tests.
+- **Pre-existing AssetTransferTest cleanup warning.** ✓ DONE
+  (investigated, no code change warranted). Not a cleanup-ordering
+  bug: both tests release their files in `finally` blocks and the
+  kernel teardown wipes the test site. The recurring noise was
+  deprecation output. The `#[RunTestsInSeparateProcesses]`
+  deprecation is now fixed (see below). One deprecation remains
+  and is NOT specific to this test: passing the mode as an integer
+  to `fetchAll(\PDO::FETCH_ASSOC)` is deprecated in 11.2. Fixing
+  it module-wide is a separate item blocked on a decision, because
+  the `FetchAs` enum replacement only exists in 11.2+ and adopting
+  it drops the module's stated 10.2 support.
+- **Drupal 11.3+ #[RunTestsInSeparateProcesses] attribute.** ✓ DONE.
+  Added the attribute plus its use import to all 42 kernel test
+  classes across the main module and submodules. The deprecation,
+  which fires now on 11.3 rather than only at 12.0, no longer
+  appears.
+
+## 7. Open follow-up surfaced 2026-07-27
+
+- **fetchAll integer-mode deprecation, module-wide.** Several
+  store/gateway reads call `fetchAll(\PDO::FETCH_ASSOC)`, which is
+  deprecated in Drupal 11.2 and removed in 12.0. The sanctioned
+  replacement, the `FetchAs` enum, does not exist before 11.2, so
+  switching to it drops the `^10.2` support the module advertises.
+  Decision needed: drop 10.2 and adopt the enum, or keep 10.2 and
+  live with the deprecation until the next major-version bump
+  narrows the support range anyway.
