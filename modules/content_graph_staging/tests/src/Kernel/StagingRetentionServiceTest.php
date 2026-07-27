@@ -8,12 +8,14 @@ use Drupal\content_graph_staging\Dispatch\StagingDispatcher;
 use Drupal\content_graph_staging\Dispatch\StagingRetentionService;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Covers StagingRetentionService — the cron sweep for stranded
  * outbound packages.
  */
 #[Group('content_graph_staging')]
+#[RunTestsInSeparateProcesses]
 final class StagingRetentionServiceTest extends KernelTestBase {
 
   /**

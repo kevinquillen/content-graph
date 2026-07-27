@@ -16,11 +16,13 @@ use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests EntityApplier create / create_revision / skip_identical paths.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class EntityApplierTest extends KernelTestBase {
 
   /**

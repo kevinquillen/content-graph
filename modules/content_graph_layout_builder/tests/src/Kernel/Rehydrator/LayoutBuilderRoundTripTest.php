@@ -17,6 +17,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * End-to-end round-trip test: export -> wipe -> import a node with Layout
@@ -26,6 +27,7 @@ use PHPUnit\Framework\Attributes\Group;
  * block_id.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class LayoutBuilderRoundTripTest extends KernelTestBase {
 
   /**

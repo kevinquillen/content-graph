@@ -10,11 +10,13 @@ use Drupal\file\Entity\File;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * End-to-end test: package a File entity with bytes, wipe, apply, verify.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class AssetTransferTest extends KernelTestBase {
 
   /**

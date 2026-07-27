@@ -7,6 +7,7 @@ namespace Drupal\Tests\content_graph\Kernel\Package;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Kernel tests for the cluster-aware chunking contract.
@@ -21,6 +22,7 @@ use PHPUnit\Framework\Attributes\Group;
  * not the indexer's behavior.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ClusterAwareChunkingTest extends KernelTestBase {
 
   /**

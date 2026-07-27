@@ -18,6 +18,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Kernel integration tests for LayoutSectionRehydrator.
@@ -28,6 +29,7 @@ use PHPUnit\Framework\Attributes\Group;
  * the test stubs assumed.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
 
   /**

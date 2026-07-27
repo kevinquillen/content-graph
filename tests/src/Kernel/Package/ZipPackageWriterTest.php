@@ -8,11 +8,13 @@ use Drupal\content_graph\Package\Asset;
 use Drupal\content_graph\Package\PackageWriterInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the streaming ZIP-based package writer.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ZipPackageWriterTest extends KernelTestBase {
 
   /**

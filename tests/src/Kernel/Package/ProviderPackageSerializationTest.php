@@ -10,11 +10,13 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests that provider plugins route serialization through the package layer.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ProviderPackageSerializationTest extends KernelTestBase {
 
   /**

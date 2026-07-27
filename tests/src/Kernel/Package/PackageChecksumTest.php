@@ -7,11 +7,13 @@ namespace Drupal\Tests\content_graph\Kernel\Package;
 use Drupal\content_graph\Package\PackageChecksumInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the package checksum primitives.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class PackageChecksumTest extends KernelTestBase {
 
   /**

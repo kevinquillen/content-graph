@@ -16,11 +16,13 @@ use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\media\Traits\MediaTypeCreationTrait;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests content graph indexing, traversal, and preview behavior.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ContentGraphEndToEndTest extends KernelTestBase {
 
   use MediaTypeCreationTrait;

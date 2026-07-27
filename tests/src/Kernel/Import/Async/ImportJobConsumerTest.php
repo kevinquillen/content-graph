@@ -14,6 +14,7 @@ use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Exercises the async consumer's claim → apply → transition lifecycle.
@@ -25,6 +26,7 @@ use PHPUnit\Framework\Attributes\Group;
  * deterministically without setting up real package fixtures.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ImportJobConsumerTest extends KernelTestBase {
 
   /**

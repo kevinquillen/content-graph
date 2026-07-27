@@ -14,6 +14,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * End-to-end round-trip for translatable entities.
@@ -30,6 +31,7 @@ use PHPUnit\Framework\Attributes\Group;
  * serializer should respect that.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class TranslationRoundTripTest extends KernelTestBase {
 
   /**

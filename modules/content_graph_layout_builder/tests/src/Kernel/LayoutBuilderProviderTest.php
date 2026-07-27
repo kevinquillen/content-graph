@@ -16,6 +16,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the Layout Builder provider against a real layout structure.
@@ -23,6 +24,7 @@ use PHPUnit\Framework\Attributes\Group;
  * @group content_graph
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class LayoutBuilderProviderTest extends KernelTestBase {
 
   /**

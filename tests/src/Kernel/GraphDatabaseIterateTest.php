@@ -7,11 +7,13 @@ namespace Drupal\Tests\content_graph\Kernel;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests GraphDatabase::iterate() pagination.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class GraphDatabaseIterateTest extends KernelTestBase {
 
   /**

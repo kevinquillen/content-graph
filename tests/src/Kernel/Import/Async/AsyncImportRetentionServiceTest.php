@@ -10,6 +10,7 @@ use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Covers the cron-driven retention + stale recovery pipeline.
@@ -19,6 +20,7 @@ use PHPUnit\Framework\Attributes\Group;
  * and asserts the post-state on both the DB and the filesystem.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class AsyncImportRetentionServiceTest extends KernelTestBase {
 
   /**

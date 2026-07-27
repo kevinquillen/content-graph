@@ -12,6 +12,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Kernel coverage for `<drupal-media>` / `<drupal-entity>` discovery
@@ -28,6 +29,7 @@ use PHPUnit\Framework\Attributes\Group;
  * expected shape.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class DefaultEntityProviderRichTextEmbedTest extends KernelTestBase {
 
   /**

@@ -15,11 +15,13 @@ use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * End-to-end tests for ImportApplier: export, wipe, apply, verify.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ImportApplierTest extends KernelTestBase {
 
   /**
