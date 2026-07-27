@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Query;
 
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Fluent builder for recursive Common Table Expression queries.
@@ -208,7 +209,7 @@ final class CommonTableExpressionQuery {
     $sql = $this->toSql();
     $bindings = $this->getBindings();
     $statement = $connection->query($sql, $bindings);
-    return $statement->fetchAll(\PDO::FETCH_ASSOC) ?: [];
+    return $statement->fetchAll(FetchAs::Associative) ?: [];
   }
 
   /**

@@ -7,6 +7,7 @@ namespace Drupal\content_graph;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\ConnectionNotDefinedException;
 use Drupal\Core\Database\Database;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Provides access to the content graph database connection.
@@ -96,7 +97,7 @@ final class GraphDatabase implements GraphDatabaseInterface {
     foreach ($order as $field => $direction) {
       $query->orderBy($field, $direction);
     }
-    return $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    return $query->execute()->fetchAll(FetchAs::Associative);
   }
 
   /**
@@ -133,7 +134,7 @@ final class GraphDatabase implements GraphDatabaseInterface {
       }
       $query->range($offset, $pageSize);
 
-      $rows = $query->execute()->fetchAll(\PDO::FETCH_ASSOC);
+      $rows = $query->execute()->fetchAll(FetchAs::Associative);
       if ($rows === []) {
         return;
       }

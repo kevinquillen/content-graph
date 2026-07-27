@@ -7,6 +7,7 @@ namespace Drupal\content_graph\Import\Async;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\Core\Database\IntegrityConstraintViolationException;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Owns the content_graph_import_job table.
@@ -285,7 +286,7 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
       ->orderBy('job_uuid', 'DESC')
       ->range($offset, $limit)
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
     return array_map(fn (array $row): ImportJob => $this->hydrate($row), $rows);
   }
 
@@ -300,7 +301,7 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
       ->orderBy('job_uuid', 'DESC')
       ->range($offset, $limit)
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
     return array_map(fn (array $row): ImportJob => $this->hydrate($row), $rows);
   }
 
@@ -323,7 +324,7 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
         ], 'IN')
         ->condition('completed_at', $cutoff, '<')
         ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC);
+        ->fetchAll(FetchAs::Associative);
       if ($rows === []) {
         return [];
       }
@@ -356,7 +357,7 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
         ->condition('status', ImportJobStatus::Processing->value)
         ->condition('started_at', $cutoff, '<')
         ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC);
+        ->fetchAll(FetchAs::Associative);
       if ($rows === []) {
         return [];
       }

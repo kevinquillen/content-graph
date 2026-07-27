@@ -7,6 +7,7 @@ namespace Drupal\content_graph\Inventory;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Default inventory generator.
@@ -120,7 +121,7 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
         ->fields('e', ['bundle'])
         ->condition('entity_type', 'block_content')
         ->execute()
-        ->fetchAll(\PDO::FETCH_ASSOC);
+        ->fetchAll(FetchAs::Associative);
       $counts = [];
       foreach ($byBundle as $row) {
         $bundle = $row['bundle'] ?: '(none)';
@@ -152,7 +153,7 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       ->fields('e', ['bundle'])
       ->condition('entity_type', 'paragraph')
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
     $counts = [];
     foreach ($byBundle as $row) {
       $bundle = $row['bundle'] ?: '(none)';
@@ -168,7 +169,7 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       ->fields('e', ['source_entity_type', 'field_name'])
       ->condition('target_entity_type', 'paragraph')
       ->execute()
-      ->fetchAll(\PDO::FETCH_ASSOC);
+      ->fetchAll(FetchAs::Associative);
     $hosts = [];
     foreach ($hostRows as $row) {
       $key = $row['source_entity_type'] . ':' . $row['field_name'];

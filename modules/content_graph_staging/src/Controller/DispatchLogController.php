@@ -18,6 +18,7 @@ use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Renders the dispatch log listing at
@@ -74,7 +75,7 @@ final class DispatchLogController extends ControllerBase {
     if ($uid !== NULL && $uid >= 0) {
       $select->condition('dispatched_by_uid', $uid);
     }
-    $rows = $select->execute()->fetchAll(\PDO::FETCH_ASSOC);
+    $rows = $select->execute()->fetchAll(FetchAs::Associative);
 
     $tableRows = [];
     foreach ($rows as $row) {
