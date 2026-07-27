@@ -10,6 +10,7 @@ use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Covers the ImportJobStore's state machine and dedup guarantees.
@@ -27,6 +28,7 @@ use PHPUnit\Framework\Attributes\Group;
  * guarantees under contention.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ImportJobStoreTest extends KernelTestBase {
 
   /**

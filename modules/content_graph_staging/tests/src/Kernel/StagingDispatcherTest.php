@@ -12,6 +12,7 @@ use Drupal\content_graph_staging\Entity\StagingDestination;
 use Drupal\key\Entity\Key;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Covers StagingDispatcher end-to-end against a stub remote client.
@@ -22,6 +23,7 @@ use PHPUnit\Framework\Attributes\Group;
  * rather than logging, so we cover those too.
  */
 #[Group('content_graph_staging')]
+#[RunTestsInSeparateProcesses]
 final class StagingDispatcherTest extends KernelTestBase {
 
   /**

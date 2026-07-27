@@ -10,11 +10,13 @@ use Drupal\file\Entity\File;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests that assets.json correlates File entity uuids to asset bytes.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class AssetsManifestTest extends KernelTestBase {
 
   /**

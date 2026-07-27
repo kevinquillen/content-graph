@@ -17,11 +17,13 @@ use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests ContentEntitySerializer output for package-bound payloads.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ContentEntitySerializerTest extends KernelTestBase {
 
   /**

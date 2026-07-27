@@ -7,6 +7,7 @@ namespace Drupal\Tests\content_graph\Kernel;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests that user content_hash only reflects packageable identity
@@ -23,6 +24,7 @@ use PHPUnit\Framework\Attributes\Group;
  * activity.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class GraphIndexerUserHashStabilityTest extends KernelTestBase {
 
   /**

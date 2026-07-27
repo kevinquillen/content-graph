@@ -7,6 +7,7 @@ namespace Drupal\Tests\content_graph\Kernel\Query;
 use Drupal\content_graph\Query\CommonTableExpressionQuery;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Kernel-level execution tests for the recursive Common Table
@@ -19,6 +20,7 @@ use PHPUnit\Framework\Attributes\Group;
  * same syntax MySQL 8+/MariaDB 10.2+ accept).
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class CommonTableExpressionQueryKernelTest extends KernelTestBase {
 
   /**

@@ -6,6 +6,7 @@ namespace Drupal\Tests\content_graph\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Kernel tests for GraphTraversal::reachableEntities().
@@ -20,6 +21,7 @@ use PHPUnit\Framework\Attributes\Group;
  * the indexer's revision/asset machinery in the picture.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class GraphTraversalReachableEntitiesTest extends KernelTestBase {
 
   /**

@@ -15,11 +15,13 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Verifies the orchestrator rolls back DB writes when an item fails.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ImportRollbackTest extends KernelTestBase {
 
   /**

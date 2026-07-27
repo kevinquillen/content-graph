@@ -13,11 +13,13 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests round-tripping a package: write with builder, read with reader.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ZipPackageReaderTest extends KernelTestBase {
 
   /**

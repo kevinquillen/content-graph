@@ -10,6 +10,7 @@ use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Verifies that custom reference field types declared by contrib /
@@ -31,6 +32,7 @@ use PHPUnit\Framework\Attributes\Group;
  * assertion — the legacy hardcoded list would skip the custom type.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class CustomFieldTypeIsWalkedTest extends KernelTestBase {
 
   /**

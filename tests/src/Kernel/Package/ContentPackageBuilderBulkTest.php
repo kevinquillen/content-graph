@@ -12,11 +12,13 @@ use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests bulk export modes that bypass dependency closure traversal.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ContentPackageBuilderBulkTest extends KernelTestBase {
 
   /**

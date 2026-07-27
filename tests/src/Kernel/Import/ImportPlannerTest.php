@@ -14,11 +14,13 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the import planner end-to-end against builder-produced packages.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class ImportPlannerTest extends KernelTestBase {
 
   /**

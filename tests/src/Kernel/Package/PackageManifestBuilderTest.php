@@ -8,11 +8,13 @@ use Drupal\content_graph\Package\PackageManifestBuilder;
 use Drupal\content_graph\Package\PackageManifestBuilderInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests manifest.json assembly for promotion packages.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class PackageManifestBuilderTest extends KernelTestBase {
 
   /**

@@ -15,6 +15,7 @@ use Drupal\paragraphs\Entity\Paragraph;
 use Drupal\paragraphs\Entity\ParagraphsType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Round-trip kernel test: build a node with paragraphs (single-level
@@ -35,6 +36,7 @@ use PHPUnit\Framework\Attributes\Group;
  * entity_reference_revisions installed.
  */
 #[Group('content_graph_paragraphs')]
+#[RunTestsInSeparateProcesses]
 final class ParagraphRoundTripTest extends KernelTestBase {
 
   /**

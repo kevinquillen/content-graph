@@ -9,11 +9,13 @@ use Drupal\file\Entity\File;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the asset collector that produces content-addressed Asset records.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class AssetCollectorTest extends KernelTestBase {
 
   /**

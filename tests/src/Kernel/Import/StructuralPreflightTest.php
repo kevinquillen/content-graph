@@ -10,11 +10,13 @@ use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\NodeType;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests StructuralPreflight against synthetic requires blocks.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class StructuralPreflightTest extends KernelTestBase {
 
   /**

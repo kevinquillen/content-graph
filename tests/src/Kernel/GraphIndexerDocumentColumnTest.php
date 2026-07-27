@@ -9,6 +9,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests that the indexer populates content_graph_entity.document.
@@ -20,6 +21,7 @@ use PHPUnit\Framework\Attributes\Group;
  * pipeline work against either backend.
  */
 #[Group('content_graph')]
+#[RunTestsInSeparateProcesses]
 final class GraphIndexerDocumentColumnTest extends KernelTestBase {
 
   /**

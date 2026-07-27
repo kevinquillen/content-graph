@@ -10,6 +10,7 @@ use Drupal\content_graph_remote\Controller\AsyncImportController;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -23,6 +24,7 @@ use Symfony\Component\HttpFoundation\Request;
  */
 #[Group('content_graph')]
 #[Group('content_graph_remote')]
+#[RunTestsInSeparateProcesses]
 final class AsyncImportControllerTest extends KernelTestBase {
 
   /**
