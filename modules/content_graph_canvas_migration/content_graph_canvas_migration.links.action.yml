@@ -1,5 +1,0 @@
-content_graph_canvas_migration.add_mapping:
-  route_name: entity.canvas_migration_mapping.add_form
-  title: 'Add mapping'
-  appears_on:
-    - entity.canvas_migration_mapping.collection
