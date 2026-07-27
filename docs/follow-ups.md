@@ -1183,13 +1183,19 @@ All four closed out 2026-07-27.
   which fires now on 11.3 rather than only at 12.0, no longer
   appears.
 
-## 7. Open follow-up surfaced 2026-07-27
+## 7. Resolved 2026-07-27: Drupal 10 dropped, fetchAll deprecation cleared
 
-- **fetchAll integer-mode deprecation, module-wide.** Several
-  store/gateway reads call `fetchAll(\PDO::FETCH_ASSOC)`, which is
-  deprecated in Drupal 11.2 and removed in 12.0. The sanctioned
-  replacement, the `FetchAs` enum, does not exist before 11.2, so
-  switching to it drops the `^10.2` support the module advertises.
-  Decision needed: drop 10.2 and adopt the enum, or keep 10.2 and
-  live with the deprecation until the next major-version bump
-  narrows the support range anyway.
+- **fetchAll integer-mode deprecation, module-wide.** ✓ DONE.
+  Decision taken: drop Drupal 10 (end of life December 2026) rather
+  than carry a compatibility shim. The whole module family now
+  requires `^11.2 || ^12` (both `.info.yml` and `composer.json`).
+  With 11.2 as the floor the `FetchAs` enum is always present, so
+  all 14 `fetchAll(\PDO::FETCH_ASSOC)` sites now pass
+  `FetchAs::Associative` directly, no DeprecationHelper needed. End
+  users are responsible for keeping their site on a supported core
+  version.
+
+The deprecations that still appear when the kernel suite runs come
+from the contrib Key module (attribute discovery, `@EntityType`
+annotations) and core internals reached through it, not from
+content_graph code.
