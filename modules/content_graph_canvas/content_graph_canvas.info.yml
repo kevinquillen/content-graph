@@ -2,7 +2,7 @@ name: Content Graph Canvas
 type: module
 description: 'Adds Drupal Canvas support to the content_graph projection: discovers component-tree references as graph edges, packages canvas_page entities for export, rewrites component inputs JSON between local target_ids and portable target_uuids during round-trip.'
 package: Content
-core_version_requirement: ^11.2
+core_version_requirement: ^11.2 || ^12
 dependencies:
   - content_graph:content_graph
   - canvas:canvas

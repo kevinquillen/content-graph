@@ -2,7 +2,7 @@ name: Content Graph Remote Dispatch
 type: module
 description: 'Source-side affordances for pushing content_graph packages to remote destinations (staging, QA, peer production, anywhere a content_graph receiver lives). Provides remote destination config entities, a dispatcher service, dispatch logging, and a Send to remote bulk action.'
 package: Content
-core_version_requirement: ^10.2 || ^11 || ^12
+core_version_requirement: ^11.2 || ^12
 dependencies:
   - content_graph:content_graph
   - key:key
