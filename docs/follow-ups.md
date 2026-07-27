@@ -396,8 +396,17 @@ share storage as expected.
 
 ### 2.5 Site Studio → Drupal Canvas migration submodule
 
-**Status:** planned, not started. Scoped against an active client
-with ~few hundred Site Studio pages who wants to exit Cohesion.
+**Split out of this repo.** The experimental
+`content_graph_canvas_migration` and `content_graph_canvas_scaffold`
+modules were removed from content_graph — their level of effort
+(a full page-builder migration product) is well beyond this
+module's stated goal of maintaining a graph projection. They carry
+no runtime dependency on content_graph and now live and version
+independently. This section is retained as design reference.
+
+**Status:** experimental, not validated end-to-end on a real
+customer site. Scoped against an active client with ~few hundred
+Site Studio pages who wants to exit Cohesion.
 
 #### Product positioning: data-portability escape hatch
 
