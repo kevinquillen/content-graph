@@ -98,6 +98,45 @@ final class ContentEntitySerializerTest extends KernelTestBase {
   }
 
   /**
+   * Formatted text fields must carry their text format, not just the value.
+   *
+   * The format is stored data and no part of the import path can rebuild it.
+   * When it was stripped the target stored a NULL format, check_markup() fell
+   * back to plain_text, and imported rich text rendered as escaped HTML tags.
+   */
+  public function testFormattedTextFieldsCarryTheirFormat(): void {
+    NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
+    FieldStorageConfig::create([
+      'entity_type' => 'node',
+      'field_name' => 'field_rich_text',
+      'type' => 'text_long',
+    ])->save();
+    FieldConfig::create([
+      'entity_type' => 'node',
+      'bundle' => 'article',
+      'field_name' => 'field_rich_text',
+      'label' => 'Rich text',
+    ])->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'formatted text node',
+      'status' => 1,
+      'field_rich_text' => [
+        'value' => '<p>New content</p>',
+        'format' => 'full_html',
+      ],
+    ]);
+    $node->save();
+
+    $values = $this->serializer->serialize($node)['fields']['field_rich_text']['values'];
+
+    $this->assertSame('<p>New content</p>', $values[0]['value']);
+    $this->assertSame('full_html', $values[0]['format'], 'The text format must survive serialization.');
+    $this->assertArrayNotHasKey('processed', $values[0], 'The computed processed property must not ship.');
+  }
+
+  /**
    * The `pass` field on user entities must never appear in package payloads.
    *
    * Even the hashed form is sensitive — leaked phpass output is offline
