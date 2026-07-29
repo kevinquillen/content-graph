@@ -64,7 +64,7 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
       throw new \RuntimeException(sprintf('Preview push to %s failed at transport level: %s', $url, $e->getMessage()), 0, $e);
     }
     $status = $response->getStatusCode();
-    $body = $this->decodeJson((string) $response->getBody(), $url);
+    $body = $this->decodeJson((string) $response->getBody(), $url, $status);
     if ($status !== 200) {
       $error = is_array($body) ? ($body['error'] ?? 'unknown') : 'unknown';
       $message = is_array($body) ? ($body['message'] ?? '') : '';
@@ -139,7 +139,7 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
     }
 
     $status = $response->getStatusCode();
-    $body = $this->decodeJson((string) $response->getBody(), $url);
+    $body = $this->decodeJson((string) $response->getBody(), $url, $status);
     if ($status !== 202 && $status !== 200) {
       $error = is_array($body) ? ($body['error'] ?? 'unknown') : 'unknown';
       $message = is_array($body) ? ($body['message'] ?? '') : '';
@@ -178,7 +178,7 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
       throw new \RuntimeException(sprintf('Status poll to %s failed: %s', $url, $e->getMessage()), 0, $e);
     }
     $status = $response->getStatusCode();
-    $body = $this->decodeJson((string) $response->getBody(), $url);
+    $body = $this->decodeJson((string) $response->getBody(), $url, $status);
     if ($status !== 200) {
       throw new \RuntimeException(sprintf(
         'Status GET to %s returned HTTP %d (error=%s).',
@@ -217,7 +217,7 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
       throw new \RuntimeException(sprintf('Cancel DELETE to %s failed: %s', $url, $e->getMessage()), 0, $e);
     }
     $status = $response->getStatusCode();
-    $body = $this->decodeJson((string) $response->getBody(), $url);
+    $body = $this->decodeJson((string) $response->getBody(), $url, $status);
     if ($status !== 200) {
       throw new \RuntimeException(sprintf(
         'Cancel DELETE to %s returned HTTP %d (error=%s).',
@@ -231,13 +231,35 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
 
   /**
    * Decodes a JSON body, throwing a descriptive error on parse failure.
+   *
+   * A non-JSON body almost always means the request never reached the
+   * controller: Drupal served an HTML 403 (auth provider missing, wrong
+   * credentials, missing permission) or a proxy served an error page. The
+   * HTTP status and a body snippet are included because the JSON parse
+   * error alone ("Syntax error") hides the real cause.
+   *
+   * @param string $body
+   *   The raw response body.
+   * @param string $url
+   *   The URL that was requested, for the error message.
+   * @param int|null $status
+   *   The HTTP status code, when the caller has it.
+   *
+   * @return array<mixed>
+   *   The decoded body, or an empty array when it was not a JSON array.
    */
-  private function decodeJson(string $body, string $url): array {
+  private function decodeJson(string $body, string $url, ?int $status = NULL): array {
     try {
       $decoded = json_decode($body, TRUE, 512, JSON_THROW_ON_ERROR);
     }
     catch (\JsonException $e) {
-      throw new \RuntimeException(sprintf('Remote %s returned non-JSON body: %s', $url, $e->getMessage()), 0, $e);
+      throw new \RuntimeException(sprintf(
+        'Remote %s returned a non-JSON body (HTTP %s): %s. First 200 bytes: %s',
+        $url,
+        $status === NULL ? 'unknown' : (string) $status,
+        $e->getMessage(),
+        trim(preg_replace('/\s+/', ' ', strip_tags(substr($body, 0, 200))) ?? ''),
+      ), 0, $e);
     }
     return is_array($decoded) ? $decoded : [];
   }
