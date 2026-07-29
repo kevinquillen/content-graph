@@ -136,13 +136,63 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
   /**
    * {@inheritdoc}
    *
-   * Catch-all default: hash every field on the entity. Specialized
-   * providers that strip volatile or sensitive fields from the
-   * package payload (UserProvider, future ParagraphProvider, etc.)
-   * override this to keep the hash narrowed to the same field set.
+   * Every field except the ones whose values are local to one site.
+   * Specialized providers that strip volatile or sensitive fields from
+   * the package payload (UserProvider and friends) override this to keep
+   * the hash narrowed to the same field set.
+   *
+   * The content_hash exists to answer "is the target's copy of this
+   * entity the same content as the package's copy", so it must not
+   * include values that differ between two sites holding identical
+   * content. Serial IDs and revision IDs come from per-site sequences,
+   * and `changed` / revision metadata move every time either site
+   * saves. Hashing those made the target's hash diverge from the
+   * source's the instant an import landed, so the very next push of
+   * the same entity planned as a false `conflict` and aborted the
+   * whole apply.
    */
   public function hashableFields(EntityInterface $entity): ?array {
-    return NULL;
+    if (!$entity instanceof ContentEntityInterface) {
+      return NULL;
+    }
+    $excluded = $this->siteLocalFieldNames($entity);
+    $hashable = [];
+    foreach ($entity->getFieldDefinitions() as $field_name => $definition) {
+      if (isset($excluded[$field_name]) || $definition->getType() === 'changed') {
+        continue;
+      }
+      $hashable[] = $field_name;
+    }
+    return $hashable;
+  }
+
+  /**
+   * Field names whose values are meaningful only on the site that holds them.
+   *
+   * Derived from the entity type definition rather than hardcoded, so
+   * custom entity types with different key names are covered too.
+   *
+   * @param \Drupal\Core\Entity\ContentEntityInterface $entity
+   *   The entity being indexed.
+   *
+   * @return array<string, true>
+   *   Excluded field names, as a set for O(1) lookup.
+   */
+  private function siteLocalFieldNames(ContentEntityInterface $entity): array {
+    $definition = $entity->getEntityType();
+    $names = [
+      $definition->getKey('id'),
+      $definition->getKey('revision'),
+      $definition->getKey('revision_translation_affected'),
+      ...array_values($definition->getRevisionMetadataKeys()),
+    ];
+    $excluded = [];
+    foreach ($names as $name) {
+      if (is_string($name) && $name !== '') {
+        $excluded[$name] = TRUE;
+      }
+    }
+    return $excluded;
   }
 
   /**
