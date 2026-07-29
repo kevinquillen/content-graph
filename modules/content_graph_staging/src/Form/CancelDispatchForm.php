@@ -36,19 +36,19 @@ final class CancelDispatchForm extends ConfirmFormBase {
    *
    * @var array<string, mixed>|null
    */
-  private ?array $row = NULL;
+  protected ?array $row = NULL;
 
   /**
    * The dispatch log row id being cancelled.
    *
    * @var int
    */
-  private int $dispatchId = 0;
+  protected int $dispatchId = 0;
 
   public function __construct(
-    private readonly DispatchLogInterface $dispatchLog,
-    private readonly AsyncRemoteImportClientInterface $remoteClient,
-    private readonly KeyRepositoryInterface $keyRepository,
+    protected DispatchLogInterface $dispatchLog,
+    protected AsyncRemoteImportClientInterface $remoteClient,
+    protected KeyRepositoryInterface $keyRepository,
   ) {
   }
 

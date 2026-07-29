@@ -29,9 +29,9 @@ final class ContentGraphPreviewForm extends FormBase {
    *   The entity type manager.
    */
   public function __construct(
-    private readonly GraphLiveIndexerInterface $graphLiveIndexer,
-    private readonly GraphTraversalInterface $graphTraversal,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
+    protected GraphLiveIndexerInterface $graphLiveIndexer,
+    protected GraphTraversalInterface $graphTraversal,
+    protected EntityTypeManagerInterface $entityTypeManager,
   ) {
   }
 
