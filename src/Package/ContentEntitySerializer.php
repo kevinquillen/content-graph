@@ -46,13 +46,18 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
    *
    * `target_id` is replaced by `target_uuid`. `target_revision_id` is dropped
    * because revision IDs do not transfer; the importer will resolve the target
-   * entity's latest default revision instead. `format` and `processed` are
-   * text-format artifacts the importer recomputes from the value.
+   * entity's latest default revision instead. `processed` is a computed
+   * property the text field recalculates from value plus format on render.
+   *
+   * `format` is deliberately NOT stripped. It is stored data, not a computed
+   * artifact, and nothing in the import path can reconstruct it from the
+   * value. Dropping it wrote a NULL format on the target, which makes
+   * check_markup() fall back to the fallback format (plain_text) and escape
+   * the markup, so imported rich text rendered as visible HTML tags.
    */
   private const STRIPPED_ITEM_KEYS = [
     'target_id',
     'target_revision_id',
-    'format',
     'processed',
   ];
 
@@ -289,7 +294,7 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
   }
 
   /**
-   * Serializes a scalar item, dropping computed text-format artifacts.
+   * Serializes a scalar item, dropping computed and source-local keys.
    */
   private function serializeScalarItem(FieldItemInterface $item): ?array {
     $value = $item->getValue();
