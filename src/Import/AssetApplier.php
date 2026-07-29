@@ -146,7 +146,10 @@ final readonly class AssetApplier implements AssetApplierInterface {
   }
 
   /**
+   * Finds the assets manifest row for a File entity UUID.
+   *
    * @return array<string, mixed>|null
+   *   The matching asset row, or NULL when no row references the UUID.
    */
   private function lookupAssetRow(string $fileUuid, ?array $assetsManifest): ?array {
     if ($assetsManifest === NULL) {

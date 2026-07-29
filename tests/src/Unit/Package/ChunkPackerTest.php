@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Unit\Package;
 
-use Drupal\content_graph\Package\Chunk;
 use Drupal\content_graph\Package\ChunkPacker;
 use Drupal\content_graph\Package\RootCluster;
 use PHPUnit\Framework\Attributes\Group;
@@ -30,8 +29,7 @@ final class ChunkPackerTest extends TestCase {
   }
 
   /**
-   * Invalid chunk size raises a typed error so the bug surfaces at
-   * the caller rather than later.
+   * Rejects a non-positive chunk size with a typed exception.
    */
   public function testZeroChunkSizeThrows(): void {
     $packer = new ChunkPacker();
@@ -86,10 +84,11 @@ final class ChunkPackerTest extends TestCase {
   }
 
   /**
-   * Two clusters that together would exceed the cap go in separate
-   * chunks. Each chunk is self-contained — shared dependencies
-   * appear in both chunks (small duplication cost, idempotent
-   * at apply time).
+   * Splits clusters that exceed the cap into separate chunks.
+   *
+   * Each chunk is self-contained, so shared dependencies appear in
+   * both chunks (a small duplication cost that is idempotent at
+   * apply time).
    */
   public function testOverflowSplitsIntoSeparateChunks(): void {
     $packer = new ChunkPacker();
@@ -115,8 +114,9 @@ final class ChunkPackerTest extends TestCase {
   }
 
   /**
-   * A cluster larger than the cap ships intact in an oversized chunk —
-   * data fidelity beats chunk-size adherence.
+   * Ships a cluster larger than the cap intact in an oversized chunk.
+   *
+   * Data fidelity beats chunk-size adherence.
    */
   public function testClusterLargerThanCapShipsOversized(): void {
     $packer = new ChunkPacker();
@@ -133,9 +133,10 @@ final class ChunkPackerTest extends TestCase {
   }
 
   /**
-   * Oversized cluster after some small clusters: the in-flight chunk
-   * closes cleanly, the oversized cluster gets its own chunk, and
-   * subsequent small clusters can keep packing.
+   * Closes the in-flight chunk before shipping an oversized cluster.
+   *
+   * The oversized cluster gets its own chunk, and subsequent small
+   * clusters can keep packing afterwards.
    */
   public function testOversizedClusterClosesInFlightChunkAndStartsFresh(): void {
     $packer = new ChunkPacker();
@@ -167,8 +168,9 @@ final class ChunkPackerTest extends TestCase {
   }
 
   /**
-   * Multiple clusters packing into one chunk: contents preserve
-   * insertion order, root selectors track all contributing roots.
+   * Preserves insertion order when packing clusters into one chunk.
+   *
+   * Root selectors track all contributing roots.
    */
   public function testMultipleClustersPackingPreservesOrder(): void {
     $packer = new ChunkPacker();
@@ -197,11 +199,12 @@ final class ChunkPackerTest extends TestCase {
   }
 
   /**
-   * Regression: when a cluster causes overflow into a new chunk, the
-   * NEW chunk gets the cluster's FULL contents — even keys that
-   * happened to also exist in the now-closed chunk. Self-containment
-   * is what makes chunks individually applyable; deduplication is
-   * only within a single chunk, never across chunks.
+   * Carries a cluster's full contents into the overflow chunk.
+   *
+   * The new chunk gets the cluster's full contents, even keys that
+   * also exist in the now-closed chunk. Self-containment is what
+   * makes chunks individually applyable; deduplication happens only
+   * within a single chunk, never across chunks.
    */
   public function testOverflowChunkCarriesFullClusterIncludingSharedDependency(): void {
     $packer = new ChunkPacker();
@@ -263,8 +266,9 @@ final class ChunkPackerTest extends TestCase {
   }
 
   /**
-   * A second oversized cluster gets its own chunk too — each gets
-   * the oversized flag independently.
+   * Gives a second oversized cluster its own chunk.
+   *
+   * Each oversized cluster gets the oversized flag independently.
    */
   public function testTwoOversizedClustersEachGetTheirOwnChunk(): void {
     $packer = new ChunkPacker();

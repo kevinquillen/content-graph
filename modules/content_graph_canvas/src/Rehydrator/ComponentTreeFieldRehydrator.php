@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_canvas\Rehydrator;
 
+use Psr\Log\LoggerInterface;
 use Drupal\content_graph\Import\EntityMatcherInterface;
 use Drupal\content_graph\Import\FieldRehydratorInterface;
 use Drupal\content_graph_canvas\Schema\CanvasComponentSchemaReaderInterface;
@@ -103,8 +104,14 @@ final readonly class ComponentTreeFieldRehydrator implements FieldRehydratorInte
    *
    * @param array<string, mixed> $inputs
    *   Decoded inputs JSON from one component_tree item.
+   * @param string $componentId
+   *   Component config id; used to look up the prop schema.
+   * @param int $delta
+   *   The component_tree item delta; used for log and warning context.
    * @param list<string> $warnings
-   *   Mutable warning list.
+   *   Mutable warning list; appended to when a reference can't resolve.
+   * @param \Psr\Log\LoggerInterface $logger
+   *   Channel used to log the config-drift pass-through notice.
    *
    * @return array<string, mixed>
    *   Inputs with reference items translated to local target_id shape.
@@ -114,7 +121,7 @@ final readonly class ComponentTreeFieldRehydrator implements FieldRehydratorInte
     string $componentId,
     int $delta,
     array &$warnings,
-    \Psr\Log\LoggerInterface $logger,
+    LoggerInterface $logger,
   ): array {
     $refProps = $this->schemaReader->entityReferenceProps($componentId);
     if ($refProps === []) {
@@ -149,7 +156,21 @@ final readonly class ComponentTreeFieldRehydrator implements FieldRehydratorInte
    *
    * Inverse of CanvasPageProvider::translateValueLocalIdToUuid.
    *
+   * @param mixed $value
+   *   The prop value from decoded inputs; single item, list, or null.
+   * @param string $targetType
+   *   The entity type the prop references (from schema).
+   * @param string $componentId
+   *   Component config id; used for warning context.
+   * @param string $propName
+   *   The input-prop name being translated; used for warning context.
+   * @param int $delta
+   *   The component_tree item delta; used for warning context.
    * @param list<string> $warnings
+   *   Mutable warning list; appended to when a reference can't resolve.
+   *
+   * @return mixed
+   *   Rewritten value, same shape as input.
    */
   private function translateValueToLocalId(
     mixed $value,
@@ -183,7 +204,21 @@ final readonly class ComponentTreeFieldRehydrator implements FieldRehydratorInte
   /**
    * Translates one `{target_uuid: ...}` item back to `{target_id: ...}`.
    *
+   * @param array<string, mixed> $item
+   *   One reference item in `{target_uuid: ...}` shape.
+   * @param string $targetType
+   *   The entity type the prop references (from schema).
+   * @param string $componentId
+   *   Component config id; used for warning context.
+   * @param string $propName
+   *   The input-prop name being translated; used for warning context.
+   * @param int $delta
+   *   The component_tree item delta; used for warning context.
    * @param list<string> $warnings
+   *   Mutable warning list; appended to when the uuid can't resolve.
+   *
+   * @return array<string, mixed>
+   *   The item with target_uuid swapped for a local target_id.
    */
   private function translateSingleReference(
     array $item,

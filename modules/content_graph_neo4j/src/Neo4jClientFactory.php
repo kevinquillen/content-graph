@@ -12,9 +12,10 @@ use Laudis\Neo4j\Contracts\ClientInterface;
 /**
  * Builds a Neo4j client from Drupal's $settings array.
  *
- * Connection details live in settings.php under $settings['content_graph_neo4j']
- * rather than the $databases array because Drupal's database abstraction is
- * SQL-shaped and offers no benefit over the Neo4j-native Bolt/HTTP client.
+ * Connection details live in settings.php under
+ * $settings['content_graph_neo4j'] rather than the $databases array because
+ * Drupal's database abstraction is SQL-shaped and offers no benefit over the
+ * Neo4j-native Bolt/HTTP client.
  *
  * Expected settings shape:
  * @code

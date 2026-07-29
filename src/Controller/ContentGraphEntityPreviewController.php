@@ -41,6 +41,10 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
    *   The graph normalizer.
    * @param \Drupal\content_graph\SensitiveFieldRedactor $redactor
    *   Denylist-based redactor for fields that must never leave the server.
+   * @param \Drupal\content_graph\LayoutPositionCache $layoutCache
+   *   The layout position cache.
+   * @param \Drupal\Core\Entity\EntityRepositoryInterface $entityRepository
+   *   The entity repository.
    */
   public function __construct(
     private readonly GraphLiveIndexerInterface $graphLiveIndexer,
@@ -273,8 +277,10 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
    * layout_builder being installed.
    *
    * @param \Drupal\Core\Field\FieldItemListInterface $items
+   *   The layout_section field item list to render.
    *
    * @return list<array<string, mixed>>
+   *   A list of section descriptors keyed by layout metadata and components.
    */
   private function readableLayoutSection(FieldItemListInterface $items): array {
     if (!class_exists(Section::class)) {
@@ -582,9 +588,10 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
   }
 
   /**
-   * Builds a machine-name → human label map for the entity types in
-   * the closure. The legend renders the human labels; machine names
-   * remain in node.type for CSS/var lookups.
+   * Builds a machine-name to human label map for the closure entity types.
+   *
+   * The legend renders the human labels; machine names remain in node.type
+   * for CSS and variable lookups.
    */
   private function entityTypeLabels(array $nodes): array {
     $seen = [];

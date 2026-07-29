@@ -383,11 +383,7 @@ function content_graph_update_10002(): void {
       'description' => 'Normalized + redacted entity payload as JSON.',
     ]);
   }
-  \Drupal::messenger()->addStatus(t(
-    'Added the document column to content_graph_entity. Run '
-    . '<code>drush content-graph:rebuild</code> to backfill it for '
-    . 'existing rows.',
-  ));
+  \Drupal::messenger()->addStatus(t('Added the document column to content_graph_entity. Run <code>drush content-graph:rebuild</code> to backfill it for existing rows.'));
 }
 
 /**

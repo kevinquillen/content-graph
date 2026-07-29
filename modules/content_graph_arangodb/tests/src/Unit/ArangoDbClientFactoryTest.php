@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_arangodb\Unit;
 
+use ArangoDBClient\Connection;
 use Drupal\content_graph_arangodb\ArangoDbClientFactory;
 use Drupal\Core\Site\Settings;
 use PHPUnit\Framework\Attributes\Group;
@@ -27,6 +28,9 @@ final class ArangoDbClientFactoryTest extends TestCase {
     new Settings([]);
   }
 
+  /**
+   * Tests that unconfigured settings throw a RuntimeException.
+   */
   public function testMissingSettingsThrows(): void {
     new Settings([]);
     $this->expectException(\RuntimeException::class);
@@ -34,6 +38,9 @@ final class ArangoDbClientFactoryTest extends TestCase {
     ArangoDbClientFactory::fromSettings(new Settings([]));
   }
 
+  /**
+   * Tests that an empty endpoint throws a RuntimeException.
+   */
   public function testEmptyEndpointThrows(): void {
     new Settings(['content_graph_arangodb' => ['endpoint' => '']]);
     $this->expectException(\RuntimeException::class);
@@ -42,6 +49,9 @@ final class ArangoDbClientFactoryTest extends TestCase {
     );
   }
 
+  /**
+   * Tests that valid settings return a Connection instance.
+   */
   public function testValidSettingsReturnsConnection(): void {
     $settings = new Settings([
       'content_graph_arangodb' => [
@@ -54,7 +64,7 @@ final class ArangoDbClientFactoryTest extends TestCase {
     $connection = ArangoDbClientFactory::fromSettings($settings);
     // The Connection class is final (and connects lazily); type-check
     // is the success signal.
-    $this->assertInstanceOf(\ArangoDBClient\Connection::class, $connection);
+    $this->assertInstanceOf(Connection::class, $connection);
   }
 
 }

@@ -36,6 +36,7 @@ interface PackageChecksumInterface {
    *   Map of package-relative path to SHA-256 hex digest.
    *
    * @return array{algorithm: string, files: array<string, string>}
+   *   The checksums.json structure.
    */
   public function manifest(array $pathHashes): array;
 

@@ -29,6 +29,9 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph')]
 final class DefaultEntityProviderSupportsTest extends TestCase {
 
+  /**
+   * The default entity provider under test.
+   */
   private DefaultEntityProvider $provider;
 
   /**
@@ -45,11 +48,17 @@ final class DefaultEntityProviderSupportsTest extends TestCase {
     );
   }
 
+  /**
+   * Rejects an entity that is not a content entity.
+   */
   public function testRejectsNonContentEntity(): void {
     $entity = $this->createMock(EntityInterface::class);
     $this->assertFalse($this->provider->supports($entity));
   }
 
+  /**
+   * Accepts a content entity that exposes a UUID.
+   */
   public function testAcceptsContentEntityWithUuid(): void {
     $entity = $this->createMock(ContentEntityInterface::class);
     $entity->method('uuid')->willReturn('0b6af32e-1234-…');
@@ -57,7 +66,9 @@ final class DefaultEntityProviderSupportsTest extends TestCase {
   }
 
   /**
-   * Reproduces the votingapi vote_result case — content entity whose
+   * Rejects a content entity whose uuid() returns NULL.
+   *
+   * Reproduces the votingapi vote_result case, a content entity whose
    * uuid() returns NULL because the inherited uuid base field was
    * dropped by an overriding baseFieldDefinitions().
    */
@@ -71,9 +82,10 @@ final class DefaultEntityProviderSupportsTest extends TestCase {
   }
 
   /**
-   * Belt-and-suspenders: entity whose uuid() returns the empty string
-   * is also rejected. Some custom storage implementations return ''
-   * instead of NULL for missing keys.
+   * Rejects a content entity whose uuid() returns an empty string.
+   *
+   * Belt-and-suspenders coverage: some custom storage implementations
+   * return '' instead of NULL for missing keys.
    */
   public function testRejectsContentEntityWithEmptyStringUuid(): void {
     $entity = $this->createMock(ContentEntityInterface::class);

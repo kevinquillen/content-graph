@@ -96,7 +96,15 @@ final readonly class LayoutSectionRehydrator implements FieldRehydratorInterface
   /**
    * Rehydrates one Section. Returns NULL when the payload is malformed.
    *
+   * @param array<string, mixed> $payload
+   *   The portable section payload to rehydrate.
+   * @param int $sectionIndex
+   *   The zero-based index of the section within the field value list.
    * @param list<string> $warnings
+   *   Collected warning messages, appended to by reference.
+   *
+   * @return \Drupal\layout_builder\Section|null
+   *   The rehydrated section, or NULL when the payload is malformed.
    */
   private function rehydrateSection(array $payload, int $sectionIndex, array &$warnings): ?Section {
     $layoutId = $payload['layout_id'] ?? NULL;
@@ -124,10 +132,18 @@ final readonly class LayoutSectionRehydrator implements FieldRehydratorInterface
   }
 
   /**
-   * Rehydrates one SectionComponent. Returns NULL when payload is malformed
-   * or its block reference fails to resolve.
+   * Rehydrates one SectionComponent.
    *
+   * Returns NULL when the payload is malformed or its block reference fails
+   * to resolve.
+   *
+   * @param array<string, mixed> $payload
+   *   The portable component payload to rehydrate.
    * @param list<string> $warnings
+   *   Collected warning messages, appended to by reference.
+   *
+   * @return \Drupal\layout_builder\SectionComponent|null
+   *   The rehydrated component, or NULL when it is dropped.
    */
   private function rehydrateComponent(array $payload, array &$warnings): ?SectionComponent {
     $uuid = (string) ($payload['uuid'] ?? '');
@@ -157,10 +173,17 @@ final readonly class LayoutSectionRehydrator implements FieldRehydratorInterface
    * Returns NULL when the component should be dropped (e.g. inline block
    * uuid that does not resolve, unknown plugin family).
    *
+   * @param string $pluginId
+   *   The component plugin id.
    * @param array<string, mixed> $configuration
+   *   The portable component configuration.
+   * @param string $componentUuid
+   *   The component UUID, used in warning messages.
    * @param list<string> $warnings
+   *   Collected warning messages, appended to by reference.
    *
    * @return array<string, mixed>|null
+   *   The runtime configuration, or NULL when the component is dropped.
    */
   private function resolveConfiguration(string $pluginId, array $configuration, string $componentUuid, array &$warnings): ?array {
     [$family] = $this->splitPluginId($pluginId);
@@ -187,7 +210,15 @@ final readonly class LayoutSectionRehydrator implements FieldRehydratorInterface
       return $configuration;
     }
 
-    if (in_array($family, ['block_content', 'field_block', 'views_block', 'system_branding_block', 'system_menu_block', 'broken'], TRUE)) {
+    $passthroughFamilies = [
+      'block_content',
+      'field_block',
+      'views_block',
+      'system_branding_block',
+      'system_menu_block',
+      'broken',
+    ];
+    if (in_array($family, $passthroughFamilies, TRUE)) {
       // Reusable block_content, field blocks, views blocks, and stock
       // core blocks need no translation — their plugin id carries
       // everything Drupal needs, and the configuration is portable.
@@ -206,6 +237,7 @@ final readonly class LayoutSectionRehydrator implements FieldRehydratorInterface
    * Splits a plugin id on the first colon.
    *
    * @return array{0: string, 1: string}
+   *   The plugin type and the remainder following the first colon.
    */
   private function splitPluginId(string $pluginId): array {
     $idx = strpos($pluginId, ':');

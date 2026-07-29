@@ -395,6 +395,16 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
    * single-statement filter, so the gate is atomic — no race window
    * between read and write.
    *
+   * @param string $jobUuid
+   *   Identifier of the job being transitioned.
+   * @param \Drupal\content_graph\Import\Async\ImportJobStatus $to
+   *   The terminal status to move the job into.
+   * @param array<string, mixed>|null $report
+   *   The report payload to persist, or NULL when none exists.
+   * @param \Drupal\content_graph\Import\Async\ImportJobFailureKind|null $failureKind
+   *   The failure category for failed transitions, or NULL otherwise.
+   * @param string|null $errorSummary
+   *   Single-line error summary, or NULL on success.
    * @param list<ImportJobStatus> $legalFrom
    *   States the job is allowed to be in immediately before this
    *   transition.

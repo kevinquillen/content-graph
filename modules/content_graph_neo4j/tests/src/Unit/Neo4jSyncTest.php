@@ -23,15 +23,25 @@ use Psr\Log\LoggerInterface;
 #[Group('content_graph_neo4j')]
 final class Neo4jSyncTest extends TestCase {
 
+  /**
+   * Mocked Neo4j client that records every run() call.
+   */
   private ClientInterface $client;
 
+  /**
+   * Mocked graph database used to build query parameters.
+   */
   private GraphDatabaseInterface $graphDatabase;
 
+  /**
+   * The sync service under test.
+   */
   private Neo4jSync $sync;
 
   /**
-   * Captures every $client->run() call in execution order so tests
-   * can assert which Cypher statements were emitted.
+   * Captured $client->run() calls in execution order.
+   *
+   * Lets tests assert which Cypher statements were emitted.
    *
    * @var list<array{cypher: string, params: array}>
    */
@@ -90,8 +100,9 @@ final class Neo4jSyncTest extends TestCase {
   }
 
   /**
-   * syncEntity on an unknown entity is a no-op — Neo4jSync never
-   * synthesizes nodes from thin air; SQL must be the source.
+   * SyncEntity on an unknown entity is a no-op.
+   *
+   * Neo4jSync never synthesizes nodes from thin air; SQL must be the source.
    */
   public function testSyncEntityNoOpsWhenSqlRowAbsent(): void {
     $this->graphDatabase->expects($this->once())
@@ -174,8 +185,9 @@ final class Neo4jSyncTest extends TestCase {
   }
 
   /**
-   * Edges with no target_uuid (unresolved references) are skipped to
-   * avoid creating phantom relationships in Neo4j.
+   * Edges with no target_uuid (unresolved references) are skipped.
+   *
+   * This avoids creating phantom relationships in Neo4j.
    */
   public function testEdgesWithoutTargetUuidAreSkipped(): void {
     $this->graphDatabase->method('rows')
@@ -190,7 +202,8 @@ final class Neo4jSyncTest extends TestCase {
             'content_hash' => str_repeat('b', 64),
             'langcode' => 'en',
             'deleted' => 0,
-          ]];
+          ],
+          ];
         }
         if ($table === 'content_graph_edge') {
           return [
@@ -235,7 +248,8 @@ final class Neo4jSyncTest extends TestCase {
             'content_hash' => str_repeat('c', 64),
             'langcode' => NULL,
             'deleted' => 0,
-          ]];
+          ],
+          ];
         }
         if ($table === 'content_graph_asset') {
           return [[
@@ -244,7 +258,8 @@ final class Neo4jSyncTest extends TestCase {
             'sha256' => str_repeat('d', 64),
             'size' => 12345,
             'mime' => 'image/png',
-          ]];
+          ],
+          ];
         }
         return [];
       });
@@ -262,7 +277,7 @@ final class Neo4jSyncTest extends TestCase {
   }
 
   /**
-   * deleteEntity issues DETACH DELETE for both :Entity and (file only) :File.
+   * DeleteEntity issues DETACH DELETE for both :Entity and (file only) :File.
    */
   public function testDeleteEntityDetachesBothLabels(): void {
     $this->sync->deleteEntity('file', 'file-uuid');
@@ -294,7 +309,7 @@ final class Neo4jSyncTest extends TestCase {
   }
 
   /**
-   * purge() drops both labels' subgraphs.
+   * Purge() drops both labels' subgraphs.
    */
   public function testPurgeDropsEntityAndFileSubgraphs(): void {
     $this->sync->purge();
@@ -313,7 +328,7 @@ final class Neo4jSyncTest extends TestCase {
   }
 
   /**
-   * bulkSync walks every projection row and reports counts.
+   * BulkSync walks every projection row and reports counts.
    */
   public function testBulkSyncWalksProjectionAndReportsCounts(): void {
     $rows = [

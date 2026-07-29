@@ -67,7 +67,7 @@ final class ArangoDbSettingsForm extends ConfigFormBase {
       '#title' => $this->t('Sync mode'),
       '#default_value' => $config->get('sync_mode') ?: 'queued',
       '#options' => [
-        'queued' => $this->t('Queued (recommended). Entity changes enqueue a sync job; Drupal\'s queue runner processes asynchronously. Saves stay fast even when ArangoDB is slow.'),
+        'queued' => $this->t("Queued (recommended). Entity changes enqueue a sync job; Drupal's queue runner processes asynchronously. Saves stay fast even when ArangoDB is slow."),
         'incremental' => $this->t('Incremental. Sync runs inline on every entity save and delete. Lowest latency, but a slow ArangoDB slows down content edits.'),
         'disabled' => $this->t('Disabled. Hooks are no-ops. Reconcile manually via <code>drush content-graph:arangodb-sync</code>.'),
       ],

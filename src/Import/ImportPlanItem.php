@@ -16,7 +16,24 @@ namespace Drupal\content_graph\Import;
 final readonly class ImportPlanItem {
 
   /**
+   * Constructs an ImportPlanItem.
+   *
+   * @param string $entityType
+   *   The packaged entity type ID.
+   * @param string $uuid
+   *   The packaged entity UUID.
+   * @param string|null $bundle
+   *   The packaged bundle, or NULL for entity types without bundles.
+   * @param \Drupal\content_graph\Import\PlanItemStatus $status
+   *   The action the applier would take for this entity.
+   * @param string|null $packagedHash
+   *   Content hash of the packaged entity.
+   * @param string|null $targetHash
+   *   Content hash of the matched target entity, or NULL when no match.
+   * @param string|null $reason
+   *   Human-readable explanation for the chosen status.
    * @param array<string, mixed> $detail
+   *   Status-specific extra detail.
    */
   public function __construct(
     public string $entityType,
@@ -34,6 +51,7 @@ final readonly class ImportPlanItem {
    * Serializes the item for JSON or table rendering.
    *
    * @return array<string, mixed>
+   *   The plan item data keyed by field name.
    */
   public function toArray(): array {
     return [

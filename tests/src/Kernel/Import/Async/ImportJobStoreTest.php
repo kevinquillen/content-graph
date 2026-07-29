@@ -40,6 +40,9 @@ final class ImportJobStoreTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The import job store under test.
+   */
   private ImportJobStoreInterface $store;
 
   /**
@@ -60,7 +63,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * createOrReturnExisting inserts a queued job with a fresh uuid + token.
+   * CreateOrReturnExisting inserts a queued job with a fresh uuid + token.
    */
   public function testCreateProducesQueuedJobWithFreshIdentity(): void {
     $job = $this->store->createOrReturnExisting(
@@ -147,7 +150,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * markProcessing transitions queued → processing and bumps attempts.
+   * MarkProcessing transitions queued → processing and bumps attempts.
    */
   public function testMarkProcessingClaimsQueuedJob(): void {
     $job = $this->makeQueuedJob();
@@ -184,7 +187,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * markProcessing on an unknown uuid returns NULL without throwing.
+   * MarkProcessing on an unknown uuid returns NULL without throwing.
    */
   public function testMarkProcessingReturnsNullForUnknownJob(): void {
     $this->assertNull($this->store->markProcessing('not-a-real-uuid'));
@@ -206,7 +209,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * markFailed accepts either queued (preflight) or processing (apply) origin.
+   * MarkFailed accepts either queued (preflight) or processing (apply) origin.
    */
   public function testMarkFailedAcceptsQueuedAndProcessingPredecessors(): void {
     $queuedJob = $this->makeQueuedJob();
@@ -262,7 +265,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * updateProgress only writes when the job is in processing.
+   * UpdateProgress only writes when the job is in processing.
    *
    * Queued and terminal jobs ignore progress writes — the applier's
    * progress callback can fire spuriously without poisoning a
@@ -287,7 +290,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * cancelQueued succeeds for queued jobs, fails for processing/terminal.
+   * CancelQueued succeeds for queued jobs, fails for processing/terminal.
    */
   public function testCancelQueuedOnlyAffectsQueuedJobs(): void {
     $queuedJob = $this->makeQueuedJob();
@@ -306,7 +309,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * purgeOlderThan deletes terminal rows past the cutoff only.
+   * PurgeOlderThan deletes terminal rows past the cutoff only.
    */
   public function testPurgeRemovesOldTerminalRows(): void {
     $oldJob = $this->makeQueuedJob();
@@ -335,7 +338,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * markStaleProcessingAsFailed flips long-running processing rows.
+   * MarkStaleProcessingAsFailed flips long-running processing rows.
    */
   public function testStaleProcessingFlipsToFailed(): void {
     $stuckJob = $this->makeQueuedJob();
@@ -370,11 +373,12 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * A report containing non-UTF8 bytes raises JsonException at terminal
-   * transition rather than silently writing an empty/false column.
+   * Rejects a report containing non-UTF8 bytes at the terminal transition.
    *
-   * The store's contract is "the report column is either NULL or
-   * valid JSON" — caller is expected to sanitize before retry.
+   * A JsonException is raised rather than silently writing an empty or
+   * false column. The store's contract is that the report column is
+   * either NULL or valid JSON, so the caller is expected to sanitize
+   * before retry.
    */
   public function testInvalidReportRaisesJsonExceptionInsteadOfSilentLoss(): void {
     $job = $this->makeQueuedJob();
@@ -386,7 +390,7 @@ final class ImportJobStoreTest extends KernelTestBase {
   }
 
   /**
-   * listForOperator returns operator's jobs newest-first.
+   * ListForOperator returns operator's jobs newest-first.
    */
   public function testListForOperatorOrdersNewestFirst(): void {
     $a = $this->makeQueuedJob('op-A');

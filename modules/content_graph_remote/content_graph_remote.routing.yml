@@ -42,6 +42,8 @@ content_graph_remote.import_job_status:
     _controller: 'Drupal\content_graph_remote\Controller\AsyncImportController::status'
   methods: [GET]
   requirements:
+    # Access is enforced by the controller via a constant-time
+    # status_token comparison, so no route-level restriction applies.
     _access: 'TRUE'
     job_uuid: '[a-f0-9-]{8,128}'
   options:

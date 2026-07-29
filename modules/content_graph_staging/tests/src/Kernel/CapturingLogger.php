@@ -22,16 +22,19 @@ use Psr\Log\AbstractLogger;
 final class CapturingLogger extends AbstractLogger {
 
   /**
+   * The captured log records, one entry per log() call.
+   *
    * @var list<array{level: string, message: string, context: array}>
    */
   public array $records = [];
 
   /**
-   * RFC 5424 integer → PSR-3 string. Drupal's LoggerChannel::log()
-   * converts the level to its RFC integer before fanning out to
-   * registered loggers, so a logger added via `addLogger()` sees
-   * `4` rather than `'warning'`. Normalizing here keeps test
-   * assertions readable.
+   * Maps RFC 5424 integer levels to PSR-3 string level names.
+   *
+   * Drupal's LoggerChannel::log() converts the level to its RFC
+   * integer before fanning out to registered loggers, so a logger
+   * added via `addLogger()` sees `4` rather than `'warning'`.
+   * Normalizing here keeps test assertions readable.
    */
   private const LEVEL_NAMES = [
     0 => 'emergency',

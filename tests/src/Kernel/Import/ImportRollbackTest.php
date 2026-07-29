@@ -135,7 +135,7 @@ final readonly class FailingEntityApplier implements EntityApplierInterface {
   }
 
   /**
-   *
+   * {@inheritdoc}
    */
   public function apply(ImportPlanItem $item, array $payload, ?EntityInterface $existing): EntityApplierResult {
     if ($item->entityType === $this->failOnEntityType) {

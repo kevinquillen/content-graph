@@ -24,11 +24,17 @@ interface StructuralDependencyCollectorInterface {
    * simultaneously.
    *
    * @param iterable<\Drupal\Core\Entity\ContentEntityInterface> $entities
+   *   The entities to fold into the requires block.
    *
    * @return array{
    *   modules: list<string>,
    *   bundles: list<array{entity_type: string, bundle: string}>,
-   *   fields: list<array{entity_type: string, bundle: string, field: string, type: string}>,
+   *   fields: list<array{
+   *     entity_type: string,
+   *     bundle: string,
+   *     field: string,
+   *     type: string,
+   *   }>,
    *   }
    *   Modules and tuples sorted deterministically for stable manifests.
    */
@@ -61,7 +67,12 @@ interface StructuralDependencyCollectorInterface {
    * @return array{
    *   modules: list<string>,
    *   bundles: list<array{entity_type: string, bundle: string}>,
-   *   fields: list<array{entity_type: string, bundle: string, field: string, type: string}>,
+   *   fields: list<array{
+   *     entity_type: string,
+   *     bundle: string,
+   *     field: string,
+   *     type: string,
+   *   }>,
    *   }
    */
   public function finalize(): array;

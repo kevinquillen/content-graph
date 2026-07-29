@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging\Plugin\Action\Derivative;
 
+use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Action\Plugin\Action\Derivative\EntityActionDeriverBase;
 use Drupal\Core\Entity\EntityTypeInterface;
 
@@ -27,7 +28,7 @@ final class SendToStagingDeriver extends EntityActionDeriverBase {
   protected function isApplicable(EntityTypeInterface $entity_type): bool {
     // Content entities only, and they must support uuids — the
     // dispatcher matches roots by uuid.
-    return $entity_type->entityClassImplements(\Drupal\Core\Entity\ContentEntityInterface::class)
+    return $entity_type->entityClassImplements(ContentEntityInterface::class)
       && $entity_type->hasKey('uuid');
   }
 

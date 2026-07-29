@@ -110,10 +110,13 @@ final readonly class CanvasComponentVersionPreflight implements ContentPreflight
   }
 
   /**
-   * Walks canvas_page entities, groups input-prop names and component
-   * versions by component_id.
+   * Groups input-prop names and component versions by component_id.
+   *
+   * Walks every canvas_page entity payload in the package.
    *
    * @return array<string, array{props: list<string>, versions: list<string>}>
+   *   Observed usage keyed by component config id, each entry holding the
+   *   input-prop names and component_version hashes seen across items.
    */
   private function collectComponentUsage(PackageReaderInterface $reader): array {
     $byComponent = [];
@@ -153,10 +156,10 @@ final readonly class CanvasComponentVersionPreflight implements ContentPreflight
   }
 
   /**
-   * Decodes one `inputs` value (string or array) and returns its
-   * top-level prop names.
+   * Decodes one `inputs` value and returns its top-level prop names.
    *
    * @return list<string>
+   *   The top-level prop names declared in the inputs.
    */
   private function extractInputPropNames(mixed $inputs): array {
     if (is_string($inputs) && $inputs !== '') {
@@ -180,6 +183,7 @@ final readonly class CanvasComponentVersionPreflight implements ContentPreflight
    * same path the SchemaReader uses. We just collect the keys here.
    *
    * @return list<string>
+   *   The input-prop names declared by the target Component config.
    */
   private function extractTargetPropNames(array $componentArr): array {
     $props = $componentArr['versioned_properties']['active']['settings']['prop_field_definitions'] ?? NULL;
@@ -193,8 +197,7 @@ final readonly class CanvasComponentVersionPreflight implements ContentPreflight
   }
 
   /**
-   * Returns the target Component config's active-version hash if
-   * recorded.
+   * Returns the target Component config's active-version hash if recorded.
    *
    * Canvas writes the active version's xxh64 id at
    * `versioned_properties.active.id` (also surfaced as

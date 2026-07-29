@@ -15,7 +15,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 /**
  * Processes deferred ArangoDB sync jobs when sync_mode is `queued`.
  *
- * Item shape: ['op' => 'sync'|'delete', 'entity_type' => string, 'uuid' => string].
+ * Item shape:
+ * ['op' => 'sync'|'delete', 'entity_type' => string, 'uuid' => string].
  *
  * Catches \Throwable per item so a transient ArangoDB error doesn't
  * poison the queue — the failed item logs but is consumed; the next

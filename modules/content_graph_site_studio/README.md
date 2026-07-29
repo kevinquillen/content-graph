@@ -123,9 +123,9 @@ custom styles, templates, base styles, website settings) is
 
 ```bash
 drush cim                          # Drupal config (incl. bundles)
-drush cohesion:import              # cohesion_sync — components, styles, templates
+drush cohesion:import              # cohesion_sync components + styles
 drush cgia /tmp/package.zip        # content_graph applies content
-drush cohesion:rebuild             # regenerate styles + template from json_values
+drush cohesion:rebuild             # rebuild styles + template from JSON
 drush cr                           # clear caches
 ```
 

@@ -148,6 +148,7 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
    * Yields `[$field_name => Section[]]` for every layout_section field.
    *
    * @return array<string, list<\Drupal\layout_builder\Section>>
+   *   Sections keyed by the layout_section field name they were read from.
    */
   private function layoutFields(ContentEntityInterface $entity): array {
     $out = [];
@@ -188,6 +189,7 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
    * and outside the content graph's scope.
    *
    * @return array<string, mixed>|null
+   *   The edge row for the indexer, or NULL when the component owns no edge.
    */
   private function edgeForComponent(
     ContentEntityInterface $entity,
@@ -255,10 +257,13 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
   }
 
   /**
-   * Splits a plugin id on the first colon. block_content: with UUIDs may
-   * contain dashes but no further colons, so a simple two-part split works.
+   * Splits a plugin id on the first colon.
+   *
+   * The block_content: form with UUIDs may contain dashes but no further
+   * colons, so a simple two-part split works.
    *
    * @return array{0: string, 1: string}
+   *   The plugin type and the remainder following the first colon.
    */
   private function splitPluginId(string $pluginId): array {
     $idx = strpos($pluginId, ':');
@@ -272,6 +277,7 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
    * Composes the edge row in the shape the indexer expects.
    *
    * @return array<string, mixed>
+   *   The edge row describing the source, target and edge metadata.
    */
   private function buildEdge(
     ContentEntityInterface $entity,
@@ -306,6 +312,7 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
    * Reduces a Section to a deterministic hash input.
    *
    * @return array<string, mixed>
+   *   The section reduced to layout id, settings and sorted components.
    */
   private function normalizeSection(Section $section): array {
     $components = [];
@@ -329,6 +336,7 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
    * Builds the portable Section payload destined for a promotion package.
    *
    * @return array<string, mixed>
+   *   The section as layout id, settings and portable component payloads.
    */
   private function portableSection(Section $section): array {
     $components = [];
@@ -357,6 +365,7 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
    * their plugin id and need no rewrite.
    *
    * @return array<string, mixed>
+   *   The configuration with local block IDs stripped and block_uuid added.
    */
   private function portableComponentConfiguration(SectionComponent $component): array {
     $configuration = $component->get('configuration') ?? [];
@@ -372,9 +381,13 @@ final class LayoutBuilderProvider extends DefaultEntityProvider {
   }
 
   /**
+   * Removes local-only block identifier keys from component configuration.
+   *
    * @param array<string, mixed> $configuration
+   *   The component configuration to clean.
    *
    * @return array<string, mixed>
+   *   The configuration without the local block identifier keys.
    */
   private function stripLocalBlockIds(array $configuration): array {
     foreach (self::LOCAL_BLOCK_CONFIG_KEYS as $key) {

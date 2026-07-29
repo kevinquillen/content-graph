@@ -58,8 +58,10 @@ final class GraphIndexerDocumentColumnTest extends KernelTestBase {
   }
 
   /**
-   * Indexing a node populates content_graph_entity.document with the
-   * expected shape: top-level metadata + a fields block, valid JSON.
+   * Indexing a node populates the document column.
+   *
+   * The content_graph_entity.document column receives the expected
+   * shape: top-level metadata plus a fields block, as valid JSON.
    */
   public function testNodeDocumentIsPopulated(): void {
     $author = User::create(['name' => 'doc author', 'status' => 1]);
@@ -98,8 +100,9 @@ final class GraphIndexerDocumentColumnTest extends KernelTestBase {
   }
 
   /**
-   * User entities have their sensitive fields stripped from the document
-   * body — the SensitiveFieldRedactor must run before the JSON is stored.
+   * User documents have sensitive fields stripped from the body.
+   *
+   * The SensitiveFieldRedactor must run before the JSON is stored.
    */
   public function testUserDocumentStripsPasswordField(): void {
     $user = User::create([

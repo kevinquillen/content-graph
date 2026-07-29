@@ -57,6 +57,7 @@ final class ChunkPacker {
    *   respects the cap.
    *
    * @return list<Chunk>
+   *   The packed chunks in deterministic order.
    */
   public function pack(array $clusters, int $chunkSize): array {
     if ($chunkSize < 1) {
@@ -68,9 +69,12 @@ final class ChunkPacker {
 
     $chunks = [];
     // Working state for the chunk currently being filled.
-    $contents = [];           // map "type:uuid" => true
-    $orderedKeys = [];        // list<string> preserving insertion order
-    $rootSelectors = [];      // list<array{entity_type, uuid}>
+    // Map "type:uuid" => true.
+    $contents = [];
+    // list<string> preserving insertion order.
+    $orderedKeys = [];
+    // list<array{entity_type, uuid}>.
+    $rootSelectors = [];
     $oversized = FALSE;
 
     foreach ($clusters as $cluster) {

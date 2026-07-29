@@ -107,7 +107,10 @@ final class DispatchFilterForm extends FormBase {
   }
 
   /**
+   * Builds the destination filter select options.
+   *
    * @return array<string, string>
+   *   Destination machine name keyed to human label, sorted by label.
    */
   private function destinationOptions(): array {
     $storage = $this->entityTypeManager->getStorage('staging_destination');

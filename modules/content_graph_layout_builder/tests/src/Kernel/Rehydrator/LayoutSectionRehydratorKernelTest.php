@@ -67,8 +67,10 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
   }
 
   /**
-   * Inline_block components resolve block_uuid to the real block_content
-   * entity's id + revision_id at rehydrate time.
+   * Inline_block components resolve block_uuid against real storage.
+   *
+   * The rehydrator maps block_uuid to the real block_content entity's id and
+   * revision_id at rehydrate time.
    */
   public function testInlineBlockResolvesAgainstRealStorage(): void {
     $block = $this->createBlock('Inline hero');
@@ -149,8 +151,10 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
   }
 
   /**
-   * After rehydrate -> save -> serialize via the LB provider, the
-   * resulting JSON matches the original input (modulo local block IDs).
+   * Serializing a rehydrated node reproduces the original input.
+   *
+   * After rehydrate, save and re-serialize via the Layout Builder provider,
+   * the resulting payload matches the original input, modulo local block IDs.
    */
   public function testSymmetricRoundTripThroughProvider(): void {
     $block = $this->createBlock('Symmetric block');
@@ -197,8 +201,10 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
   }
 
   /**
-   * A packaged inline block whose UUID does not exist on the target
-   * drops the component with a warning instead of crashing.
+   * A packaged inline block missing on the target drops the component.
+   *
+   * When the block UUID does not exist on the target the component is dropped
+   * with a warning instead of crashing.
    */
   public function testMissingBlockOnTargetDropsComponent(): void {
     $matcher = $this->container->get(EntityMatcherInterface::class);
@@ -228,7 +234,7 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Creates and saves a non-reusable hero block_content entity.
    */
   private function createBlock(string $label): BlockContent {
     $block = BlockContent::create([
@@ -241,7 +247,7 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Creates and saves a published landing node with an author.
    */
   private function createLandingNode(): Node {
     $author = User::create(['name' => 'rehydrate-' . bin2hex(random_bytes(3)), 'status' => 1]);
@@ -257,7 +263,7 @@ final class LayoutSectionRehydratorKernelTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Creates the layout_builder__layout field on the landing bundle.
    */
   private function ensureLayoutField(): void {
     FieldStorageConfig::create([

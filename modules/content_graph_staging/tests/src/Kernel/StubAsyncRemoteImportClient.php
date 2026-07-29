@@ -15,29 +15,73 @@ use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
  */
 final class StubAsyncRemoteImportClient implements AsyncRemoteImportClientInterface {
 
+  /**
+   * The response returned by the next postAsync() call.
+   *
+   * @var array<string, mixed>|null
+   */
   private ?array $nextResponse = NULL;
 
+  /**
+   * The exception thrown by the next postAsync() call.
+   *
+   * @var \Throwable|null
+   */
   private ?\Throwable $nextException = NULL;
 
+  /**
+   * The response returned by the next previewAsync() call.
+   *
+   * @var array<string, mixed>|null
+   */
   private ?array $nextPreviewResponse = NULL;
 
+  /**
+   * The exception thrown by the next previewAsync() call.
+   *
+   * @var \Throwable|null
+   */
   private ?\Throwable $nextPreviewException = NULL;
 
+  /**
+   * Arms the response returned by the next previewAsync() call.
+   *
+   * @param array<string, mixed> $response
+   *   The preview response to return.
+   */
   public function setNextPreviewResponse(array $response): void {
     $this->nextPreviewResponse = $response;
     $this->nextPreviewException = NULL;
   }
 
+  /**
+   * Arms the exception thrown by the next previewAsync() call.
+   *
+   * @param \Throwable $e
+   *   The exception to throw.
+   */
   public function setNextPreviewException(\Throwable $e): void {
     $this->nextPreviewException = $e;
     $this->nextPreviewResponse = NULL;
   }
 
+  /**
+   * Arms the response returned by the next postAsync() call.
+   *
+   * @param array<string, mixed> $response
+   *   The response to return.
+   */
   public function setNextResponse(array $response): void {
     $this->nextResponse = $response;
     $this->nextException = NULL;
   }
 
+  /**
+   * Arms the exception thrown by the next postAsync() call.
+   *
+   * @param \Throwable $e
+   *   The exception to throw.
+   */
   public function setNextException(\Throwable $e): void {
     $this->nextException = $e;
     $this->nextResponse = NULL;

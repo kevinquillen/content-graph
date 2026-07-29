@@ -60,7 +60,7 @@ final class AsyncRemoteImportClientTest extends TestCase {
   }
 
   /**
-   * postAsync POSTs multipart with auth and returns the decoded ticket.
+   * PostAsync POSTs multipart with auth and returns the decoded ticket.
    */
   public function testPostAsyncSendsMultipartAndReturnsTicket(): void {
     $ticket = [
@@ -159,7 +159,7 @@ final class AsyncRemoteImportClientTest extends TestCase {
   }
 
   /**
-   * previewAsync targets the preview endpoint and returns the planner body.
+   * PreviewAsync targets the preview endpoint and returns the planner body.
    */
   public function testPreviewAsyncTargetsPreviewEndpoint(): void {
     $planner = ['package_uuid' => 'pkg-1', 'can_apply' => TRUE, 'items' => []];
@@ -173,7 +173,7 @@ final class AsyncRemoteImportClientTest extends TestCase {
   }
 
   /**
-   * previewAsync throws on any non-200.
+   * PreviewAsync throws on any non-200.
    */
   public function testPreviewAsyncThrowsOnNon200(): void {
     $client = $this->clientReturning(new Response(422, [], json_encode(['error' => 'preflight_failed'])));
@@ -184,7 +184,7 @@ final class AsyncRemoteImportClientTest extends TestCase {
   }
 
   /**
-   * getStatus GETs with the status-token header and no basic auth.
+   * GetStatus GETs with the status-token header and no basic auth.
    */
   public function testGetStatusUsesTokenHeaderWithoutAuth(): void {
     $status = ['status' => 'processing', 'progress_current' => 3, 'progress_total' => 10];
@@ -215,7 +215,7 @@ final class AsyncRemoteImportClientTest extends TestCase {
   }
 
   /**
-   * getStatus throws when the remote returns a non-200.
+   * GetStatus throws when the remote returns a non-200.
    */
   public function testGetStatusThrowsOnNon200(): void {
     $client = $this->clientReturning(new Response(403, [], json_encode(['error' => 'bad_token'])));
@@ -226,7 +226,7 @@ final class AsyncRemoteImportClientTest extends TestCase {
   }
 
   /**
-   * cancelJob DELETEs with both basic auth and the status-token header.
+   * CancelJob DELETEs with both basic auth and the status-token header.
    */
   public function testCancelJobUsesDeleteWithAuthAndToken(): void {
     $client = $this->clientReturning(new Response(200, [], json_encode([
@@ -245,7 +245,7 @@ final class AsyncRemoteImportClientTest extends TestCase {
   }
 
   /**
-   * cancelJob throws when the remote returns a non-200.
+   * CancelJob throws when the remote returns a non-200.
    */
   public function testCancelJobThrowsOnNon200(): void {
     $client = $this->clientReturning(new Response(409, [], json_encode(['error' => 'not_cancellable'])));
@@ -297,8 +297,10 @@ final class AsyncRemoteImportClientTest extends TestCase {
    * Indexes a Guzzle multipart array by field name for assertions.
    *
    * @param list<array{name: string, contents: mixed, filename?: string}> $multipart
+   *   The raw Guzzle multipart field list.
    *
    * @return array<string, array{name: string, contents: mixed, filename?: string}>
+   *   The multipart fields keyed by field name.
    */
   private function fieldsByName(array $multipart): array {
     $byName = [];

@@ -32,6 +32,9 @@ final class ProviderPackageSerializationTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The content graph provider plugin manager.
+   */
   private ContentGraphProviderManagerInterface $providerManager;
 
   /**

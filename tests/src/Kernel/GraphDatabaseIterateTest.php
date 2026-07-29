@@ -87,12 +87,34 @@ final class GraphDatabaseIterateTest extends KernelTestBase {
     $database->upsert(
       'content_graph_entity',
       ['entity_type' => 'node', 'uuid' => 'a'],
-      ['entity_type' => 'node', 'uuid' => 'a', 'drupal_id' => '1', 'bundle' => 'article', 'langcode' => 'en', 'label' => 'A', 'content_hash' => str_repeat('0', 64), 'deleted' => 0, 'created_at' => 0, 'updated_at' => 0],
+      [
+        'entity_type' => 'node',
+        'uuid' => 'a',
+        'drupal_id' => '1',
+        'bundle' => 'article',
+        'langcode' => 'en',
+        'label' => 'A',
+        'content_hash' => str_repeat('0', 64),
+        'deleted' => 0,
+        'created_at' => 0,
+        'updated_at' => 0,
+      ],
     );
     $database->upsert(
       'content_graph_entity',
       ['entity_type' => 'media', 'uuid' => 'b'],
-      ['entity_type' => 'media', 'uuid' => 'b', 'drupal_id' => '1', 'bundle' => 'image', 'langcode' => 'en', 'label' => 'B', 'content_hash' => str_repeat('0', 64), 'deleted' => 0, 'created_at' => 0, 'updated_at' => 0],
+      [
+        'entity_type' => 'media',
+        'uuid' => 'b',
+        'drupal_id' => '1',
+        'bundle' => 'image',
+        'langcode' => 'en',
+        'label' => 'B',
+        'content_hash' => str_repeat('0', 64),
+        'deleted' => 0,
+        'created_at' => 0,
+        'updated_at' => 0,
+      ],
     );
 
     $rows = iterator_to_array($database->iterate(

@@ -228,7 +228,17 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     }
     [$allClosureRows, $allEdges] = $this->loadBulkClosure($entityTypes);
     if ($allClosureRows === []) {
-      return ['chunks' => [], 'totals' => ['entities' => 0, 'edges' => 0, 'assets' => 0, 'warnings' => 0, 'skipped' => 0, 'oversized' => 0]];
+      return [
+        'chunks' => [],
+        'totals' => [
+          'entities' => 0,
+          'edges' => 0,
+          'assets' => 0,
+          'warnings' => 0,
+          'skipped' => 0,
+          'oversized' => 0,
+        ],
+      ];
     }
 
     // Cluster-aware chunking: compute each candidate's outgoing
@@ -343,17 +353,20 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
   }
 
   /**
-   * Builds an outgoing-edge adjacency map over the loaded edges,
-   * filtered to keys that exist in the projection rows.
+   * Builds an outgoing-edge adjacency map over the loaded edges.
    *
-   * Edges with no target_uuid (unresolved references) and edges to
-   * entities not in the bulk scope are excluded so a cluster never
-   * pulls in an entity we won't actually package.
+   * Only keys that exist in the projection rows are kept. Edges with no
+   * target_uuid (unresolved references) and edges to entities not in
+   * the bulk scope are excluded so a cluster never pulls in an entity
+   * we won't actually package.
    *
    * @param list<array> $edges
+   *   The loaded edge rows.
    * @param array<string, array> $rowsByKey
+   *   Projection rows keyed by entity_type:uuid.
    *
    * @return array<string, list<string>>
+   *   Adjacency map from source key to its list of target keys.
    */
   private function buildAdjacencyMap(array $edges, array $rowsByKey): array {
     $adjacency = [];
@@ -381,9 +394,12 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    * themselves when nothing already-rooted reached them.
    *
    * @param array<string, array> $rowsByKey
+   *   Projection rows keyed by entity_type:uuid.
    * @param array<string, list<string>> $adjacency
+   *   Outgoing-edge adjacency map.
    *
    * @return list<RootCluster>
+   *   The selected root clusters covering every row.
    */
   private function selectRootClusters(array $rowsByKey, array $adjacency): array {
     $outdegree = [];
@@ -419,7 +435,10 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
   /**
    * BFS-walks the outgoing closure from one root.
    *
+   * @param string $root
+   *   The root entity key to walk from.
    * @param array<string, list<string>> $adjacency
+   *   Outgoing-edge adjacency map.
    *
    * @return list<string>
    *   Visited entity keys in BFS order (root first, then breadth-first
@@ -465,8 +484,10 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    * replaces.
    *
    * @param list<string>|null $entityTypes
+   *   Entity type IDs to scope the closure to, or NULL for everything.
    *
    * @return array{0: list<array>, 1: list<array>}
+   *   A tuple of [closure rows, edges].
    */
   private function loadBulkClosure(?array $entityTypes): array {
     if ($entityTypes === NULL || $entityTypes === []) {
@@ -571,13 +592,23 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    * @param array $closureRows
    *   Closure entity rows to stream through the serializer.
    * @param array $graph
-   *   graph.json payload (written first; metadata only, lightweight).
+   *   The graph.json payload (written first; metadata only, lightweight).
    * @param int $edgeCount
    *   Edge count for the manifest's counts block.
    * @param array $missing
    *   Closure missing-reference rows for warning generation.
    * @param array $cycles
    *   Closure cycle paths for warning generation.
+   * @param array $roots
+   *   Root selectors recorded in the manifest.
+   * @param string $outputPath
+   *   Absolute filesystem path for the output package zip.
+   * @param string|null $operatorUuid
+   *   UUID of the operator building the package, or NULL when unknown.
+   * @param array $options
+   *   Build options such as include_private and source_base_url.
+   * @param callable|null $progress
+   *   Optional progress callback invoked per processed row.
    *
    * @return array
    *   The build report.
@@ -707,6 +738,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    * and continue.
    *
    * @return \Generator<int, array{0: array, 1: \Drupal\Core\Entity\EntityInterface|null}>
+   *   Yields [closure row, loaded entity or NULL] tuples.
    */
   private function iterateBatchedClosure(array $closureRows): \Generator {
     $byType = [];
@@ -754,6 +786,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    * one query per entity but is universally compatible.
    *
    * @return array<string, \Drupal\Core\Entity\EntityInterface>
+   *   Loaded entities keyed by UUID.
    */
   private function loadChunkByUuid($storage, array $uuids, string|false $uuidKey, string $entityType): array {
     if ($uuids === []) {
@@ -844,7 +877,11 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    *     package_uuid: string,
    *     counts: array{entities: int, edges: int, assets: int},
    *     warnings: list<string>,
-   *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
+   *     skipped: list<array{
+   *       entity_type: string,
+   *       uuid: string,
+   *       reason: string,
+   *     }>,
    *   },
    *   }
    */

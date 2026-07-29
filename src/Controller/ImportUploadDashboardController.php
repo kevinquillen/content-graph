@@ -9,14 +9,14 @@ use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Datetime\DateFormatterInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Drupal\Core\Database\Statement\FetchAs;
 
 /**
- * Lists pending import-upload files staged under
- * ContentGraphImportForm::UPLOAD_BASE_URI.
+ * Lists pending import-upload files staged for review.
+ *
+ * Files are staged under ContentGraphImportForm::UPLOAD_BASE_URI.
  *
  * Operator visibility: an abandoned upload (user previewed, walked
  * away) is invisible until cron's file retention sweeps it. This
@@ -72,7 +72,7 @@ final class ImportUploadDashboardController extends ControllerBase {
         'filename' => $row['filename'],
         'owner' => $ownerName,
         'created' => $this->dateFormatter->format((int) $row['created'], 'short')
-          . ' (' . $this->dateFormatter->formatInterval($age) . ' ago)',
+        . ' (' . $this->dateFormatter->formatInterval($age) . ' ago)',
         'size' => $this->formatBytes((int) $row['filesize']),
         'status' => ((int) $row['status'] === 1) ? 'permanent' : 'temporary',
         'uri' => $row['uri'],

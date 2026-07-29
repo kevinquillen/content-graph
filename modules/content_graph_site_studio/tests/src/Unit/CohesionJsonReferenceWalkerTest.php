@@ -19,6 +19,9 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph_site_studio')]
 final class CohesionJsonReferenceWalkerTest extends TestCase {
 
+  /**
+   * The reference walker under test.
+   */
   private CohesionJsonReferenceWalker $walker;
 
   /**
@@ -104,8 +107,9 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
-   * Bracket-form tuples carry kind='media_bracket' for downstream
-   * routing.
+   * Bracket-form tuples carry kind='media_bracket'.
+   *
+   * The kind discriminator drives downstream routing.
    */
   public function testBracketFormHasKindMediaBracket(): void {
     $refs = $this->walker->extractReferences(
@@ -115,7 +119,7 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
-   * componentContentId form: extracts a component_content reference.
+   * ComponentContentId form: extracts a component_content reference.
    *
    * The `cc_` prefix is stripped (matches Cohesion's own
    * Element::getComponentContentId() behavior), entity_type is
@@ -131,8 +135,9 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
-   * componentContentId is dedupe-aware: same UUID referenced from
-   * multiple places yields one tuple.
+   * ComponentContentId extraction is dedupe-aware.
+   *
+   * The same UUID referenced from multiple places yields one tuple.
    */
   public function testComponentContentDeduplicates(): void {
     $json = str_repeat('"componentContentId":"cc_e46ba86e-d6dc-42fe-8cbf-5cf2e3b15c13" ', 5);
@@ -194,8 +199,9 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
-   * Paired-key shape (`{entity, entity_type}`) extracts as
-   * paired_entity_ref with the UUID and named entity type.
+   * Paired-key shape (`{entity, entity_type}`) extracts a reference.
+   *
+   * Surfaces as paired_entity_ref with the UUID and named entity type.
    *
    * This is Cohesion's entity-reference form-element shape — used
    * by Block reference, Node reference, Media reference (entity),
@@ -248,8 +254,10 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
-   * Paired-key form is dedupe-aware: same target referenced from
-   * multiple field positions yields one tuple.
+   * Paired-key form is dedupe-aware.
+   *
+   * The same target referenced from multiple field positions yields
+   * one tuple.
    */
   public function testPairedEntityRefDeduplicates(): void {
     $blob = json_encode([
@@ -287,8 +295,9 @@ final class CohesionJsonReferenceWalkerTest extends TestCase {
   }
 
   /**
-   * Non-UUID values in paired-key form are skipped (not silently
-   * emitted as broken references).
+   * Non-UUID values in paired-key form are skipped.
+   *
+   * They are not silently emitted as broken references.
    *
    * Cohesion's entity-reference elements MUST store UUIDs for
    * cross-site sync; a non-UUID value here would indicate a bug or

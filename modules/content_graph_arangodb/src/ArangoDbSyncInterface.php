@@ -5,12 +5,11 @@ declare(strict_types=1);
 namespace Drupal\content_graph_arangodb;
 
 /**
- * Contract for mirroring the content_graph projection plus entity
- * JSON payloads into ArangoDB.
+ * Contract for mirroring content_graph data into ArangoDB.
  *
- * One-way: Drupal is the source of truth; ArangoDB is a derived view.
- * All operations are idempotent so retries on partial failures don't
- * corrupt the mirror.
+ * Mirrors the content_graph projection plus entity JSON payloads. One-way:
+ * Drupal is the source of truth; ArangoDB is a derived view. All operations
+ * are idempotent so retries on partial failures don't corrupt the mirror.
  *
  * Distinct from Neo4jSyncInterface in that syncEntity stores the
  * normalized field payload alongside graph metadata, taking advantage
@@ -55,8 +54,9 @@ interface ArangoDbSyncInterface {
   public function bulkSync(array $entityTypes = [], ?callable $progress = NULL): array;
 
   /**
-   * Drops every collection this module owns. Other ArangoDB
-   * collections / databases are untouched.
+   * Drops every collection this module owns.
+   *
+   * Other ArangoDB collections / databases are untouched.
    */
   public function purge(): void;
 

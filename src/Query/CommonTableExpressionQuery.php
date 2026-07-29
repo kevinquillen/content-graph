@@ -63,9 +63,14 @@ final class CommonTableExpressionQuery {
    */
   private array $expressions = [];
 
+  /**
+   * The final SELECT clause that consumes the Common Table Expressions.
+   */
   private ?string $selectSql = NULL;
 
   /**
+   * Bind variables used by the SELECT clause.
+   *
    * @var array<string, mixed>
    */
   private array $selectBindings = [];
@@ -87,12 +92,10 @@ final class CommonTableExpressionQuery {
   }
 
   /**
-   * Sets the final SELECT clause that consumes the Common Table
-   * Expressions.
+   * Sets the final SELECT clause that consumes the Common Table Expressions.
    *
-   * The clause is appended after the WITH ... block exactly as
-   * given. Required — a Common Table Expression query without a
-   * SELECT is meaningless.
+   * The clause is appended after the WITH block exactly as given. Required:
+   * a Common Table Expression query without a SELECT is meaningless.
    */
   public function select(string $sql, array $bindings = []): self {
     $sql = trim($sql);
@@ -165,14 +168,15 @@ final class CommonTableExpressionQuery {
   }
 
   /**
-   * Returns the bind variables for the full query, merging each
-   * Common Table Expression's bindings with the SELECT clause's
-   * bindings.
+   * Returns the bind variables for the full query.
    *
-   * Throws on collision so the same placeholder name can't ambiguously
-   * mean two different values. Operators rename their placeholders.
+   * Merges each Common Table Expression's bindings with the SELECT clause's
+   * bindings. Throws on collision so the same placeholder name can't
+   * ambiguously mean two different values. Operators rename their
+   * placeholders.
    *
    * @return array<string, mixed>
+   *   Bind variables keyed by placeholder name.
    */
   public function getBindings(): array {
     $merged = [];
@@ -200,10 +204,10 @@ final class CommonTableExpressionQuery {
   }
 
   /**
-   * Executes the assembled query against a connection and returns
-   * the rows as associative arrays.
+   * Executes the assembled query and returns the rows as associative arrays.
    *
    * @return list<array<string, mixed>>
+   *   The result rows, each keyed by column name.
    */
   public function execute(Connection $connection): array {
     $sql = $this->toSql();
@@ -213,10 +217,12 @@ final class CommonTableExpressionQuery {
   }
 
   /**
-   * Returns the registered Common Table Expressions (for tests and
-   * introspection).
+   * Returns the registered Common Table Expressions.
+   *
+   * Intended for tests and introspection.
    *
    * @return array<string, CommonTableExpressionDefinition>
+   *   Common Table Expression definitions keyed by name.
    */
   public function getExpressions(): array {
     return $this->expressions;

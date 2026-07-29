@@ -45,6 +45,26 @@ final class ContentGraphCommands extends DrushCommands {
    *   The entity type manager.
    * @param \Drupal\content_graph\ContentGraphProviderManagerInterface $providerManager
    *   The content graph provider plugin manager.
+   * @param \Drupal\content_graph\Package\ContentPackageBuilderInterface $packageBuilder
+   *   The content package builder.
+   * @param \Drupal\Core\Session\AccountInterface $currentUser
+   *   The current user.
+   * @param \Drupal\content_graph\Import\ImportPlannerInterface $importPlanner
+   *   The import planner.
+   * @param \Drupal\content_graph\Import\ImportApplierInterface $importApplier
+   *   The import applier.
+   * @param \Drupal\content_graph\Import\RemoteImportClientInterface $remoteImportClient
+   *   The remote import client.
+   * @param \Drupal\content_graph\Import\FieldRehydratorRegistry $rehydrators
+   *   The field rehydrator registry.
+   * @param \Drupal\Core\Entity\EntityFieldManagerInterface $entityFieldManager
+   *   The entity field manager.
+   * @param \Drupal\content_graph\GraphLiveIndexerInterface $liveIndexer
+   *   The graph live indexer.
+   * @param \Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface $asyncClient
+   *   The asynchronous remote import client.
+   * @param \Drupal\content_graph\Import\Async\ImportJobStoreInterface $asyncJobStore
+   *   The asynchronous import job store.
    */
   public function __construct(
     private readonly GraphDatabaseInterface $database,
@@ -88,7 +108,14 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'batch-size', description: 'Number of entities to load per batch.')]
   #[CLI\Option(name: 'truncate', description: 'Wipe every graph table before reindex instead of clearing only the rebuilt entity types.')]
   #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity-type progress bar (useful for scripts).')]
-  public function rebuild(array $options = ['entity-types' => '', 'batch-size' => 100, 'truncate' => FALSE, 'no-progress' => FALSE]): void {
+  public function rebuild(
+    array $options = [
+      'entity-types' => '',
+      'batch-size' => 100,
+      'truncate' => FALSE,
+      'no-progress' => FALSE,
+    ],
+  ): void {
     $entity_types = $this->resolveEntityTypes((string) $options['entity-types']);
     $batch_size = max(1, (int) $options['batch-size']);
     $verbose = $this->output()->isVerbose();
@@ -204,6 +231,8 @@ final class ContentGraphCommands extends DrushCommands {
    * operator decides whether to enable the submodule.
    *
    * @return list<array{field_type: string, suggested_submodule: string}>
+   *   A list of gaps, each with the affected field type and the submodule that
+   *   ships its rehydrator.
    */
   private function surveyMissingFieldRehydrators(): array {
     // Field types that need a rehydrator to round-trip correctly,
@@ -358,6 +387,10 @@ final class ContentGraphCommands extends DrushCommands {
    *   The entity type ID.
    * @param string $id
    *   The entity UUID or local entity ID.
+   * @param array $options
+   *   Drush options. Supports closure as a flag that also indexes every entity
+   *   reachable via outgoing edges, and current-only as a flag that limits the
+   *   closure walk to the default revision of each visited entity.
    */
   #[CLI\Command(name: 'content-graph:index', aliases: ['cgi'])]
   #[CLI\Argument(name: 'entity_type', description: 'The Drupal entity type ID.')]
@@ -469,7 +502,14 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'all', description: 'Preview a package containing every entity in the graph projection. Bypasses traversal; ignores roots.')]
   #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity type IDs for bulk preview. Implies bulk mode; ignores roots.')]
   #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the preview asset count.')]
-  public function packagePreview(string $roots = '', array $options = ['all' => FALSE, 'entity-types' => '', 'include-private' => FALSE]): void {
+  public function packagePreview(
+    string $roots = '',
+    array $options = [
+      'all' => FALSE,
+      'entity-types' => '',
+      'include-private' => FALSE,
+    ],
+  ): void {
     $opts = ['include_private' => (bool) $options['include-private']];
     [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
     if ($bulkRequested) {
@@ -512,7 +552,19 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'chunk-cluster-report', description: 'After chunking, print a per-chunk size + oversized summary to stderr. Useful for sizing decisions on big exports.')]
   #[CLI\Option(name: 'include-private', description: 'Include private:// scheme file bytes in the package.')]
   #[CLI\Option(name: 'no-progress', description: 'Suppress the per-entity progress bar (useful for scripts).')]
-  public function exportPackage(string $roots = '', array $options = ['output' => '', 'all' => FALSE, 'entity-types' => '', 'chunk-size' => 0, 'output-dir' => '', 'chunk-cluster-report' => FALSE, 'include-private' => FALSE, 'no-progress' => FALSE]): void {
+  public function exportPackage(
+    string $roots = '',
+    array $options = [
+      'output' => '',
+      'all' => FALSE,
+      'entity-types' => '',
+      'chunk-size' => 0,
+      'output-dir' => '',
+      'chunk-cluster-report' => FALSE,
+      'include-private' => FALSE,
+      'no-progress' => FALSE,
+    ],
+  ): void {
     $opts = ['include_private' => (bool) $options['include-private']];
     [$bulkRequested, $entityTypes] = $this->resolveBulkMode($options);
     $chunkSize = (int) ($options['chunk-size'] ?? 0);
@@ -720,7 +772,23 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'poll-interval', description: 'With --async --wait: seconds between status polls. Default 5.')]
   #[CLI\Option(name: 'request-id', description: 'With --async: optional client-supplied idempotency key. Identical request_id values resolve to the same job_uuid (POST-side dedup).')]
   #[CLI\Option(name: 'note', description: 'With --async: optional human-readable note attached to the job row for the admin/status view.')]
-  public function importApply(string $package, array $options = ['dry-run' => FALSE, 'no-progress' => FALSE, 'no-rollback' => FALSE, 'remote' => '', 'user' => '', 'password' => '', 'remote-timeout' => 600, 'async' => FALSE, 'wait' => FALSE, 'poll-interval' => 5, 'request-id' => '', 'note' => '']): int {
+  public function importApply(
+    string $package,
+    array $options = [
+      'dry-run' => FALSE,
+      'no-progress' => FALSE,
+      'no-rollback' => FALSE,
+      'remote' => '',
+      'user' => '',
+      'password' => '',
+      'remote-timeout' => 600,
+      'async' => FALSE,
+      'wait' => FALSE,
+      'poll-interval' => 5,
+      'request-id' => '',
+      'note' => '',
+    ],
+  ): int {
     if (!is_file($package)) {
       throw new \InvalidArgumentException(sprintf('Package not found at %s.', $package));
     }
@@ -844,8 +912,9 @@ final class ContentGraphCommands extends DrushCommands {
   }
 
   /**
-   * Renders a table summarizing per-chunk sizes, the soft cap, and
-   * oversized chunks. Driven by --chunk-cluster-report on cgxp.
+   * Renders a table summarizing per-chunk sizes and the soft cap.
+   *
+   * Driven by the --chunk-cluster-report option on cgxp.
    *
    * @param list<array> $chunks
    *   Per-chunk reports from buildChunked()['chunks'].
@@ -875,6 +944,8 @@ final class ContentGraphCommands extends DrushCommands {
    * Resolves --all / --entity-types into [bulkRequested, ?entityTypes].
    *
    * @return array{0: bool, 1: list<string>|null}
+   *   A tuple of the bulk-requested flag and the resolved entity type list, or
+   *   NULL when no explicit list was requested.
    */
   private function resolveBulkMode(array $options): array {
     $rawTypes = trim((string) ($options['entity-types'] ?? ''));
@@ -895,6 +966,7 @@ final class ContentGraphCommands extends DrushCommands {
    * Parses comma-separated `entity_type:uuid` selectors into root arrays.
    *
    * @return list<array{entity_type: string, uuid: string}>
+   *   A list of root selectors, each with the entity type and UUID.
    */
   private function parseRootSelectors(string $raw): array {
     $roots = [];
@@ -1224,6 +1296,7 @@ final class ContentGraphCommands extends DrushCommands {
    * Loads a cached ticket for a job_uuid, or NULL.
    *
    * @return array{job_uuid: string, status_token: string, remote: string}|null
+   *   The cached ticket data, or NULL when no cached ticket exists.
    */
   private function loadCachedTicket(string $jobUuid): ?array {
     $home = $this->resolveHomeDirectory();
@@ -1293,7 +1366,15 @@ final class ContentGraphCommands extends DrushCommands {
   #[CLI\Option(name: 'status-token', description: 'The status_token returned at POST.')]
   #[CLI\Option(name: 'user', description: 'Basic auth username for the remote endpoint.')]
   #[CLI\Option(name: 'password', description: 'Basic auth password (or CONTENT_GRAPH_REMOTE_PASSWORD env var).')]
-  public function jobCancel(string $job_uuid, array $options = ['remote' => '', 'status-token' => '', 'user' => '', 'password' => '']): int {
+  public function jobCancel(
+    string $job_uuid,
+    array $options = [
+      'remote' => '',
+      'status-token' => '',
+      'user' => '',
+      'password' => '',
+    ],
+  ): int {
     $cached = $this->loadCachedTicket($job_uuid);
     $remote = (string) ($options['remote'] ?? '') ?: (string) ($cached['remote'] ?? '');
     $token = (string) ($options['status-token'] ?? '') ?: (string) ($cached['status_token'] ?? '');

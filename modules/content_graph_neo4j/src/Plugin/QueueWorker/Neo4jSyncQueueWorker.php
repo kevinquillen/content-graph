@@ -14,7 +14,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 /**
  * Processes deferred Neo4j sync jobs when sync_mode is `queued`.
  *
- * Items shape: ['op' => 'sync'|'delete', 'entity_type' => string, 'uuid' => string].
+ * Items shape: ['op' => 'sync'|'delete', 'entity_type' => string,
+ * 'uuid' => string].
  *
  * Catches \Throwable per item so a Neo4j hiccup doesn't poison the
  * queue — the failed item logs but is consumed, and the next cron

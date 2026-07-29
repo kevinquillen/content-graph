@@ -61,7 +61,17 @@ final readonly class CohesionEntityReferenceRevisionsRehydrator implements Field
   /**
    * Translates one packaged item to a Drupal field value.
    *
+   * @param string $fieldName
+   *   Machine name of the field being rehydrated.
+   * @param int $delta
+   *   Delta of the item within the field.
+   * @param array $item
+   *   Packaged field-item value keyed by property name.
    * @param list<string> $warnings
+   *   Mutable list that accumulates human-readable warnings.
+   *
+   * @return array|null
+   *   The resolved field value, or NULL when the item is dropped.
    */
   private function resolveItem(string $fieldName, int $delta, array $item, array &$warnings): ?array {
     $targetType = (string) ($item['target_entity_type'] ?? 'cohesion_layout');

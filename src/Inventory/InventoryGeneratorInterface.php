@@ -22,13 +22,15 @@ interface InventoryGeneratorInterface {
    * Returns the supported builders as id → operator label.
    *
    * @return array<string, string>
+   *   Operator labels keyed by builder ID.
    */
   public function getSupportedBuilders(): array;
 
   /**
-   * Returns TRUE when the underlying Drupal module backing this
-   * builder is installed. The drush command + UI controller each
-   * use this to refuse cleanly rather than producing empty reports.
+   * Returns TRUE when the Drupal module backing this builder is installed.
+   *
+   * The drush command and UI controller each use this to refuse cleanly
+   * rather than producing empty reports.
    */
   public function isAvailable(string $builderId): bool;
 

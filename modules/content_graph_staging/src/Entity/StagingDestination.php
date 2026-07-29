@@ -100,8 +100,7 @@ final class StagingDestination extends ConfigEntityBase implements StagingDestin
   protected bool $insecure_allowed = FALSE;
 
   /**
-   * Whether this destination requires the protected-destinations
-   * permission to dispatch to.
+   * Whether dispatching requires the protected-destinations permission.
    */
   protected bool $protected = FALSE;
 

@@ -30,6 +30,7 @@ final readonly class LayoutPositionCache {
    * without the cache speedup.
    *
    * @return array<string, array{x: float, y: float}>|null
+   *   Coordinates keyed by node ID, or NULL when the hash is not cached.
    */
   public function get(string $hash): ?array {
     if (!self::isValidHash($hash)) {
@@ -66,7 +67,10 @@ final readonly class LayoutPositionCache {
   /**
    * Stores positions for a closure hash. Overwrites any prior entry.
    *
+   * @param string $hash
+   *   The closure hash to store positions for.
    * @param array<string, array{x: float, y: float}> $positions
+   *   Coordinates keyed by node ID.
    */
   public function set(string $hash, array $positions): void {
     if (!self::isValidHash($hash) || $positions === []) {

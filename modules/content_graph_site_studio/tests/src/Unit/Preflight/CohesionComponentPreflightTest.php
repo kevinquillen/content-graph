@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_site_studio\Unit\Preflight;
 
+use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\content_graph_site_studio\Preflight\CohesionComponentPreflight;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -22,6 +23,9 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph_site_studio')]
 final class CohesionComponentPreflightTest extends TestCase {
 
+  /**
+   * Returns no findings when cohesion_component is not installed.
+   */
   public function testReturnsEmptyWhenCohesionNotInstalled(): void {
     $etm = $this->createMock(EntityTypeManagerInterface::class);
     $etm->method('hasDefinition')->with('cohesion_component')->willReturn(FALSE);
@@ -30,6 +34,9 @@ final class CohesionComponentPreflightTest extends TestCase {
     $this->assertSame([], $preflight->check($this->makeReader([])));
   }
 
+  /**
+   * Returns no findings when every referenced component exists.
+   */
   public function testReturnsEmptyWhenAllComponentsExist(): void {
     $etm = $this->etmWithComponents(['cpt_hero', 'cpt_card']);
     $reader = $this->makeReader([
@@ -43,6 +50,9 @@ final class CohesionComponentPreflightTest extends TestCase {
     $this->assertSame([], $preflight->check($reader));
   }
 
+  /**
+   * Reports components missing on the target across multiple entities.
+   */
   public function testFindsMissingComponentsAcrossEntities(): void {
     $etm = $this->etmWithComponents(['cpt_hero']);
     $reader = $this->makeReader([
@@ -71,6 +81,9 @@ final class CohesionComponentPreflightTest extends TestCase {
     $this->assertStringContainsString('2 component instance(s)', $messages);
   }
 
+  /**
+   * Skips entities that carry no json_values field.
+   */
   public function testSkipsEntitiesWithoutJsonValues(): void {
     $etm = $this->etmWithComponents([]);
     $reader = $this->makeReader([
@@ -85,7 +98,13 @@ final class CohesionComponentPreflightTest extends TestCase {
   }
 
   /**
+   * Builds a cohesion_layout payload referencing the given components.
+   *
    * @param list<array{componentId: string}> $components
+   *   Component descriptors, each carrying a componentId machine name.
+   *
+   * @return array<string, mixed>
+   *   A packaged cohesion_layout entity payload.
    */
   private function cohesionLayoutPayload(array $components): array {
     $canvas = array_map(
@@ -105,13 +124,19 @@ final class CohesionComponentPreflightTest extends TestCase {
   }
 
   /**
+   * Builds an entity-type manager stub with the given components.
+   *
    * @param list<string> $installed
+   *   Machine names of components that exist on the target site.
+   *
+   * @return \Drupal\Core\Entity\EntityTypeManagerInterface
+   *   The stubbed entity-type manager.
    */
   private function etmWithComponents(array $installed): EntityTypeManagerInterface {
     $etm = $this->createMock(EntityTypeManagerInterface::class);
     $etm->method('hasDefinition')->with('cohesion_component')->willReturn(TRUE);
 
-    $storage = $this->createMock(\Drupal\Core\Entity\EntityStorageInterface::class);
+    $storage = $this->createMock(EntityStorageInterface::class);
     $storage->method('loadMultiple')
       ->willReturnCallback(static function (?array $ids) use ($installed): array {
         $out = [];
@@ -127,27 +152,101 @@ final class CohesionComponentPreflightTest extends TestCase {
   }
 
   /**
+   * Wraps the given payloads in a PackageReaderInterface stub.
+   *
    * @param list<array<string, mixed>> $payloads
+   *   Entity payload arrays to yield from iterateEntities().
+   *
+   * @return \Drupal\content_graph\Package\PackageReaderInterface
+   *   The stubbed package reader.
    */
   private function makeReader(array $payloads): PackageReaderInterface {
     return new class($payloads) implements PackageReaderInterface {
+
       public function __construct(private array $payloads) {}
+
+      /**
+       * {@inheritdoc}
+       */
       public function open(string $path): void {}
+
+      /**
+       * {@inheritdoc}
+       */
       public function close(): void {}
-      public function getManifest(): array { return []; }
-      public function getGraph(): array { return []; }
-      public function getChecksums(): array { return []; }
-      public function getAssetsManifest(): ?array { return NULL; }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getManifest(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getGraph(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getChecksums(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getAssetsManifest(): ?array {
+        return NULL;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
       public function iterateEntities(): \Generator {
         foreach ($this->payloads as $i => $payload) {
           yield $i => ['path' => 'entities/x.json', 'payload' => $payload];
         }
       }
-      public function listAssetPaths(): array { return []; }
-      public function listEntries(): array { return []; }
-      public function listEntryStats(): array { return []; }
-      public function extractAssetTo(string $packagePath, string $destinationPath): bool { return FALSE; }
-      public function openAssetStream(string $packagePath) { return FALSE; }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listAssetPaths(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listEntries(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listEntryStats(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function extractAssetTo(string $packagePath, string $destinationPath): bool {
+        return FALSE;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function openAssetStream(string $packagePath) {
+        return FALSE;
+      }
+
     };
   }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Plugin\ContentGraphProvider;
 
+use Drupal\content_graph\Text\RichTextEmbedWalkerInterface;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
 use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
@@ -47,6 +48,10 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    *   when NULL, rich-text embed discovery is a no-op for that
    *   provider's entities. The container injects the real service
    *   into providers that use the inherited create() factory.
+   * @param \Drupal\content_graph\Field\FieldTypeClassifier|null $fieldTypeClassifier
+   *   Classifies field types into their canonical reference shape. Optional
+   *   for backward compatibility with out-of-tree subclasses; when NULL the
+   *   provider falls back to a hardcoded field type list.
    */
   public function __construct(
     array $configuration,
@@ -54,7 +59,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
     mixed $plugin_definition,
     protected readonly EntityTypeManagerInterface $entityTypeManager,
     protected readonly ContentEntitySerializerInterface $packageSerializer,
-    protected readonly ?\Drupal\content_graph\Text\RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
+    protected readonly ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
     protected readonly ?FieldTypeClassifier $fieldTypeClassifier = NULL,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
@@ -70,7 +75,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
       $plugin_definition,
       $container->get('entity_type.manager'),
       $container->get(ContentEntitySerializerInterface::class),
-      $container->get(\Drupal\content_graph\Text\RichTextEmbedWalkerInterface::class),
+      $container->get(RichTextEmbedWalkerInterface::class),
       $container->get(FieldTypeClassifier::class),
     );
   }
@@ -173,7 +178,12 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
         }
         continue;
       }
-      if ($this->richTextEmbedWalker !== NULL && in_array($field_type, ['text', 'text_long', 'text_with_summary', 'string_long'], TRUE)) {
+      if ($this->richTextEmbedWalker !== NULL && in_array($field_type, [
+        'text',
+        'text_long',
+        'text_with_summary',
+        'string_long',
+      ], TRUE)) {
         foreach ($this->discoverRichTextEmbedEdges($entity, $field_name, $definition, $field_type, $source_revision_id) as $edge) {
           $edges[] = $edge;
         }
@@ -184,8 +194,9 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
   }
 
   /**
-   * Builds edges for `<drupal-media>` / `<drupal-entity>` embeds inside
-   * rich-text field values.
+   * Builds edges for HTML embeds found inside rich-text field values.
+   *
+   * Handles `<drupal-media>` and `<drupal-entity>` embeds.
    *
    * Each text-shaped field item is scanned via the injected
    * RichTextEmbedWalker. Both the `value` and any `summary` column
@@ -200,6 +211,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    * KNOW it's there so the embedded entity ships in the package.
    *
    * @return list<array<string, mixed>>
+   *   A list of edge descriptors, one per discovered embed.
    */
   private function discoverRichTextEmbedEdges(
     ContentEntityInterface $entity,
@@ -399,10 +411,10 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
   }
 
   /**
-   * Returns the canonical reference shape for a field type ID, or NULL
-   * when the field isn't reference-like.
+   * Returns the canonical reference shape for a field type ID.
    *
-   * Prefers the FieldTypeClassifier when injected (catches custom
+   * Returns NULL when the field isn't reference-like. Prefers the
+   * FieldTypeClassifier when injected (catches custom
    * types via class inheritance — Site Studio's
    * `cohesion_entity_reference_revisions` is the motivating case).
    * Falls back to the legacy hardcoded list when no classifier is

@@ -14,6 +14,8 @@ namespace Drupal\content_graph_staging\Dispatch;
 final readonly class DispatchResult {
 
   /**
+   * Constructs a DispatchResult.
+   *
    * @param string $destinationId
    *   The StagingDestination machine name the package was sent to.
    * @param string $packageUuid
@@ -51,6 +53,9 @@ final readonly class DispatchResult {
   ) {
   }
 
+  /**
+   * Whether the dispatch reached the remote and returned a job UUID.
+   */
   public function isSuccess(): bool {
     return $this->error === NULL && $this->remoteJobUuid !== NULL;
   }

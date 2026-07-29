@@ -20,6 +20,7 @@ interface ImportPlannerInterface {
    *   Absolute filesystem path to the package zip.
    *
    * @return \Drupal\content_graph\Import\ImportPlan
+   *   The computed import plan.
    */
   public function plan(string $packagePath): ImportPlan;
 

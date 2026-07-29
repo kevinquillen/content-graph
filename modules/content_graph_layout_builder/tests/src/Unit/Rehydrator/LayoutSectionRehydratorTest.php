@@ -16,6 +16,11 @@ use PHPUnit\Framework\Attributes\Group;
  * the rehydrator produces correctly-constructed Section /
  * SectionComponent objects, resolves inline-block UUIDs to local IDs,
  * and degrades gracefully on bad inputs.
+ *
+ * testInlineBlockResolvesUuidToLocalBlockId lives in the kernel test class
+ * because satisfying EntityInterface's static methods (load / loadMultiple /
+ * create) from an anonymous test stub is painful, and the resolution path is
+ * more meaningfully exercised against real block_content storage.
  */
 #[Group('content_graph')]
 final class LayoutSectionRehydratorTest extends UnitTestCase {
@@ -29,12 +34,6 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
     $this->assertFalse($rehydrator->supportsFieldType('text_long'));
     $this->assertFalse($rehydrator->supportsFieldType('entity_reference'));
   }
-
-  // Note: testInlineBlockResolvesUuidToLocalBlockId is in the kernel
-  // test class because satisfying EntityInterface's static methods
-  // (load / loadMultiple / create) from an anonymous test stub is
-  // painful and the resolution path is more meaningfully exercised
-  // against real block_content storage.
 
   /**
    * Block_content:UUID components pass through unchanged.
@@ -222,7 +221,7 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
   }
 
   /**
-   *
+   * Builds a portable section payload from the given components.
    */
   private function sectionPayload(string $layoutId, array $components, array $layoutSettings = []): array {
     return [
@@ -233,7 +232,7 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
   }
 
   /**
-   *
+   * Builds a portable inline_block component payload.
    */
   private function inlineBlockComponent(string $uuid, string $blockUuid, array $extraConfig = []): array {
     return [
@@ -250,7 +249,7 @@ final class LayoutSectionRehydratorTest extends UnitTestCase {
   }
 
   /**
-   *
+   * Builds a rehydrator backed by a mocked entity matcher.
    */
   private function buildRehydrator(): LayoutSectionRehydrator {
     return new LayoutSectionRehydrator($this->createMock(EntityMatcherInterface::class));

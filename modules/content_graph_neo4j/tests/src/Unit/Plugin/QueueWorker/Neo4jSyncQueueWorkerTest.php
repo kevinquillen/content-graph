@@ -20,10 +20,19 @@ use Psr\Log\LoggerInterface;
 #[Group('content_graph_neo4j')]
 final class Neo4jSyncQueueWorkerTest extends TestCase {
 
+  /**
+   * Mocked sync service the worker delegates to.
+   */
   private Neo4jSyncInterface $sync;
 
+  /**
+   * Mocked logger used to assert failure logging.
+   */
   private LoggerInterface $logger;
 
+  /**
+   * The queue worker under test.
+   */
   private Neo4jSyncQueueWorker $worker;
 
   /**
@@ -43,7 +52,7 @@ final class Neo4jSyncQueueWorkerTest extends TestCase {
   }
 
   /**
-   * `op: sync` items route to Neo4jSync::syncEntity().
+   * Routes `op: sync` items to Neo4jSync::syncEntity().
    */
   public function testSyncItemRoutesToSyncEntity(): void {
     $this->sync->expects($this->once())
@@ -59,7 +68,7 @@ final class Neo4jSyncQueueWorkerTest extends TestCase {
   }
 
   /**
-   * `op: delete` items route to Neo4jSync::deleteEntity().
+   * Routes `op: delete` items to Neo4jSync::deleteEntity().
    */
   public function testDeleteItemRoutesToDeleteEntity(): void {
     $this->sync->expects($this->never())->method('syncEntity');

@@ -18,6 +18,8 @@ namespace Drupal\content_graph\Package;
 final readonly class Chunk {
 
   /**
+   * Constructs a Chunk.
+   *
    * @param list<string> $entityKeys
    *   The chunk's entities as "{entity_type}:{uuid}" strings, in the
    *   order they were added (root cluster first, then any clusters
@@ -36,6 +38,9 @@ final readonly class Chunk {
   ) {
   }
 
+  /**
+   * Returns the number of entities in the chunk.
+   */
   public function size(): int {
     return count($this->entityKeys);
   }

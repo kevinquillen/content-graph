@@ -24,6 +24,9 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
   private const FIELD_UUID_KNOWN = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
   private const FIELD_UUID_DRIFTED = 'cccccccc-cccc-4ccc-cccc-cccccccccccc';
 
+  /**
+   * Returns no findings when cohesion_component is not installed.
+   */
   public function testNoFindingsWhenCohesionAbsent(): void {
     $etm = $this->createMock(EntityTypeManagerInterface::class);
     $etm->method('hasDefinition')->with('cohesion_component')->willReturn(FALSE);
@@ -32,6 +35,9 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
     $this->assertSame([], $preflight->check($this->makeReader([])));
   }
 
+  /**
+   * Returns no findings when every content UUID exists on the target.
+   */
   public function testNoFindingsWhenAllUuidsMatchTarget(): void {
     $payload = $this->makeLayoutPayload([self::FIELD_UUID_KNOWN]);
     $etm = $this->makeEtmWithComponent(self::COMPONENT_ID, [self::FIELD_UUID_KNOWN]);
@@ -40,6 +46,9 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
     $this->assertSame([], $preflight->check($this->makeReader([$payload])));
   }
 
+  /**
+   * Emits a warning when a content field UUID is absent on the target.
+   */
   public function testWarningEmittedWhenFieldUuidNotInTarget(): void {
     $payload = $this->makeLayoutPayload([self::FIELD_UUID_KNOWN, self::FIELD_UUID_DRIFTED]);
     // Target only knows the first UUID — the drifted one is unseen.
@@ -53,6 +62,9 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
     $this->assertStringContainsString(self::COMPONENT_ID, $findings[0]['message']);
   }
 
+  /**
+   * Stays silent when the referenced component is absent on the target.
+   */
   public function testSilentWhenTargetComponentMissing(): void {
     $payload = $this->makeLayoutPayload([self::FIELD_UUID_DRIFTED]);
     // Component not in target — the componentId preflight handles
@@ -65,7 +77,13 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
   }
 
   /**
+   * Builds a cohesion_layout payload referencing the given field UUIDs.
+   *
    * @param list<string> $fieldUuids
+   *   Field UUIDs to place in the instance's model.
+   *
+   * @return array<string, mixed>
+   *   A packaged cohesion_layout entity payload.
    */
   private function makeLayoutPayload(array $fieldUuids): array {
     $model = [self::INSTANCE_UUID => []];
@@ -85,9 +103,16 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
   }
 
   /**
+   * Builds an entity-type manager stub returning one component config.
+   *
+   * @param string $componentId
+   *   Machine name of the cohesion_component the storage returns.
    * @param list<string>|null $uuids
    *   List of UUIDs the target's component config should report,
    *   or NULL to simulate the component being absent on target.
+   *
+   * @return \Drupal\Core\Entity\EntityTypeManagerInterface
+   *   The stubbed entity-type manager.
    */
   private function makeEtmWithComponent(string $componentId, ?array $uuids): EntityTypeManagerInterface {
     $etm = $this->createMock(EntityTypeManagerInterface::class);
@@ -100,10 +125,16 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
     else {
       // Build a fake config object whose toArray() returns the UUIDs.
       $config = new class($uuids) {
+
         public function __construct(private array $uuids) {}
+
+        /**
+         * Returns the fake component config as an array.
+         */
         public function toArray(): array {
           return ['uuids' => $this->uuids];
         }
+
       };
       $storage->method('load')->with($componentId)->willReturn($config);
     }
@@ -112,27 +143,101 @@ final class CohesionFieldUuidDriftPreflightTest extends TestCase {
   }
 
   /**
+   * Wraps the given payloads in a PackageReaderInterface stub.
+   *
    * @param list<array<string, mixed>> $payloads
+   *   Entity payload arrays to yield from iterateEntities().
+   *
+   * @return \Drupal\content_graph\Package\PackageReaderInterface
+   *   The stubbed package reader.
    */
   private function makeReader(array $payloads): PackageReaderInterface {
     return new class($payloads) implements PackageReaderInterface {
+
       public function __construct(private array $payloads) {}
+
+      /**
+       * {@inheritdoc}
+       */
       public function open(string $path): void {}
+
+      /**
+       * {@inheritdoc}
+       */
       public function close(): void {}
-      public function getManifest(): array { return []; }
-      public function getGraph(): array { return []; }
-      public function getChecksums(): array { return []; }
-      public function getAssetsManifest(): ?array { return NULL; }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getManifest(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getGraph(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getChecksums(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getAssetsManifest(): ?array {
+        return NULL;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
       public function iterateEntities(): \Generator {
         foreach ($this->payloads as $i => $p) {
           yield $i => ['path' => 'entities/x.json', 'payload' => $p];
         }
       }
-      public function listAssetPaths(): array { return []; }
-      public function listEntries(): array { return []; }
-      public function listEntryStats(): array { return []; }
-      public function extractAssetTo(string $packagePath, string $destinationPath): bool { return FALSE; }
-      public function openAssetStream(string $packagePath) { return FALSE; }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listAssetPaths(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listEntries(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listEntryStats(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function extractAssetTo(string $packagePath, string $destinationPath): bool {
+        return FALSE;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function openAssetStream(string $packagePath) {
+        return FALSE;
+      }
+
     };
   }
 

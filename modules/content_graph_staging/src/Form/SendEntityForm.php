@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging\Form;
 
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Session\AccountInterface;
 use Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\FormBase;
@@ -24,7 +26,7 @@ final class SendEntityForm extends FormBase {
   public function __construct(
     private readonly StagingDispatcherInterface $dispatcher,
     private readonly EntityTypeManagerInterface $entityTypeManager,
-    private readonly \Drupal\Core\Session\AccountInterface $currentUser,
+    private readonly AccountInterface $currentUser,
   ) {
   }
 
@@ -173,8 +175,9 @@ final class SendEntityForm extends FormBase {
   }
 
   /**
-   * Submit handler for the "Change selection" button — drops the
-   * stashed preview so buildForm renders the picker again.
+   * Drops the stashed preview so buildForm renders the picker again.
+   *
+   * Submit handler for the "Change selection" button.
    */
   public function resetPreview(array &$form, FormStateInterface $form_state): void {
     $form_state->set('preview_result', NULL);
@@ -185,6 +188,7 @@ final class SendEntityForm extends FormBase {
    * Renders a preview result as a small report block.
    *
    * @param array<string, mixed> $preview
+   *   The verbatim planner result returned by the remote preview.
    */
   private function renderPreview(array $preview): array {
     $counts = is_array($preview['counts_by_status'] ?? NULL) ? $preview['counts_by_status'] : [];
@@ -290,21 +294,25 @@ final class SendEntityForm extends FormBase {
   /**
    * Loads an entity by type + uuid, 404s when missing.
    */
-  private function loadEntity(string $entityType, string $uuid): \Drupal\Core\Entity\EntityInterface {
+  private function loadEntity(string $entityType, string $uuid): EntityInterface {
     if ($entityType === '' || $uuid === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
       throw new NotFoundHttpException();
     }
     $storage = $this->entityTypeManager->getStorage($entityType);
     $matches = $storage->loadByProperties(['uuid' => $uuid]);
     $entity = $matches !== [] ? reset($matches) : NULL;
-    if (!$entity instanceof \Drupal\Core\Entity\EntityInterface) {
+    if (!$entity instanceof EntityInterface) {
       throw new NotFoundHttpException();
     }
     return $entity;
   }
 
   /**
+   * Builds the destination options for the picker.
+   *
    * @return array<string, string>
+   *   Destination machine name keyed to human label. Protected
+   *   destinations are omitted for users lacking the permission.
    */
   private function loadDestinationOptions(): array {
     $storage = $this->entityTypeManager->getStorage('staging_destination');

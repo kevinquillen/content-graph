@@ -37,6 +37,9 @@ final class StructuralDependencyCollectorTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The structural dependency collector under test.
+   */
   private StructuralDependencyCollectorInterface $collector;
 
   /**

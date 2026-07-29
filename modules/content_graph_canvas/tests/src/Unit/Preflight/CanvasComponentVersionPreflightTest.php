@@ -21,6 +21,9 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
 
   private const COMPONENT_ID = 'sdc.haven_theme.heading';
 
+  /**
+   * Returns no findings when the Canvas component type is absent.
+   */
   public function testReturnsEmptyWhenCanvasNotInstalled(): void {
     $etm = $this->createMock(EntityTypeManagerInterface::class);
     $etm->method('hasDefinition')->with('component')->willReturn(FALSE);
@@ -29,9 +32,16 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
     $this->assertSame([], $preflight->check($this->makeReader([])));
   }
 
+  /**
+   * Returns no findings when props and version match the target.
+   */
   public function testCleanPassWhenPropsAndVersionMatch(): void {
     $payload = $this->makeCanvasPagePayload([
-      ['component_id' => self::COMPONENT_ID, 'component_version' => 'abc123', 'inputs' => ['heading' => 'Hi', 'body' => 'There']],
+      [
+        'component_id' => self::COMPONENT_ID,
+        'component_version' => 'abc123',
+        'inputs' => ['heading' => 'Hi', 'body' => 'There'],
+      ],
     ]);
     $etm = $this->makeEtm(self::COMPONENT_ID, ['heading', 'body'], 'abc123');
 
@@ -39,9 +49,16 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
     $this->assertSame([], $preflight->check($this->makeReader([$payload])));
   }
 
+  /**
+   * Flags input props not declared by the target Component config.
+   */
   public function testUnknownPropFinding(): void {
     $payload = $this->makeCanvasPagePayload([
-      ['component_id' => self::COMPONENT_ID, 'component_version' => 'abc123', 'inputs' => ['heading' => 'Hi', 'extinct_prop' => 1]],
+      [
+        'component_id' => self::COMPONENT_ID,
+        'component_version' => 'abc123',
+        'inputs' => ['heading' => 'Hi', 'extinct_prop' => 1],
+      ],
     ]);
     $etm = $this->makeEtm(self::COMPONENT_ID, ['heading', 'body'], 'abc123');
 
@@ -53,6 +70,9 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
     $this->assertStringContainsString('extinct_prop', $findings[0]['message']);
   }
 
+  /**
+   * Flags a component-version-hash mismatch against the target.
+   */
   public function testVersionDriftFinding(): void {
     $payload = $this->makeCanvasPagePayload([
       ['component_id' => self::COMPONENT_ID, 'component_version' => 'older-hash', 'inputs' => ['heading' => 'Hi']],
@@ -68,6 +88,9 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
     $this->assertStringContainsString('newer-hash', $findings[0]['message']);
   }
 
+  /**
+   * Parses inputs supplied as a JSON string before comparing props.
+   */
   public function testJsonInputsAreParsedFromString(): void {
     $payload = $this->makeCanvasPagePayload([
       [
@@ -84,6 +107,9 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
     $this->assertSame('canvas_component_unknown_props', $findings[0]['code']);
   }
 
+  /**
+   * Returns no findings when the target Component config is missing.
+   */
   public function testSkipsWhenTargetComponentMissing(): void {
     $payload = $this->makeCanvasPagePayload([
       ['component_id' => self::COMPONENT_ID, 'component_version' => 'v', 'inputs' => ['foo' => 1]],
@@ -95,7 +121,10 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
   }
 
   /**
+   * Builds a canvas_page package payload wrapping the given items.
+   *
    * @param list<array<string, mixed>> $items
+   *   Component-tree item arrays to embed under the components field.
    */
   private function makeCanvasPagePayload(array $items): array {
     return [
@@ -107,9 +136,15 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
   }
 
   /**
+   * Builds a mocked entity type manager for one target Component config.
+   *
+   * @param string $componentId
+   *   The component config id the storage should respond to.
    * @param list<string>|null $propNames
    *   Prop names declared by target's Component config, or NULL to
    *   simulate the component missing entirely.
+   * @param string|null $activeVersion
+   *   Active-version hash to record on the stub, or NULL to omit it.
    */
   private function makeEtm(string $componentId, ?array $propNames, ?string $activeVersion): EntityTypeManagerInterface {
     $etm = $this->createMock(EntityTypeManagerInterface::class);
@@ -125,7 +160,12 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
         $propDefs[$p] = ['field_type' => 'string'];
       }
       $config = new class($propDefs, $activeVersion) {
+
         public function __construct(private array $propDefs, private ?string $version) {}
+
+        /**
+         * Returns the stubbed Component config as an array.
+         */
         public function toArray(): array {
           $active = ['settings' => ['prop_field_definitions' => $this->propDefs]];
           if ($this->version !== NULL) {
@@ -133,6 +173,7 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
           }
           return ['versioned_properties' => ['active' => $active]];
         }
+
       };
       $storage->method('load')->with($componentId)->willReturn($config);
     }
@@ -141,27 +182,98 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
   }
 
   /**
+   * Builds a package reader that yields the given entity payloads.
+   *
    * @param list<array<string, mixed>> $payloads
+   *   Entity payload arrays the reader should iterate over.
    */
   private function makeReader(array $payloads): PackageReaderInterface {
     return new class($payloads) implements PackageReaderInterface {
+
       public function __construct(private array $payloads) {}
+
+      /**
+       * {@inheritdoc}
+       */
       public function open(string $path): void {}
+
+      /**
+       * {@inheritdoc}
+       */
       public function close(): void {}
-      public function getManifest(): array { return []; }
-      public function getGraph(): array { return []; }
-      public function getChecksums(): array { return []; }
-      public function getAssetsManifest(): ?array { return NULL; }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getManifest(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getGraph(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getChecksums(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function getAssetsManifest(): ?array {
+        return NULL;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
       public function iterateEntities(): \Generator {
         foreach ($this->payloads as $i => $p) {
           yield $i => ['path' => 'entities/x.json', 'payload' => $p];
         }
       }
-      public function listAssetPaths(): array { return []; }
-      public function listEntries(): array { return []; }
-      public function listEntryStats(): array { return []; }
-      public function extractAssetTo(string $packagePath, string $destinationPath): bool { return FALSE; }
-      public function openAssetStream(string $packagePath) { return FALSE; }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listAssetPaths(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listEntries(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function listEntryStats(): array {
+        return [];
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function extractAssetTo(string $packagePath, string $destinationPath): bool {
+        return FALSE;
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function openAssetStream(string $packagePath) {
+        return FALSE;
+      }
+
     };
   }
 

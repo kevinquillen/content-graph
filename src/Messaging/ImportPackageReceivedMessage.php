@@ -35,6 +35,7 @@ final readonly class ImportPackageReceivedMessage {
    * accidental coupling to this class's namespace/method shape.
    *
    * @return array{schema: string, job_uuid: string}
+   *   The queue payload with the schema identifier and the job UUID.
    */
   public function toQueuePayload(): array {
     return [

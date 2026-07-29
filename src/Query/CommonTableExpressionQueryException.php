@@ -5,8 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Query;
 
 /**
- * Thrown when the recursive Common Table Expression builder rejects
- * an invalid construction.
+ * Thrown when the Common Table Expression builder rejects a construction.
  *
  * Build-time errors only (bad identifier, missing anchor, bind-variable
  * collision, etc.). Runtime database errors surface as the underlying

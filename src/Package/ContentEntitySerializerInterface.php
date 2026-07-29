@@ -37,7 +37,11 @@ interface ContentEntitySerializerInterface {
    *   created: int|null,
    *   changed: int|null,
    *   fields: array<string, mixed>,
-   *   translations: array<string, array{langcode: string, fields: array<string, mixed>, changed: int|null}>,
+   *   translations: array<string, array{
+   *     langcode: string,
+   *     fields: array<string, mixed>,
+   *     changed: int|null,
+   *   }>,
    *   warnings: list<string>,
    *   }
    *   Deterministic payload safe to JSON encode. The `translations` map is

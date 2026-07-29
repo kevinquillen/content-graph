@@ -32,10 +32,19 @@ final class AsyncImportRetentionServiceTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The import job store used to seed and inspect jobs.
+   */
   private ImportJobStoreInterface $store;
 
+  /**
+   * The retention service under test.
+   */
   private AsyncImportRetentionService $retention;
 
+  /**
+   * Temporary directory holding parked import payloads.
+   */
   private string $parkingDir;
 
   /**
@@ -149,7 +158,7 @@ final class AsyncImportRetentionServiceTest extends KernelTestBase {
 
     $stuck = $this->makeQueuedJobWithZip();
     $this->store->markProcessing($stuck->jobUuid);
-    // started_at = now - 100 → past the 30s threshold
+    // started_at = now - 100 → past the 30s threshold.
     $this->container->get('content_graph.database')->connection()
       ->update('content_graph_import_job')
       ->fields(['started_at' => time() - 100])

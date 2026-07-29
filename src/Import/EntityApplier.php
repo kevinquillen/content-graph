@@ -238,7 +238,12 @@ final readonly class EntityApplier implements EntityApplierInterface {
    * - Field present in packaged translation but missing on target → warned
    *   and skipped per field, other fields continue.
    *
+   * @param \Drupal\Core\Entity\ContentEntityInterface $entity
+   *   The entity receiving the translations.
+   * @param array<string, mixed> $payload
+   *   The serialized entity payload carrying translation blocks.
    * @param list<string> $warnings
+   *   Mutable warning list appended to when a translation is skipped.
    */
   private function applyTranslations(ContentEntityInterface $entity, array $payload, array &$warnings): void {
     $translations = $payload['translations'] ?? [];
@@ -281,7 +286,10 @@ final readonly class EntityApplier implements EntityApplierInterface {
    * Includes uuid, langcode, bundle, field values, and per-entity-type
    * adjustments such as forcing status=0 for user_stub payloads.
    *
+   * @param array<string, mixed> $payload
+   *   The serialized entity payload.
    * @param list<string> $warnings
+   *   Mutable warning list.
    */
   private function initialEntityValues(array $payload, array &$warnings): array {
     $values = [
@@ -314,9 +322,13 @@ final readonly class EntityApplier implements EntityApplierInterface {
    * Convenience wrapper that pulls `fields` and `entity_type` out of a
    * full payload. See ::fieldValuesFromFields() for the actual logic.
    *
+   * @param array<string, mixed> $payload
+   *   The serialized entity payload.
    * @param list<string> $warnings
+   *   Mutable warning list.
    *
    * @return array<string, mixed>
+   *   The Drupal field-values array keyed by field name.
    */
   private function fieldValuesFromPayload(array $payload, array &$warnings): array {
     return $this->fieldValuesFromFields(
@@ -343,6 +355,7 @@ final readonly class EntityApplier implements EntityApplierInterface {
    *   Mutable warning list.
    *
    * @return array<string, mixed>
+   *   The Drupal field-values array keyed by field name.
    */
   private function fieldValuesFromFields(array $fields, string $entityType, array &$warnings): array {
     $out = [];
@@ -428,6 +441,7 @@ final readonly class EntityApplier implements EntityApplierInterface {
    * image items; target identity keys are replaced by target_id.
    *
    * @return array<string, mixed>
+   *   The reference item with reconstructed identity keys removed.
    */
   private function stripReferenceItemMetadata(array $item): array {
     unset($item['target_entity_type'], $item['target_uuid']);

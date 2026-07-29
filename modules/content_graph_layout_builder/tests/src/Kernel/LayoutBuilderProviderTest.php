@@ -185,8 +185,9 @@ final class LayoutBuilderProviderTest extends KernelTestBase {
   }
 
   /**
-   * Builds a node with a layout_builder__layout field populated by
-   * the given sections (or one empty section by default).
+   * Builds a node with a populated layout_builder__layout field.
+   *
+   * Uses the given sections, or one empty section by default.
    */
   private function createLayoutNode(?array $sections = NULL): Node {
     $this->ensureLayoutField();
@@ -234,9 +235,12 @@ final class LayoutBuilderProviderTest extends KernelTestBase {
   }
 
   /**
-   * Helper: builds a Section value object.
+   * Builds a Section value object from the given components.
    *
+   * @param string $layoutId
+   *   The layout plugin id.
    * @param list<\Drupal\layout_builder\SectionComponent> $components
+   *   The components to place in the section.
    */
   private function buildSection(string $layoutId, array $components): Section {
     return new Section(

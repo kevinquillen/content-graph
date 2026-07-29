@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Controller;
 
+use Drupal\content_graph\Inventory\InventorySection;
 use Drupal\content_graph\Form\InventoryFilterForm;
 use Drupal\content_graph\Inventory\InventoryGeneratorInterface;
 use Drupal\Core\Controller\ControllerBase;
@@ -91,7 +92,7 @@ final class InventoryController extends ControllerBase {
   /**
    * Renders one InventorySection as a Drupal table + optional summary.
    */
-  private function renderSection(\Drupal\content_graph\Inventory\InventorySection $section): array {
+  private function renderSection(InventorySection $section): array {
     return [
       '#type' => 'container',
       'title' => [

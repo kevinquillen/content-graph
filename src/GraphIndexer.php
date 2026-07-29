@@ -14,7 +14,6 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Entity\RevisionableStorageInterface;
 use Drupal\Core\File\FileSystemInterface;
-use Drupal\content_graph\SensitiveFieldRedactor;
 
 /**
  * Writes entity, revision, edge, and asset rows into the graph projection.
@@ -50,6 +49,8 @@ final class GraphIndexer implements GraphIndexerInterface {
    *   The graph provider plugin manager.
    * @param \Drupal\Core\File\FileSystemInterface $fileSystem
    *   The file system service, used to resolve stream wrapper URIs.
+   * @param \Drupal\content_graph\SensitiveFieldRedactor $redactor
+   *   The sensitive field redactor.
    */
   public function __construct(
     private readonly GraphDatabaseInterface $database,

@@ -25,14 +25,11 @@ enum PlanItemStatus: string {
   case CreateRevision = 'create_revision';
   case SkipIdentical = 'skip_identical';
 
-  /**
-   * Reserved for the future import-log-aware planner.
-   *
-   * Emitted when the target's current hash differs from both the
-   * package's hash and the last-imported hash recorded on the target,
-   * meaning the target changed independently. Not currently emitted
-   * because the import log does not yet exist; tracked separately.
-   */
+  // Reserved for the future import-log-aware planner. Emitted when the
+  // target's current hash differs from both the package's hash and the
+  // last-imported hash recorded on the target, meaning the target
+  // changed independently. Not currently emitted because the import log
+  // does not yet exist; tracked separately.
   case Conflict = 'conflict';
 
   case MissingBundle = 'missing_bundle';
@@ -48,6 +45,7 @@ enum PlanItemStatus: string {
    * Statuses the applier may act on without operator intervention.
    *
    * @return list<self>
+   *   The statuses the applier can act on unattended.
    */
   public static function applySafe(): array {
     return [self::Create, self::CreateRevision, self::SkipIdentical];

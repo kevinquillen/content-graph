@@ -24,7 +24,7 @@ use Drupal\key\KeyRepositoryInterface;
  *   build a package to a temp file (private:// scratch)
  *   POST it via the existing AsyncRemoteImportClient
  *   delete the temp file
- *   return DispatchResult
+ *   return DispatchResult.
  *
  * Transport-level failures are captured into the returned
  * DispatchResult.error so the caller can persist the attempt to the
@@ -190,7 +190,21 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
    * Split out so dispatch() can wrap a single log write around the
    * outcome regardless of which code path produced it.
    *
+   * @param \Drupal\content_graph_staging\Entity\StagingDestination $destination
+   *   The destination the package is pushed to.
    * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The root entities to serialize into the package.
+   * @param string $password
+   *   The resolved secret used for HTTP basic auth against the remote.
+   * @param string $packagePath
+   *   Absolute path to the scratch file the package is written to.
+   * @param string|null $note
+   *   Optional operator note forwarded to the remote import job.
+   * @param string|null $operatorUuid
+   *   UUID of the operator account recorded on the package.
+   *
+   * @return \Drupal\content_graph_staging\Dispatch\DispatchResult
+   *   The outcome of the build-and-push.
    */
   private function runDispatch(
     StagingDestination $destination,
@@ -313,6 +327,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
    * One-line description of the first few skipped entries for the log.
    *
    * @param list<array{entity_type: string, uuid: string, reason: string}> $skipped
+   *   The skipped-root records emitted by the package builder.
    */
   private function summarizeSkipped(array $skipped): string {
     $first = array_slice($skipped, 0, 5);
@@ -412,6 +427,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
    * the web UI.
    *
    * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The root entities the current user must have view-access to.
    */
   private function assertRootAccess(array $roots): void {
     foreach ($roots as $root) {
@@ -440,11 +456,11 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
   }
 
   /**
-   * Removes URL-embedded basic-auth credentials from a log/error
-   * message before persisting or logging.
+   * Removes URL-embedded basic-auth credentials from a message.
    *
-   * Guzzle and PHP error messages occasionally include the full
-   * request URL in their text, which for basic-auth pushes can be
+   * Runs before persisting or logging. Guzzle and PHP error messages
+   * occasionally include the full request URL in their text, which for
+   * basic-auth pushes can be
    * `https://user:password@host/path`. The regex catches the
    * userinfo segment in any scheme://user:pass@host form and
    * replaces it with `:REDACTED@`.

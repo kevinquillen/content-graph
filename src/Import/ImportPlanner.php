@@ -117,8 +117,12 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
   /**
    * Decides the status of one packaged entity.
    *
+   * @param array<string, mixed> $payload
+   *   The packaged entity payload.
    * @param array<string, string> $packagedHashes
+   *   Map of entity_type:uuid to content hash for packaged entities.
    * @param array<string, string> $bundlesByKey
+   *   Map of entity_type:uuid to bundle for packaged entities.
    */
   private function planEntity(array $payload, array $packagedHashes, array $bundlesByKey): ImportPlanItem {
     $entityType = (string) ($payload['entity_type'] ?? '');
@@ -192,12 +196,17 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
   }
 
   /**
-   * Produces plan items for closure-missing dependencies that the target
-   * also lacks.
+   * Produces plan items for closure-missing dependencies.
    *
+   * Covers dependencies that the target also lacks.
+   *
+   * @param array<string, mixed> $graph
+   *   The decoded graph.json contents.
    * @param array<string, string> $packagedHashes
+   *   Map of entity_type:uuid to content hash for packaged entities.
    *
    * @return list<ImportPlanItem>
+   *   Plan items flagged as missing dependencies.
    */
   private function planMissingDependencies(array $graph, array $packagedHashes): array {
     $items = [];
@@ -231,6 +240,7 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
    * Builds a {entity_type}:{uuid} => content_hash map from graph.json.
    *
    * @return array<string, string>
+   *   Map of entity_type:uuid to packaged content hash.
    */
   private function indexPackagedHashes(array $graph): array {
     $map = [];
@@ -244,7 +254,10 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
   }
 
   /**
+   * Builds a {entity_type}:{uuid} => bundle map from graph.json.
+   *
    * @return array<string, string>
+   *   Map of entity_type:uuid to packaged bundle.
    */
   private function indexBundles(array $graph): array {
     $map = [];

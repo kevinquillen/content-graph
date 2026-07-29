@@ -26,10 +26,39 @@ final class ZipPackageReader implements PackageReaderInterface {
    */
   private ?\ZipArchive $zip = NULL;
 
+  /**
+   * Parsed manifest.json contents, or NULL until loaded.
+   *
+   * @var array|null
+   */
   private ?array $manifest = NULL;
+
+  /**
+   * Parsed graph.json contents, or NULL until loaded.
+   *
+   * @var array|null
+   */
   private ?array $graph = NULL;
+
+  /**
+   * Parsed checksums.json contents, or NULL until loaded.
+   *
+   * @var array|null
+   */
   private ?array $checksums = NULL;
+
+  /**
+   * Parsed assets.json contents, or NULL when absent or not yet loaded.
+   *
+   * @var array|null
+   */
   private ?array $assetsManifest = NULL;
+
+  /**
+   * Whether an assets.json load has been attempted this session.
+   *
+   * @var bool
+   */
   private bool $assetsManifestLoaded = FALSE;
 
   /**
@@ -280,7 +309,7 @@ final class ZipPackageReader implements PackageReaderInterface {
   }
 
   /**
-   *
+   * Asserts the reader is in an open session.
    */
   private function assertOpen(): void {
     if ($this->zip === NULL) {

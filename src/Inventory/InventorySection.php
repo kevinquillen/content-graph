@@ -5,8 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Inventory;
 
 /**
- * One block of inventory output — a titled table with optional
- * summary prose.
+ * One block of inventory output: a titled table with optional summary prose.
  *
  * Both the Drush command and the UI controller render these
  * identically — the drush command emits a CLI Table, the
@@ -20,6 +19,8 @@ namespace Drupal\content_graph\Inventory;
 final readonly class InventorySection {
 
   /**
+   * Constructs an inventory section.
+   *
    * @param string $title
    *   Section heading, e.g. "componentIds in use (frequency)".
    * @param list<string> $headers

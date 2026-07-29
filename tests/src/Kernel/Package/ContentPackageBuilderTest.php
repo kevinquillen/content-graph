@@ -57,7 +57,7 @@ final class ContentPackageBuilderTest extends KernelTestBase {
   }
 
   /**
-   * A package built from a node root must contain manifest, graph, and entities.
+   * A package built from a node root contains manifest, graph, and entities.
    */
   public function testBuildsArchiveFromNodeRoot(): void {
     Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();

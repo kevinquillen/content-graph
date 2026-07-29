@@ -202,6 +202,8 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
    * Loads destination options keyed by id → label.
    *
    * @return array<string, string>
+   *   Destination machine name keyed to human label. Protected
+   *   destinations are omitted for users lacking the permission.
    */
   private function loadDestinationOptions(): array {
     $storage = $this->entityTypeManager->getStorage('staging_destination');

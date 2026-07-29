@@ -37,6 +37,8 @@ final class FieldTypeClassifierTest extends UnitTestCase {
   }
 
   /**
+   * Classifies a custom type that inherits from a recognized base.
+   *
    * Custom field types whose plugin classes inherit from a recognized
    * base resolve to the base's canonical type. This is the Site Studio
    * `cohesion_entity_reference_revisions` motivating case.
@@ -50,8 +52,11 @@ final class FieldTypeClassifierTest extends UnitTestCase {
   }
 
   /**
-   * Custom type inheriting from plain entity_reference (not -revisions)
-   * still classifies — covers contrib types that wrap basic ER.
+   * Classifies a custom type inheriting from plain entity_reference.
+   *
+   * A type inheriting from entity_reference (not -revisions) still
+   * classifies, covering contrib types that wrap basic entity
+   * reference.
    */
   public function testCustomTypeInheritingErIsClassified(): void {
     $classifier = $this->classifierWithDefinitions([
@@ -74,8 +79,10 @@ final class FieldTypeClassifierTest extends UnitTestCase {
   }
 
   /**
-   * Unknown field type IDs resolve to NULL — caller treats them the
-   * same as a scalar (not walked).
+   * Resolves an unknown field type ID to NULL.
+   *
+   * The caller treats a NULL result the same as a scalar, so the field
+   * is not walked.
    */
   public function testUnknownTypeReturnsNull(): void {
     $manager = $this->createMock(FieldTypePluginManagerInterface::class);
@@ -86,6 +93,8 @@ final class FieldTypeClassifierTest extends UnitTestCase {
   }
 
   /**
+   * Builds a classifier backed by the given field type definitions.
+   *
    * @param array<string, string> $defs
    *   Map of field type id → class name.
    */
@@ -101,15 +110,18 @@ final class FieldTypeClassifierTest extends UnitTestCase {
 }
 
 /**
- * Stand-in for a custom field item class that extends
- * EntityReferenceRevisionsItem — proxies for cohesion_entity_reference_revisions.
+ * Stand-in for a custom field item class extending the revisions base.
+ *
+ * Extends EntityReferenceRevisionsItem and proxies for the
+ * cohesion_entity_reference_revisions field type.
  */
 final class CustomErrSubclass extends EntityReferenceRevisionsItem {
 }
 
 /**
- * Stand-in for a custom field item class that extends EntityReferenceItem
- * but not its -revisions specialization.
+ * Stand-in for a custom field item class extending the base reference.
+ *
+ * Extends EntityReferenceItem but not its -revisions specialization.
  */
 final class CustomErSubclass extends EntityReferenceItem {
 }

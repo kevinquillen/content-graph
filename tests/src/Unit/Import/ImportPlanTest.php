@@ -17,7 +17,7 @@ use PHPUnit\Framework\Attributes\Group;
 final class ImportPlanTest extends UnitTestCase {
 
   /**
-   * CanApply() requires valid package, passing preflight, and no blocking items.
+   * Requires a valid package, passing preflight, and no blocking items.
    */
   public function testCanApplyRequiresAllInputsClean(): void {
     $okValidation = ['valid' => TRUE, 'errors' => [], 'warnings' => []];
@@ -40,10 +40,17 @@ final class ImportPlanTest extends UnitTestCase {
     ], $okPreflight, $okValidation);
     $this->assertFalse($blockedByItem->canApply());
 
-    $blockedByPreflight = new ImportPlan('pkg', [], ['passed' => FALSE, 'findings' => [['code' => 'missing_module', 'message' => 'x']]], $okValidation);
+    $blockedByPreflight = new ImportPlan('pkg', [], [
+      'passed' => FALSE,
+      'findings' => [['code' => 'missing_module', 'message' => 'x']],
+    ], $okValidation);
     $this->assertFalse($blockedByPreflight->canApply());
 
-    $blockedByValidation = new ImportPlan('pkg', [], $okPreflight, ['valid' => FALSE, 'errors' => ['bad'], 'warnings' => []]);
+    $blockedByValidation = new ImportPlan('pkg', [], $okPreflight, [
+      'valid' => FALSE,
+      'errors' => ['bad'],
+      'warnings' => [],
+    ]);
     $this->assertFalse($blockedByValidation->canApply());
   }
 

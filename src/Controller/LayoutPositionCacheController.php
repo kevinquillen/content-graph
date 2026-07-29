@@ -28,7 +28,7 @@ final class LayoutPositionCacheController extends ControllerBase {
   }
 
   /**
-   *
+   * {@inheritdoc}
    */
   public static function create(ContainerInterface $container): self {
     return new self($container->get('content_graph.layout_position_cache'));

@@ -67,11 +67,11 @@ interface ContentPackageBuilderInterface {
    * build(), but the writer is never invoked.
    *
    * @param array<int, array{entity_type: string, uuid: string}> $roots
+   *   The operator-chosen root selectors.
    * @param string|null $operatorUuid
-   * @param array{
-   *   include_private?: bool,
-   *   source_base_url?: string|null,
-   *   } $options
+   *   UUID of the user invoking the build, for manifest attribution.
+   * @param array{include_private?: bool, source_base_url?: string|null} $options
+   *   Build options; include_private opts into private:// asset bytes.
    *
    * @return array{
    *   manifest: array,
@@ -79,9 +79,14 @@ interface ContentPackageBuilderInterface {
    *     package_uuid: string,
    *     counts: array{entities: int, edges: int, assets: int},
    *     warnings: list<string>,
-   *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
+   *     skipped: list<array{
+   *       entity_type: string,
+   *       uuid: string,
+   *       reason: string,
+   *     }>,
    *   },
    *   }
+   *   The manifest and report without per-entity payloads.
    */
   public function preview(
     array $roots,
@@ -102,10 +107,10 @@ interface ContentPackageBuilderInterface {
    *   Restrict to these entity type IDs, or NULL for everything indexed.
    * @param string|null $operatorUuid
    *   UUID of the user invoking the build, for manifest attribution.
-   * @param array{
-   *   include_private?: bool,
-   *   source_base_url?: string|null,
-   *   } $options
+   * @param array{include_private?: bool, source_base_url?: string|null} $options
+   *   Build options; see build().
+   * @param callable|null $progress
+   *   Optional progress callback invoked per processed entity.
    *
    * @return array
    *   Build report, same shape as build().
@@ -127,6 +132,7 @@ interface ContentPackageBuilderInterface {
    * package and unzip it.
    *
    * @return array{manifest: array, report: array}
+   *   The manifest and report, omitting per-entity payloads.
    */
   public function previewBulk(
     ?array $entityTypes = NULL,
@@ -156,10 +162,11 @@ interface ContentPackageBuilderInterface {
    * @param list<string>|null $entityTypes
    *   Restrict to these entity types, or NULL for the whole graph.
    * @param string|null $operatorUuid
-   * @param array{
-   *   include_private?: bool,
-   *   source_base_url?: string|null,
-   *   } $options
+   *   UUID of the user invoking the build, for manifest attribution.
+   * @param array{include_private?: bool, source_base_url?: string|null} $options
+   *   Build options; see build().
+   * @param callable|null $progress
+   *   Optional progress callback invoked per processed entity.
    *
    * @return array{
    *   chunks: list<array{
@@ -167,9 +174,19 @@ interface ContentPackageBuilderInterface {
    *     package_uuid: string,
    *     counts: array{entities: int, edges: int, assets: int},
    *     warnings: list<string>,
-   *     skipped: list<array{entity_type: string, uuid: string, reason: string}>,
+   *     skipped: list<array{
+   *       entity_type: string,
+   *       uuid: string,
+   *       reason: string,
+   *     }>,
    *   }>,
-   *   totals: array{entities: int, edges: int, assets: int, warnings: int, skipped: int},
+   *   totals: array{
+   *     entities: int,
+   *     edges: int,
+   *     assets: int,
+   *     warnings: int,
+   *     skipped: int,
+   *   },
    *   }
    */
   public function buildChunked(

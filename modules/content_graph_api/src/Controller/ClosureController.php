@@ -98,7 +98,13 @@ final class ClosureController extends ControllerBase {
   }
 
   /**
+   * Parses and validates the raw roots payload into typed root selectors.
+   *
+   * @param mixed $rawRoots
+   *   The decoded `roots` value from the request body.
+   *
    * @return list<array{entity_type: string, uuid: string}>
+   *   The valid root selectors, skipping any malformed entries.
    */
   private function parseRoots(mixed $rawRoots): array {
     if (!is_array($rawRoots)) {
@@ -122,6 +128,7 @@ final class ClosureController extends ControllerBase {
    * Computes a stable ETag from every visible entity's content_hash.
    *
    * @param list<array> $entities
+   *   The visible entity rows, each carrying a content_hash.
    */
   private function computeEtag(array $entities): string {
     $hashes = [];

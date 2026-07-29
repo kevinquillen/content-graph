@@ -340,8 +340,7 @@ final readonly class PackageValidator implements PackageValidatorInterface {
   }
 
   /**
-   * Returns TRUE when the URI uses an allow-listed scheme and has no
-   * traversal sequences.
+   * Checks that a URI uses an allow-listed scheme without traversal.
    *
    * Permissive on entity: URIs (the serializer's portable link format)
    * and on http(s):// URLs (Drupal link fields' normal payloads).
@@ -454,8 +453,12 @@ final readonly class PackageValidator implements PackageValidatorInterface {
   }
 
   /**
+   * Assembles the validation result array.
+   *
    * @param list<string> $errors
+   *   Collected blocking errors.
    * @param list<string> $warnings
+   *   Collected non-blocking warnings.
    */
   private function result(array $errors, array $warnings): array {
     return [
