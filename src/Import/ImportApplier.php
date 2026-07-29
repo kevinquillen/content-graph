@@ -20,7 +20,7 @@ use Drupal\Core\Database\Connection;
  *   compute topological order from graph.json edges
  *   for each plan item in topo order:
  *       payload    = payloads[item.key]
- *       existing   = matcher.match(item.entity_type, item.uuid)   (for revisions)
+ *       existing = matcher.match(item.entity_type, item.uuid)
  *       result     = entityApplier.apply(item, payload, existing)
  *       if success: importLog.record(item, applied_hash)
  *       else:       stop, return partial report
@@ -124,7 +124,10 @@ final readonly class ImportApplier implements ImportApplierInterface {
           // save. Asset failure is not fatal to the entity apply — Drupal
           // tolerates File rows pointing at missing bytes — but the
           // operator needs to know.
-          if ($item->entityType === 'file' && in_array($item->status, [PlanItemStatus::Create, PlanItemStatus::CreateRevision], TRUE)) {
+          if ($item->entityType === 'file' && in_array($item->status, [
+            PlanItemStatus::Create,
+            PlanItemStatus::CreateRevision,
+          ], TRUE)) {
             $assetResult = $this->assetApplier->apply($item->uuid, $assetsManifest, $this->reader);
             if (!$assetResult->success) {
               $warnings[] = sprintf('[file:%s] asset transfer failed: %s', $item->uuid, $assetResult->errorMessage ?? 'unknown');
@@ -240,6 +243,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
    * Loads every entity payload into memory keyed by entity_type:uuid.
    *
    * @return array<string, array>
+   *   Entity payloads keyed by entity_type:uuid.
    */
   private function loadPayloads(): array {
     $payloads = [];
@@ -260,8 +264,12 @@ final readonly class ImportApplier implements ImportApplierInterface {
    * indirectly via the EntityApplier when references cannot resolve.
    *
    * @param list<ImportPlanItem> $items
+   *   The plan items to order.
+   * @param array<string, mixed> $graph
+   *   The decoded graph.json contents supplying dependency edges.
    *
    * @return list<ImportPlanItem>
+   *   The plan items ordered so prerequisites precede dependents.
    */
   private function topologicalOrder(array $items, array $graph): array {
     $byKey = [];

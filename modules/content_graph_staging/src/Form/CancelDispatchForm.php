@@ -16,11 +16,11 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Confirms cancellation of a remote import job via the source-side
- * dispatch listing.
+ * Confirms cancellation of a remote import job.
  *
- * The remote's DELETE /content-graph/import-job/{uuid} requires both
- * the stored status_token (constant-time compared) AND basic auth.
+ * Driven from the source-side dispatch listing. The remote's DELETE
+ * /content-graph/import-job/{uuid} requires both the stored
+ * status_token (constant-time compared) AND basic auth.
  * We pull token from the dispatch row and credentials from the
  * destination's Key reference, same path the dispatcher uses.
  *
@@ -31,8 +31,18 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final class CancelDispatchForm extends ConfirmFormBase {
 
+  /**
+   * The loaded dispatch log row, or NULL until loadRow() runs.
+   *
+   * @var array<string, mixed>|null
+   */
   private ?array $row = NULL;
 
+  /**
+   * The dispatch log row id being cancelled.
+   *
+   * @var int
+   */
   private int $dispatchId = 0;
 
   public function __construct(
@@ -158,6 +168,9 @@ final class CancelDispatchForm extends ConfirmFormBase {
     $form_state->setRedirectUrl($this->getCancelUrl());
   }
 
+  /**
+   * Loads and caches the dispatch row for the current dispatch id.
+   */
   private function loadRow(): void {
     if ($this->row !== NULL) {
       return;

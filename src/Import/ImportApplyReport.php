@@ -10,8 +10,22 @@ namespace Drupal\content_graph\Import;
 final readonly class ImportApplyReport {
 
   /**
+   * Constructs an ImportApplyReport.
+   *
+   * @param string $packageUuid
+   *   The packaged manifest's package_uuid.
+   * @param bool $started
+   *   Whether the applier began writing entities.
+   * @param bool $completed
+   *   Whether the apply ran to completion without aborting.
    * @param list<ApplyItemResult> $items
+   *   The per-item apply results.
    * @param list<string> $warnings
+   *   Warnings collected across the whole apply.
+   * @param string|null $abortReason
+   *   The reason the apply aborted, or NULL when it completed.
+   * @param bool $rolledBack
+   *   Whether applied entities were rolled back after a failure.
    */
   public function __construct(
     public string $packageUuid,
@@ -25,7 +39,10 @@ final readonly class ImportApplyReport {
   }
 
   /**
+   * Counts items grouped by their apply outcome.
+   *
    * @return array<string, int>
+   *   Map of outcome (created, revised, skipped, failed) to count.
    */
   public function countsBySuccess(): array {
     $counts = ['created' => 0, 'revised' => 0, 'skipped' => 0, 'failed' => 0];
@@ -45,7 +62,7 @@ final readonly class ImportApplyReport {
   }
 
   /**
-   *
+   * Returns the report as an associative array.
    */
   public function toArray(): array {
     return [

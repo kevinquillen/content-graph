@@ -136,6 +136,10 @@ interface ImportJobStoreInterface {
    * before realizing the package was bad — rare but possible). Refuses
    * to overwrite a terminal status.
    *
+   * @param string $jobUuid
+   *   Identifier of the job to fail.
+   * @param \Drupal\content_graph\Import\Async\ImportJobFailureKind $kind
+   *   The failure category to record.
    * @param array<string, mixed>|null $report
    *   Partial report if the applier produced one before failing; NULL
    *   for failures that occurred before any apply ran.
@@ -162,12 +166,15 @@ interface ImportJobStoreInterface {
   /**
    * Lists jobs for one operator UUID, newest first.
    *
+   * @param string $operatorUuid
+   *   The operator's UUID to filter by.
    * @param int $limit
    *   Page size.
    * @param int $offset
    *   Page offset.
    *
    * @return list<ImportJob>
+   *   The operator's jobs, newest first.
    */
   public function listForOperator(string $operatorUuid, int $limit = 50, int $offset = 0): array;
 
@@ -179,6 +186,7 @@ interface ImportJobStoreInterface {
    * via $offset.
    *
    * @return list<ImportJob>
+   *   Recent jobs across all operators, newest first.
    */
   public function listAll(int $limit = 50, int $offset = 0): array;
 

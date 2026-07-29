@@ -96,7 +96,8 @@ Production: use `queued` and run the queue worker frequently.
 
 ```cron
 # every minute
-* * * * * cd /var/www/html && ./vendor/bin/drush queue:run content_graph_arangodb_sync
+APP=/var/www/html
+* * * * * cd $APP && ./vendor/bin/drush queue:run content_graph_arangodb_sync
 ```
 
 ## What the document body looks like

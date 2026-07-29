@@ -11,12 +11,7 @@ declare(strict_types=1);
  * Reminds operators to backfill after enable.
  */
 function content_graph_neo4j_install(): void {
-  \Drupal::messenger()->addStatus(t(
-    'Content Graph Neo4j is installed. Configure $settings["content_graph_neo4j"] '
-    . 'in settings.php, then run <code>drush content-graph:neo4j-status</code> to '
-    . 'verify the connection and <code>drush content-graph:neo4j-sync</code> to '
-    . 'reconcile the existing SQL projection into Neo4j.',
-  ));
+  \Drupal::messenger()->addStatus(t('Content Graph Neo4j is installed. Configure $settings["content_graph_neo4j"] in settings.php, then run <code>drush content-graph:neo4j-status</code> to verify the connection and <code>drush content-graph:neo4j-sync</code> to reconcile the existing SQL projection into Neo4j.'));
 }
 
 /**

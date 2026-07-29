@@ -78,6 +78,12 @@ final readonly class EntityReferenceRevisionsRehydrator implements FieldRehydrat
   /**
    * Translates one packaged ERR item to a Drupal field item array.
    *
+   * @param string $fieldName
+   *   The machine name of the field the item belongs to.
+   * @param int $delta
+   *   The item's delta within the field.
+   * @param array $item
+   *   The packaged ERR item, keyed by target_entity_type and target_uuid.
    * @param list<string> $warnings
    *   Mutable list of warnings collected during rehydration.
    *
@@ -113,7 +119,7 @@ final readonly class EntityReferenceRevisionsRehydrator implements FieldRehydrat
     // Use the latest local revision id when the target entity type
     // supports revisions. The packaged revision_id is local to the
     // source site and doesn't transfer — the closest stable
-    // substitute is "whatever revision is current on the target."
+    // substitute is "whatever revision is current on the target.".
     if ($target instanceof RevisionableInterface && $target->getEntityType()->isRevisionable()) {
       $revisionId = $target->getRevisionId();
       if ($revisionId !== NULL) {

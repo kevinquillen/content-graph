@@ -17,7 +17,8 @@ ContentGraphManager → queue: content_graph_index
   ↓ ContentGraphQueueWorker
 GraphIndexer
   ↓ writes to
-content_graph_entity / content_graph_revision / content_graph_edge / content_graph_asset
+content_graph_entity / content_graph_revision /
+content_graph_edge / content_graph_asset
   ↑ reads from
 GraphTraversal · GraphLiveIndexer · ContentGraphEntityPreviewController
 ```
@@ -44,7 +45,7 @@ backend works against both:
   "langcode": "en",
   "contentHash": "f4c1…",
   "fields": {
-    "title":      { "type": "string",    "values": [{ "value": "Hello world" }] },
+    "title": { "type": "string", "values": [{ "value": "Hello world" }] },
     "field_body": { "type": "text_long", "values": [{ "value": "…" }] }
   }
 }
@@ -189,11 +190,11 @@ parentheses.
 environments. The archive contains:
 
 ```
-manifest.json                                  # source site, counts, requires
-graph.json                                     # closure: entities, edges, missing, cycles
-entities/{type}/{uuid}.json                    # per-entity payloads
-assets/sha256/{hash}                           # content-addressed file bytes
-checksums.json                                 # sha256 over every other file
+manifest.json                # source site, counts, requires
+graph.json                   # closure: entities, edges, missing, cycles
+entities/{type}/{uuid}.json  # per-entity payloads
+assets/sha256/{hash}         # content-addressed file bytes
+checksums.json               # sha256 over every other file
 ```
 
 Root selectors are passed as `entity_type:uuid` pairs, comma-separated:

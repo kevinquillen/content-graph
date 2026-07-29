@@ -66,8 +66,9 @@ final class ZipPackageWriter implements PackageWriterInterface {
   private array $hashes = [];
 
   /**
-   * Tracks whether writeGraph()/writeManifest()/writeAssetsManifest() have
-   * been called.
+   * Tracks which control files have been written.
+   *
+   * Covers writeGraph(), writeManifest(), and writeAssetsManifest().
    *
    * @var array<string, bool>
    */

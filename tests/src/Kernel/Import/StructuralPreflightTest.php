@@ -32,6 +32,9 @@ final class StructuralPreflightTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The structural preflight service under test.
+   */
   private StructuralPreflightInterface $preflight;
 
   /**
@@ -75,8 +78,11 @@ final class StructuralPreflightTest extends KernelTestBase {
   }
 
   /**
-   * Each gap category produces a distinct finding code, and all categories
-   * report in one pass instead of bailing on the first failure.
+   * Reports every gap category in a single pass.
+   *
+   * Each gap category produces a distinct finding code, and all
+   * categories report in one pass instead of bailing on the first
+   * failure.
    */
   public function testAllGapCategoriesAreReportedInOnePass(): void {
     $result = $this->preflight->check([

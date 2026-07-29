@@ -4,19 +4,19 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Query;
 
+use Drupal\Core\Database\Connection;
 use Drupal\content_graph\Query\CommonTableExpressionQuery;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
- * Kernel-level execution tests for the recursive Common Table
- * Expression builder.
+ * Executes the recursive Common Table Expression builder on a database.
  *
  * The unit suite already pins the assembled SQL string verbatim;
  * these tests confirm the assembled SQL is actually valid against
  * a real database (SQLite by default in kernel tests, which
- * supports recursive Common Table Expressions since 3.8.3 — the
+ * supports recursive Common Table Expressions since 3.8.3, the
  * same syntax MySQL 8+/MariaDB 10.2+ accept).
  */
 #[Group('content_graph')]
@@ -31,7 +31,7 @@ final class CommonTableExpressionQueryKernelTest extends KernelTestBase {
   /**
    * Connection used by the assembled queries.
    */
-  private \Drupal\Core\Database\Connection $connection;
+  private Connection $connection;
 
   /**
    * {@inheritdoc}
@@ -86,8 +86,7 @@ final class CommonTableExpressionQueryKernelTest extends KernelTestBase {
   }
 
   /**
-   * Single recursive Common Table Expression descends from a root,
-   * returning every descendant up to a depth cap.
+   * Walks descendants from a root up to a depth cap.
    */
   public function testRecursiveDescendantsWalk(): void {
     $query = new CommonTableExpressionQuery();
@@ -127,8 +126,7 @@ final class CommonTableExpressionQueryKernelTest extends KernelTestBase {
   }
 
   /**
-   * Depth cap is honored — bumping the placeholder restricts the
-   * walk without rebuilding the SQL.
+   * Respects the depth cap enforced by the max_depth placeholder.
    */
   public function testDepthLimitIsRespected(): void {
     $query = new CommonTableExpressionQuery();
@@ -153,9 +151,10 @@ final class CommonTableExpressionQueryKernelTest extends KernelTestBase {
   }
 
   /**
-   * Two Common Table Expressions can coexist in the same query.
-   * Demonstrates: one expression walks ancestors, one walks
-   * descendants, the SELECT combines them.
+   * Runs two Common Table Expressions coexisting in one query.
+   *
+   * One expression walks ancestors, one walks descendants, and the
+   * SELECT combines them.
    */
   public function testTwoCoexistingExpressions(): void {
     $query = new CommonTableExpressionQuery();
@@ -180,14 +179,13 @@ final class CommonTableExpressionQueryKernelTest extends KernelTestBase {
 
     $rows = $query->execute($this->connection);
     $ids = array_map(static fn ($row) => (int) $row['id'], $rows);
-    // descendants of 2: 2, 4, 5; ancestors of 2: 2, 1.
+    // Descendants of 2: 2, 4, 5; ancestors of 2: 2, 1.
     sort($ids);
     $this->assertSame([1, 2, 4, 5], $ids);
   }
 
   /**
-   * Non-recursive expressions also work — useful for ergonomic
-   * sub-query naming without dragging in the WITH RECURSIVE machinery.
+   * Executes a non-recursive expression as an ergonomic named sub-query.
    */
   public function testNonRecursiveExpressionExecutes(): void {
     $query = new CommonTableExpressionQuery();

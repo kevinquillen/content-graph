@@ -25,8 +25,9 @@ interface GraphTraversalInterface {
   public function dependencyClosure(array $roots, int $maxDepth = 50): array;
 
   /**
-   * Returns the set of entities reachable from one or more roots via
-   * outgoing edges, computed in a single recursive Common Table
+   * Returns the entities reachable from one or more roots via outgoing edges.
+   *
+   * The reachable set is computed in a single recursive Common Table
    * Expression.
    *
    * Lighter than dependencyClosure(): no edge bodies, no revision
@@ -84,6 +85,8 @@ interface GraphTraversalInterface {
    * the call site.
    *
    * @return list<array{entity_type: string, uuid: string, depth: int}>
+   *   The cluster entities (including the root at depth 0), deduplicated,
+   *   with the shortest depth.
    */
   public function clusterFor(string $entityType, string $uuid, int $maxDepth = 50): array;
 

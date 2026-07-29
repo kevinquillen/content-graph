@@ -49,8 +49,14 @@ final class TranslationRoundTripTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The content entity serializer under test.
+   */
   private ContentEntitySerializerInterface $serializer;
 
+  /**
+   * The entity applier under test.
+   */
   private EntityApplierInterface $applier;
 
   /**

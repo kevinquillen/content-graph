@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Package;
 
+use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\content_graph\SensitiveFieldRedactor;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -58,7 +59,7 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
   public function __construct(
     private EntityTypeManagerInterface $entityTypeManager,
     private SensitiveFieldRedactor $redactor,
-    private ?\Drupal\content_graph\Field\FieldTypeClassifier $classifier = NULL,
+    private ?FieldTypeClassifier $classifier = NULL,
   ) {
   }
 
@@ -102,6 +103,7 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
    *   field values across languages.
    *
    * @return array<string, array{type: string, values: mixed}>
+   *   Field values keyed by field name, each with its type and values.
    */
   private function serializeEntityFields(ContentEntityInterface $entity, array &$warnings, bool $translatableOnly = FALSE): array {
     $fields = [];
@@ -169,10 +171,14 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
    * Serializes one field's items into a list of value arrays.
    *
    * @param \Drupal\Core\Field\FieldItemListInterface $items
+   *   The field item list to serialize.
    * @param string $field_type
+   *   The field type plugin ID.
    * @param list<string> $warnings
+   *   Mutable warning list passed through item-level serializers.
    *
    * @return list<mixed>
+   *   The serialized field item values.
    */
   private function serializeField(FieldItemListInterface $items, string $field_type, array &$warnings): array {
     $output = [];
@@ -199,10 +205,10 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
   }
 
   /**
-   * Returns the canonical reference shape for a field type, or NULL when
-   * the field isn't reference-like.
+   * Returns the canonical reference shape for a field type.
    *
-   * Prefers the FieldTypeClassifier (catches custom types via class
+   * Returns NULL when the field isn't reference-like. Prefers the
+   * FieldTypeClassifier (catches custom types via class
    * inheritance — Site Studio's cohesion_entity_reference_revisions
    * is the motivating case) and falls back to the legacy hardcoded
    * list when the classifier isn't injected.
@@ -220,7 +226,12 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
    * Items whose target cannot be loaded still emit a stub with a NULL UUID
    * and a warning so import-side preflight can surface the dangling edge.
    *
+   * @param \Drupal\Core\Field\FieldItemInterface $item
+   *   The reference field item to serialize.
+   * @param string $field_type
+   *   The canonical reference field type.
    * @param list<string> $warnings
+   *   Mutable warning list appended to when a target cannot load.
    */
   private function serializeReferenceItem(FieldItemInterface $item, string $field_type, array &$warnings): ?array {
     $value = $item->getValue();
@@ -328,7 +339,7 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
   }
 
   /**
-   *
+   * Returns the entity's revision log message, or NULL when absent.
    */
   private function revisionLog(ContentEntityInterface $entity): ?string {
     if (!$entity->hasField('revision_log_message') && !$entity->hasField('revision_log')) {
@@ -366,7 +377,7 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
   }
 
   /**
-   *
+   * Returns a timestamp field's value as an integer, or NULL when unset.
    */
   private function timestamp(ContentEntityInterface $entity, string $field): ?int {
     if (!$entity->hasField($field)) {

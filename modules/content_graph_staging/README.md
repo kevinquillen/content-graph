@@ -15,16 +15,24 @@ dispatcher service, an audit log, and a Send-to-remote bulk action.
    editor selection
         │
         ▼
-   bulk action ───► StagingDispatcher ──► AsyncRemoteImportClient ──► remote /content-graph/import-async
-        │              │                       │                            │
-        │              ▼                       ▼                            ▼
-        │         ContentPackage          (TLS, basic auth,            remote queues the job
-        │           Builder                 multipart upload)            (200 → 202 + job_uuid)
-        │              │                       │
-        │              ▼                       │
-        │     temporary:// scratch ◄───────────┘
-        │              │
-        ▼              ▼
+   bulk action
+        │
+        ▼
+   StagingDispatcher ──► ContentPackageBuilder
+        │                      │
+        │                      ▼
+        │              temporary:// scratch
+        ▼                      │
+   AsyncRemoteImportClient ◄───┘
+   (TLS, basic auth, multipart upload)
+        │
+        ▼
+   remote /content-graph/import-async
+        │  (200 → 202 + job_uuid)
+        ▼
+   remote queues the job
+        │
+        ▼
    dispatch_log row: (destination, package_uuid, remote_job_uuid, status, error)
 ```
 

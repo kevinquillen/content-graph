@@ -27,8 +27,18 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final class RetryDispatchForm extends ConfirmFormBase {
 
+  /**
+   * The loaded dispatch log row, or NULL until loadRow() runs.
+   *
+   * @var array<string, mixed>|null
+   */
   private ?array $row = NULL;
 
+  /**
+   * The dispatch log row id being retried.
+   *
+   * @var int
+   */
   private int $dispatchId = 0;
 
   public function __construct(
@@ -132,6 +142,9 @@ final class RetryDispatchForm extends ConfirmFormBase {
     $form_state->setRedirectUrl($this->getCancelUrl());
   }
 
+  /**
+   * Loads and caches the dispatch row for the current dispatch id.
+   */
   private function loadRow(): void {
     if ($this->row !== NULL) {
       return;

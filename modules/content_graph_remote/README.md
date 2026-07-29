@@ -49,7 +49,7 @@ size you intend to push.
 ```ini
 upload_max_filesize = 200M
 post_max_size       = 220M     ; somewhat larger than upload_max_filesize
-memory_limit        = 256M     ; doesn't need to grow with package size — upload streams to temp file
+memory_limit        = 256M     ; streams to a temp file, not held in RAM
 max_execution_time  = 60       ; just for the receive; apply runs in the worker
 ```
 
@@ -62,8 +62,12 @@ client_body_timeout  120s;     ; for slow upstream links
 
 **Cloud LBs / CDNs:**
 
-- AWS ALB: unbounded body by default, but each connection has an idle timeout (default 60s) — raise to 300s for the receive endpoint.
-- Cloudflare: 100 MB body cap on free tier, 500 MB on Enterprise. If you need bigger, use a non-CDN hostname for the import endpoint.
+- AWS ALB: unbounded body by default, but each connection has an
+  idle timeout (default 60s); raise to 300s for the receive
+  endpoint.
+- Cloudflare: 100 MB body cap on free tier, 500 MB on Enterprise.
+  If you need bigger, use a non-CDN hostname for the import
+  endpoint.
 - Azure Application Gateway: default 4 GB, no usual concern.
 - Acquia Cloud: 100 MB per request by default; contact support to raise.
 
@@ -92,7 +96,8 @@ Description=Content Graph async import worker
 Type=oneshot
 User=www-data
 WorkingDirectory=/var/www/drupal/docroot
-ExecStart=/var/www/drupal/vendor/bin/drush queue:run content_graph_import --lease=3600
+ExecStart=/var/www/drupal/vendor/bin/drush queue:run \
+    content_graph_import --lease=3600
 # Long lease (1h) because apply transactions on big packages may
 # take minutes. Drupal Queue API will reclaim the item only if
 # this worker dies AND the lease expires AND the next worker
@@ -128,7 +133,9 @@ sudo systemctl list-timers content-graph-queue.timer
 #### Option B: cron
 
 ```cron
-* * * * * cd /var/www/drupal/docroot && /var/www/drupal/vendor/bin/drush queue:run content_graph_import --lease=3600
+DRUSH=/var/www/drupal/vendor/bin/drush
+DRUPAL=/var/www/drupal/docroot
+* * * * * cd $DRUPAL && $DRUSH queue:run content_graph_import --lease=3600
 ```
 
 #### Option C: managed-hosting cron-like
@@ -169,7 +176,9 @@ or `administrator`.
 ```bash
 drush role:create staging_receiver "Staging Receiver"
 drush role:perm:add staging_receiver "apply content graph imports"
-drush user:create staging-bot --mail=staging-bot@example.com --password="$STAGING_BOT_PASSWORD"
+drush user:create staging-bot \
+  --mail=staging-bot@example.com \
+  --password="$STAGING_BOT_PASSWORD"
 drush user:role:add staging_receiver staging-bot
 ```
 

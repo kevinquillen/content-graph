@@ -19,11 +19,16 @@ namespace Drupal\content_graph\Import;
 final readonly class ImportPlan {
 
   /**
+   * Constructs an ImportPlan.
+   *
    * @param string $packageUuid
    *   The packaged manifest's package_uuid; carried for audit trails.
    * @param list<ImportPlanItem> $items
+   *   The per-entity plan items.
    * @param array{passed: bool, findings: list<array{code: string, message: string}>} $preflight
+   *   The structural preflight outcome.
    * @param array{valid: bool, errors: list<string>, warnings: list<string>} $validation
+   *   The package validator outcome.
    */
   public function __construct(
     public string $packageUuid,
@@ -55,6 +60,8 @@ final readonly class ImportPlan {
   }
 
   /**
+   * Counts plan items grouped by status value.
+   *
    * @return array<string, int>
    *   Map of status value => count of items in that status.
    */
@@ -72,6 +79,7 @@ final readonly class ImportPlan {
    * Renders the plan as a structured array suitable for JSON output.
    *
    * @return array<string, mixed>
+   *   The plan data keyed by field name.
    */
   public function toArray(): array {
     return [

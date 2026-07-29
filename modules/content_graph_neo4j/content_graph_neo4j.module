@@ -78,7 +78,7 @@ function _content_graph_neo4j_dispatch(string $op, EntityInterface $entity): voi
     }
     return;
   }
-  // queued (default).
+  // Queued (default).
   \Drupal::queue('content_graph_neo4j_sync')->createItem([
     'op' => $op,
     'entity_type' => $entityType,

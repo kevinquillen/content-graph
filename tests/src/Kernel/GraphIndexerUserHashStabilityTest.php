@@ -10,18 +10,17 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
- * Tests that user content_hash only reflects packageable identity
- * fields, not volatile fields like access/login timestamps.
+ * Tests that user content_hash reflects only packageable identity fields.
  *
- * Before the hashableFields() narrowing, every authenticated request
- * updated a user's `access` field which fired hook_entity_update and
- * re-indexed the user with a NEW content_hash. The import planner
- * would then classify the user as create_revision on the next apply
- * — even though the meaningful payload (name, mail, langcode,
- * timezone) hadn't changed. The fix scopes the hash to the same
- * fields UserProvider ships in packages, so the hash matches what
- * the package actually carries and stays stable across login
- * activity.
+ * Volatile fields like access and login timestamps must not move the
+ * hash. Before the hashableFields() narrowing, every authenticated
+ * request updated a user's `access` field which fired
+ * hook_entity_update and re-indexed the user with a new content_hash.
+ * The import planner would then classify the user as create_revision
+ * on the next apply, even though the meaningful payload (name, mail,
+ * langcode, timezone) hadn't changed. The fix scopes the hash to the
+ * same fields UserProvider ships in packages, so the hash matches what
+ * the package actually carries and stays stable across login activity.
  */
 #[Group('content_graph')]
 #[RunTestsInSeparateProcesses]
@@ -53,9 +52,10 @@ final class GraphIndexerUserHashStabilityTest extends KernelTestBase {
   }
 
   /**
-   * Updating volatile fields (access/login) leaves the user's
-   * content_hash unchanged. The packageable identity is what drives
-   * the hash, not request-time bookkeeping.
+   * Updating volatile fields leaves the user's content_hash unchanged.
+   *
+   * The packageable identity drives the hash, not request-time
+   * bookkeeping such as the access or login timestamps.
    */
   public function testVolatileFieldChangesDoNotMoveUserHash(): void {
     $user = User::create([
@@ -99,9 +99,10 @@ final class GraphIndexerUserHashStabilityTest extends KernelTestBase {
   }
 
   /**
-   * Changing a packageable field (name, mail, langcode, timezone)
-   * DOES move the hash — those are part of the identity the
-   * package carries.
+   * Changing a packageable field moves the user's content_hash.
+   *
+   * Fields such as name, mail, langcode, and timezone are part of the
+   * identity the package carries, so changing them moves the hash.
    */
   public function testPackageableFieldChangesMoveUserHash(): void {
     $user = User::create([

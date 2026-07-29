@@ -11,12 +11,7 @@ declare(strict_types=1);
  * Reminds operators to configure $settings and backfill.
  */
 function content_graph_arangodb_install(): void {
-  \Drupal::messenger()->addStatus(t(
-    'Content Graph ArangoDB is installed. Configure $settings["content_graph_arangodb"] '
-    . 'in settings.php, then run <code>drush content-graph:arangodb-status</code> to '
-    . 'verify the connection and <code>drush content-graph:arangodb-sync</code> to '
-    . 'reconcile the existing SQL projection into ArangoDB.',
-  ));
+  \Drupal::messenger()->addStatus(t('Content Graph ArangoDB is installed. Configure $settings["content_graph_arangodb"] in settings.php, then run <code>drush content-graph:arangodb-status</code> to verify the connection and <code>drush content-graph:arangodb-sync</code> to reconcile the existing SQL projection into ArangoDB.'));
 }
 
 /**

@@ -200,7 +200,17 @@ final class ImportPlannerTest extends KernelTestBase {
   }
 
   /**
+   * Finds a plan item matching the given entity type and UUID.
+   *
    * @param list<\Drupal\content_graph\Import\ImportPlanItem> $items
+   *   The plan items to search.
+   * @param string $entityType
+   *   The entity type ID to match.
+   * @param string $uuid
+   *   The entity UUID to match.
+   *
+   * @return \Drupal\content_graph\Import\ImportPlanItem|null
+   *   The matching plan item, or NULL when none matches.
    */
   private function findItem(array $items, string $entityType, string $uuid): ?ImportPlanItem {
     foreach ($items as $item) {

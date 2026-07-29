@@ -25,6 +25,8 @@ use Drupal\content_graph\Package\PackageReaderInterface;
 final class ContentPreflightAggregator implements ContentPreflightInterface {
 
   /**
+   * The registered content preflight checks.
+   *
    * @var list<ContentPreflightInterface>
    */
   private array $checks = [];

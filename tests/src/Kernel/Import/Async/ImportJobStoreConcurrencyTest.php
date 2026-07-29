@@ -47,10 +47,15 @@ final class ImportJobStoreConcurrencyTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The import job store under test.
+   */
   private ImportJobStoreInterface $store;
 
   /**
    * The exact connection the store issues its queries on.
+   *
+   * @var \Drupal\Core\Database\Connection
    */
   private $storeConnection;
 

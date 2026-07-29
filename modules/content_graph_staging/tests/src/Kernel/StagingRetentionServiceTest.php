@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_staging\Kernel;
 
+use Drupal\Core\File\FileSystemInterface;
 use Drupal\content_graph_staging\Dispatch\StagingDispatcher;
 use Drupal\content_graph_staging\Dispatch\StagingRetentionService;
 use Drupal\KernelTests\KernelTestBase;
@@ -11,8 +12,9 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
- * Covers StagingRetentionService — the cron sweep for stranded
- * outbound packages.
+ * Covers the StagingRetentionService cron sweep for stranded packages.
+ *
+ * Sweeps stranded outbound packages and purges old dispatch log rows.
  */
 #[Group('content_graph_staging')]
 #[RunTestsInSeparateProcesses]
@@ -29,12 +31,18 @@ final class StagingRetentionServiceTest extends KernelTestBase {
     'content_graph_staging',
   ];
 
+  /**
+   * {@inheritdoc}
+   */
   protected function setUp(): void {
     parent::setUp();
     $this->installSchema('content_graph_staging', ['content_graph_staging_dispatch']);
     $this->installConfig(['content_graph_staging']);
   }
 
+  /**
+   * {@inheritdoc}
+   */
   protected function setUpFilesystem(): void {
     parent::setUpFilesystem();
     $privateDir = $this->siteDirectory . '/private';
@@ -57,7 +65,7 @@ final class StagingRetentionServiceTest extends KernelTestBase {
     // Push the stale file's mtime well past the default threshold.
     touch($stalePath, time() - (StagingRetentionService::DEFAULT_STALE_SECONDS + 60));
 
-    /** @var StagingRetentionService $retention */
+    /** @var \Drupal\content_graph_staging\Dispatch\StagingRetentionService $retention */
     $retention = $this->container->get('content_graph_staging.retention');
     $stats = $retention->run();
 
@@ -72,7 +80,7 @@ final class StagingRetentionServiceTest extends KernelTestBase {
    * Empty / missing outbound dir returns zeros instead of crashing.
    */
   public function testEmptyDirIsHarmless(): void {
-    /** @var StagingRetentionService $retention */
+    /** @var \Drupal\content_graph_staging\Dispatch\StagingRetentionService $retention */
     $retention = $this->container->get('content_graph_staging.retention');
     $this->assertSame(
       ['scanned' => 0, 'deleted' => 0, 'failed' => 0],
@@ -89,7 +97,7 @@ final class StagingRetentionServiceTest extends KernelTestBase {
     file_put_contents($path, 'x');
     touch($path, time() - 120);
 
-    /** @var StagingRetentionService $retention */
+    /** @var \Drupal\content_graph_staging\Dispatch\StagingRetentionService $retention */
     $retention = $this->container->get('content_graph_staging.retention');
     // Threshold 60s — the 120s-old file is stale by this rule.
     $stats = $retention->run(60);
@@ -104,8 +112,9 @@ final class StagingRetentionServiceTest extends KernelTestBase {
     $now = $this->container->get('datetime.time')->getCurrentTime();
 
     // Insert one very-old row and one fresh row.
-    $oldId = $db->insert('content_graph_staging_dispatch')->fields([
-      'dispatched_at' => $now - (7776000 + 86400), // 91 days
+    $db->insert('content_graph_staging_dispatch')->fields([
+    // 91 days
+      'dispatched_at' => $now - (7776000 + 86400),
       'dispatched_by_uid' => 1,
       'destination_id' => 'staging_a',
       'package_uuid' => 'old',
@@ -118,7 +127,8 @@ final class StagingRetentionServiceTest extends KernelTestBase {
       'roots_json' => '[]',
     ])->execute();
     $freshId = $db->insert('content_graph_staging_dispatch')->fields([
-      'dispatched_at' => $now - 86400, // 1 day
+    // 1 day
+      'dispatched_at' => $now - 86400,
       'dispatched_by_uid' => 1,
       'destination_id' => 'staging_a',
       'package_uuid' => 'fresh',
@@ -151,7 +161,8 @@ final class StagingRetentionServiceTest extends KernelTestBase {
       ->save();
     $db = $this->container->get('database');
     $db->insert('content_graph_staging_dispatch')->fields([
-      'dispatched_at' => 1, // very old
+    // Very old.
+      'dispatched_at' => 1,
       'dispatched_by_uid' => 1,
       'destination_id' => 'staging_a',
       'package_uuid' => 'ancient',
@@ -170,15 +181,14 @@ final class StagingRetentionServiceTest extends KernelTestBase {
   }
 
   /**
-   * Creates the outbound dir under the configured private:// and
-   * returns its realpath.
+   * Creates the outbound dir under private:// and returns its realpath.
    */
   private function reserveOutboundDir(): string {
     $fs = $this->container->get('file_system');
     $dirUri = StagingDispatcher::OUTBOUND_DIR_URI;
     $fs->prepareDirectory(
       $dirUri,
-      \Drupal\Core\File\FileSystemInterface::CREATE_DIRECTORY | \Drupal\Core\File\FileSystemInterface::MODIFY_PERMISSIONS,
+      FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
     );
     return (string) $fs->realpath($dirUri);
   }

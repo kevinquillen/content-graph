@@ -15,6 +15,8 @@ namespace Drupal\content_graph\Inventory;
 final readonly class InventoryReport {
 
   /**
+   * Constructs an inventory report.
+   *
    * @param string $builderId
    *   One of the supported builder ids: layout_builder, paragraphs,
    *   site_studio, canvas.

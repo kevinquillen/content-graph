@@ -29,6 +29,9 @@ final class AssetCollectorTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The asset collector under test.
+   */
   private AssetCollectorInterface $collector;
 
   /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_arangodb;
 
+use ArangoDBClient\EdgeDefinition;
 use ArangoDBClient\Collection as ArangoCollection;
 use ArangoDBClient\CollectionHandler;
 use ArangoDBClient\Connection;
@@ -311,8 +312,9 @@ class ArangoDbSync implements ArangoDbSyncInterface {
   }
 
   /**
-   * UPSERT-style document write via AQL. Single point of mutation
-   * which keeps tests' mocking surface narrow.
+   * UPSERT-style document write via AQL.
+   *
+   * Single point of mutation which keeps tests' mocking surface narrow.
    */
   private function upsertDocument(string $collection, string $key, array $document): void {
     $this->execute(
@@ -336,8 +338,9 @@ class ArangoDbSync implements ArangoDbSyncInterface {
   }
 
   /**
-   * Creates a collection if it doesn't exist; idempotent on the
-   * "duplicate name" server error.
+   * Creates a collection if it doesn't exist.
+   *
+   * Idempotent on the "duplicate name" server error.
    */
   private function createCollectionIfMissing(string $name, int $type): void {
     $handler = new CollectionHandler($this->arango);
@@ -352,15 +355,16 @@ class ArangoDbSync implements ArangoDbSyncInterface {
   }
 
   /**
-   * Creates the module's named graph linking entities/files via
-   * references. No-op when the graph already exists.
+   * Creates the module's named graph linking entities/files via references.
+   *
+   * No-op when the graph already exists.
    */
   private function createGraphIfMissing(): void {
     $handler = new GraphHandler($this->arango);
     try {
       $graph = new ArangoGraph(self::GRAPH_NAME);
       $graph->addEdgeDefinition(
-        \ArangoDBClient\EdgeDefinition::createDirectedRelation(
+        EdgeDefinition::createDirectedRelation(
           self::COLLECTION_REFERENCES,
           [self::COLLECTION_ENTITIES],
           [self::COLLECTION_ENTITIES, self::COLLECTION_FILES],
@@ -374,9 +378,10 @@ class ArangoDbSync implements ArangoDbSyncInterface {
   }
 
   /**
-   * Logs an ArangoDB server exception unless it's an expected
-   * "already exists" / "not found" error. These two are no-ops for
-   * idempotent operations.
+   * Logs an ArangoDB server exception unless it is expected.
+   *
+   * "Already exists" and "not found" errors are no-ops for idempotent
+   * operations and are ignored.
    */
   private function logIfUnexpected(ServerException $e, string $where): void {
     $code = $e->getServerCode();
@@ -392,9 +397,10 @@ class ArangoDbSync implements ArangoDbSyncInterface {
   }
 
   /**
-   * Builds the canonical document key for an entity in the entities
-   * collection. ArangoDB document keys allow [A-Za-z0-9_:-.@()+,=;$!*'%]
-   * so the entityType:uuid pattern is safe verbatim.
+   * Builds the canonical document key for an entity.
+   *
+   * ArangoDB document keys allow [A-Za-z0-9_:-.@()+,=;$!*'%] so the
+   * entityType:uuid pattern is safe verbatim in the entities collection.
    */
   private function key(string $entityType, string $uuid): string {
     return $entityType . ':' . $uuid;

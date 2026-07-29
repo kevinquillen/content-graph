@@ -135,7 +135,7 @@ final class ZipPackageWriterTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Returns a unique temporary path for a package archive.
    */
   private function tempZipPath(): string {
     $path = tempnam(sys_get_temp_dir(), 'cg-pkg-') . '.zip';
@@ -146,7 +146,10 @@ final class ZipPackageWriterTest extends KernelTestBase {
   }
 
   /**
+   * Lists the entry names contained in the archive.
+   *
    * @return list<string>
+   *   The file names inside the archive.
    */
   private function archiveNames(string $path): array {
     $zip = new \ZipArchive();
@@ -160,7 +163,7 @@ final class ZipPackageWriterTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Reads and decodes a JSON entry from the archive.
    */
   private function readArchiveJson(string $path, string $name): array {
     $zip = new \ZipArchive();
@@ -171,14 +174,17 @@ final class ZipPackageWriterTest extends KernelTestBase {
   }
 
   /**
+   * Lists the partial files left beside the given output path.
+   *
    * @return list<string>
+   *   The partial file paths matching the output prefix.
    */
   private function partialFiles(string $output): array {
     return glob($output . '.partial-*') ?: [];
   }
 
   /**
-   *
+   * Removes the given files if they still exist.
    */
   private function cleanup(array $paths): void {
     foreach ($paths as $path) {

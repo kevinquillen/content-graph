@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_staging\Kernel;
 
+use Drupal\Core\Session\AnonymousUserSession;
+use Drupal\node\Entity\Node;
+use Drupal\user\Entity\User;
+use Drupal\node\Entity\NodeType;
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph_staging\Dispatch\DispatchLogInterface;
@@ -41,6 +45,11 @@ final class StagingDispatcherTest extends KernelTestBase {
     'content_graph_staging',
   ];
 
+  /**
+   * UUID of the published page node created in setUp().
+   *
+   * @var string
+   */
   private string $nodeUuid;
 
   /**
@@ -58,6 +67,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->setSetting('file_private_path', $privateDir);
   }
 
+  /**
+   * {@inheritdoc}
+   */
   protected function setUp(): void {
     parent::setUp();
     $this->installSchema('content_graph_staging', ['content_graph_staging_dispatch']);
@@ -65,24 +77,23 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->installEntitySchema('user');
     $this->installEntitySchema('node');
     $this->installEntitySchema('node_type');
-    \Drupal\node\Entity\NodeType::create(['type' => 'page', 'name' => 'Page'])->save();
+    NodeType::create(['type' => 'page', 'name' => 'Page'])->save();
 
     // Switch to user 1 so the access check passes; the dispatcher
     // invokes EntityInterface::access() against current_user.
-    $admin = \Drupal\user\Entity\User::create([
+    $admin = User::create([
       'name' => 'admin',
       'uid' => 1,
     ]);
     $admin->save();
     $this->container->get('current_user')->setAccount($admin);
 
-    $node = \Drupal\node\Entity\Node::create([
+    $node = Node::create([
       'type' => 'page',
       'title' => 'Hello',
     ]);
     $node->save();
     $this->nodeUuid = (string) $node->uuid();
-
 
     // Create a Key entity holding the password.
     Key::create([
@@ -105,9 +116,8 @@ final class StagingDispatcherTest extends KernelTestBase {
     ])->save();
 
     // Swap in stub remote client + stub builder. The dispatcher's
-    // service-def references the underlying ids ('content_graph.package.builder',
-    // 'content_graph.import.async.remote_client'), so we set both
-    // those AND the interface aliases for safety.
+    // service-def references the underlying service ids, so we set
+    // both those AND the interface aliases for safety.
     $stubClient = new StubAsyncRemoteImportClient();
     $stubBuilder = new StubPackageBuilder();
     $this->container->set('content_graph.import.async.remote_client', $stubClient);
@@ -116,6 +126,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->container->set(ContentPackageBuilderInterface::class, $stubBuilder);
   }
 
+  /**
+   * A successful push writes a 'sent' row with the remote job details.
+   */
   public function testSuccessfulDispatchWritesSentLogRow(): void {
     $this->stubRemoteClient()->setNextResponse([
       'job_uuid' => 'job-aaa',
@@ -148,6 +161,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertSame([['entity_type' => 'node', 'uuid' => $this->nodeUuid]], $decodedRoots);
   }
 
+  /**
+   * A transport failure writes a 'failed' row with the error message.
+   */
   public function testTransportFailureWritesFailedLogRow(): void {
     $this->stubRemoteClient()->setNextException(new \RuntimeException('connection refused'));
 
@@ -168,6 +184,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertStringContainsString('connection refused', (string) $rows[0]['error']);
   }
 
+  /**
+   * An unknown destination id throws before any push.
+   */
   public function testMissingDestinationThrows(): void {
     $this->expectException(\InvalidArgumentException::class);
     $this->expectExceptionMessage('StagingDestination "ghost"');
@@ -177,6 +196,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     );
   }
 
+  /**
+   * A destination whose key resolves to an empty value throws.
+   */
   public function testMissingKeyThrows(): void {
     StagingDestination::create([
       'id' => 'staging_b',
@@ -194,6 +216,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     );
   }
 
+  /**
+   * A root UUID with no matching entity throws.
+   */
   public function testMissingRootEntityThrows(): void {
     $this->expectException(\InvalidArgumentException::class);
     $this->expectExceptionMessageMatches('/Root not found/');
@@ -203,19 +228,22 @@ final class StagingDispatcherTest extends KernelTestBase {
     );
   }
 
+  /**
+   * A user without view-access to a root is refused.
+   */
   public function testAnonymousUserCannotDispatch(): void {
     // Switch to anonymous; node access denies view for unpublished
     // or non-public content. The page node we created is published,
     // so it would normally be viewable — to make the test deterministic
     // we explicitly use an unpublished node.
-    $unpublished = \Drupal\node\Entity\Node::create([
+    $unpublished = Node::create([
       'type' => 'page',
       'title' => 'Draft',
       'status' => 0,
     ]);
     $unpublished->save();
 
-    $anon = new \Drupal\Core\Session\AnonymousUserSession();
+    $anon = new AnonymousUserSession();
     $this->container->get('current_user')->setAccount($anon);
 
     $this->expectException(\InvalidArgumentException::class);
@@ -226,6 +254,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     );
   }
 
+  /**
+   * Basic-auth credentials are scrubbed from the returned error.
+   */
   public function testCredentialsAreScrubbedFromLoggedError(): void {
     $this->stubRemoteClient()->setNextException(new \RuntimeException(
       'cURL error 6: Could not resolve host. URL: https://editor:hunter2@staging.example.com/content-graph/import-async'
@@ -241,6 +272,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertStringContainsString('REDACTED', (string) $result->error);
   }
 
+  /**
+   * Returns the remote planner payload from preview() without logging.
+   */
   public function testPreviewReturnsRemotePayloadWithoutLogging(): void {
     $previewPayload = [
       'package_uuid' => 'pkg-uuid-stub',
@@ -267,16 +301,19 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertCount(0, $rows);
   }
 
+  /**
+   * Enforces the same access checks on preview() as on dispatch().
+   */
   public function testPreviewAppliesAccessAndProtectedChecks(): void {
     // Anonymous user, unpublished node — access check refuses
     // exactly like dispatch() does.
-    $unpublished = \Drupal\node\Entity\Node::create([
+    $unpublished = Node::create([
       'type' => 'page',
       'title' => 'Draft',
       'status' => 0,
     ]);
     $unpublished->save();
-    $anon = new \Drupal\Core\Session\AnonymousUserSession();
+    $anon = new AnonymousUserSession();
     $this->container->get('current_user')->setAccount($anon);
 
     $this->expectException(\InvalidArgumentException::class);
@@ -287,6 +324,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     );
   }
 
+  /**
+   * Builder-skipped roots surface as skippedCount on a success.
+   */
   public function testSkippedCountIsSurfacedOnSuccess(): void {
     $this->stubRemoteClient()->setNextResponse([
       'job_uuid' => 'job-skip',
@@ -308,6 +348,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertSame(2, $result->skippedCount);
   }
 
+  /**
+   * A protected destination throws for a user lacking the permission.
+   */
   public function testProtectedDestinationRequiresPermission(): void {
     StagingDestination::create([
       'id' => 'staging_prod',
@@ -320,7 +363,7 @@ final class StagingDispatcherTest extends KernelTestBase {
 
     // The admin user we set up in setUp() is uid 1 and bypasses
     // permission checks; switch to an unprivileged user.
-    $editor = \Drupal\user\Entity\User::create([
+    $editor = User::create([
       'name' => 'editor',
       'uid' => 2,
     ]);
@@ -336,8 +379,7 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
-   * Empty roots are nonsensical for a dispatch; refuse loudly rather
-   * than silently building an empty package and pushing it.
+   * Refuses an empty root set instead of building an empty package.
    */
   public function testEmptyRootsThrows(): void {
     $this->expectException(\InvalidArgumentException::class);
@@ -355,10 +397,12 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
-   * Build exception (zip corruption, missing entity mid-build, OOM)
+   * A build exception yields a failed result and log row, not a throw.
+   *
+   * Build problems (zip corruption, missing entity mid-build, OOM)
    * must produce a clean DispatchResult.error and a 'failed' log row.
-   * No exception should escape to the caller — the dispatch contract
-   * is "transport/build problems return; configuration problems throw".
+   * No exception should escape to the caller: the dispatch contract is
+   * "transport/build problems return; configuration problems throw".
    */
   public function testBuildFailureWritesFailedLogRowAndScrubsMessage(): void {
     /** @var StubPackageBuilder $builder */
@@ -387,22 +431,22 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
-   * Multi-root dispatch must reject the entire batch when ANY root
-   * fails the access check. Partial-package surprise is worse than
-   * a clear refusal.
+   * A multi-root batch is rejected when any single root is denied.
+   *
+   * Partial-package surprise is worse than a clear refusal.
    */
   public function testMultiRootDispatchRefusedWhenOneRootDenied(): void {
     // Two visible nodes + one unpublished node viewed by an editor
     // who lacks 'bypass node access' + 'view own unpublished'.
-    $visible1 = \Drupal\node\Entity\Node::create(['type' => 'page', 'title' => 'A']);
+    $visible1 = Node::create(['type' => 'page', 'title' => 'A']);
     $visible1->save();
-    $visible2 = \Drupal\node\Entity\Node::create(['type' => 'page', 'title' => 'B']);
+    $visible2 = Node::create(['type' => 'page', 'title' => 'B']);
     $visible2->save();
-    $hidden = \Drupal\node\Entity\Node::create(['type' => 'page', 'title' => 'Draft', 'status' => 0]);
+    $hidden = Node::create(['type' => 'page', 'title' => 'Draft', 'status' => 0]);
     $hidden->save();
 
     // Switch to an unprivileged user — uid 1 bypasses access.
-    $editor = \Drupal\user\Entity\User::create(['name' => 'editor_multi', 'uid' => 7]);
+    $editor = User::create(['name' => 'editor_multi', 'uid' => 7]);
     $editor->save();
     $this->container->get('current_user')->setAccount($editor);
 
@@ -423,9 +467,10 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
+   * An insecure destination logs a warning on each dispatch.
+   *
    * Insecure destinations are usable but persistently logged so the
-   * config doesn't disappear from operator awareness. Verifies the
-   * warning fires once per dispatch.
+   * config doesn't disappear from operator awareness.
    */
   public function testInsecureDestinationFiresWarningPerDispatch(): void {
     StagingDestination::create([
@@ -453,9 +498,11 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
-   * `scrubMessage` should redact credentials in any scheme://user:pass@host
-   * form, leave plain URLs alone, and handle multiple credential URLs
-   * within a single message.
+   * Scrubs credentials from every scheme://user:pass@host in a message.
+   *
+   * Redacts credentials in any scheme://user:pass@host form, leaves
+   * plain URLs alone, and handles multiple credential URLs within a
+   * single message.
    */
   public function testScrubMessageHandlesMultipleAndNonHttpsAndCleanUrls(): void {
     // Use the dispatcher's own scrub path by routing a multi-URL
@@ -479,6 +526,9 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertStringContainsString('https://plain.example.com/ok', $error);
   }
 
+  /**
+   * A package larger than max_package_bytes is refused before push.
+   */
   public function testOversizedPackageIsRefusedBeforePush(): void {
     // Set a tiny cap so the stub's 4-byte package exceeds it.
     $this->config('content_graph_staging.settings')
@@ -498,13 +548,17 @@ final class StagingDispatcherTest extends KernelTestBase {
     $this->assertSame('failed', $rows[0]['status']);
   }
 
+  /**
+   * Returns the dispatch log service from the container.
+   */
   private function dispatchLog(): DispatchLogInterface {
     return $this->container->get(DispatchLogInterface::class);
   }
 
   /**
-   * Attaches a CapturingLogger to the staging logger channel so the
-   * test can assert what was logged. The channel keeps any
+   * Attaches a CapturingLogger to the staging logger channel.
+   *
+   * Lets the test assert what was logged. The channel keeps any
    * previously-registered loggers attached, so this is additive.
    */
   private function captureStagingLog(): CapturingLogger {
@@ -514,18 +568,13 @@ final class StagingDispatcherTest extends KernelTestBase {
     return $capture;
   }
 
+  /**
+   * Returns the stub async remote client wired into the container.
+   */
   private function stubRemoteClient(): StubAsyncRemoteImportClient {
     /** @var StubAsyncRemoteImportClient $stub */
     $stub = $this->container->get(AsyncRemoteImportClientInterface::class);
     return $stub;
-  }
-
-  private function makeStubRemoteClient(): AsyncRemoteImportClientInterface {
-    return new StubAsyncRemoteImportClient();
-  }
-
-  private function makeStubBuilder(): ContentPackageBuilderInterface {
-    return new StubPackageBuilder();
   }
 
 }

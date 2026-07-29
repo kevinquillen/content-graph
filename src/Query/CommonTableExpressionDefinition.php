@@ -37,8 +37,7 @@ namespace Drupal\content_graph\Query;
 final class CommonTableExpressionDefinition {
 
   /**
-   * Identifier pattern used for Common Table Expression names and
-   * column names.
+   * Identifier pattern for Common Table Expression names and columns.
    *
    * Strict SQL identifier shape: starts with a letter or underscore,
    * followed by letters/digits/underscores. Quoted identifiers
@@ -49,27 +48,40 @@ final class CommonTableExpressionDefinition {
   public const IDENTIFIER_PATTERN = '/^[A-Za-z_][A-Za-z0-9_]*$/';
 
   /**
+   * The declared column names this Common Table Expression exposes.
+   *
    * @var list<string>
    */
   private array $columns = [];
 
+  /**
+   * The anchor (base case) SQL fragment.
+   */
   private ?string $anchorSql = NULL;
 
   /**
+   * Bind variables used by the anchor SQL.
+   *
    * @var array<string, mixed>
    */
   private array $anchorBindings = [];
 
+  /**
+   * The recursive SQL fragment, or NULL when this expression is not recursive.
+   */
   private ?string $recursiveSql = NULL;
 
   /**
+   * Bind variables used by the recursive SQL.
+   *
    * @var array<string, mixed>
    */
   private array $recursiveBindings = [];
 
   /**
-   * 'UNION ALL' (default) or 'UNION'. Drives the connector between
-   * the anchor and recursive subqueries.
+   * Connector between the anchor and recursive subqueries.
+   *
+   * Either 'UNION ALL' (the default) or 'UNION'.
    */
   private string $unionMode = 'UNION ALL';
 
@@ -84,8 +96,9 @@ final class CommonTableExpressionDefinition {
   }
 
   /**
-   * Returns this Common Table Expression's name (used by the parent
-   * for identifier collision detection and SQL assembly).
+   * Returns this Common Table Expression's name.
+   *
+   * Used by the parent for identifier collision detection and SQL assembly.
    */
   public function name(): string {
     return $this->name;
@@ -160,8 +173,9 @@ final class CommonTableExpressionDefinition {
   }
 
   /**
-   * Switches the anchor↔recursive connector to UNION (dedupes rows).
-   * Default is UNION ALL.
+   * Switches the anchor and recursive connector to UNION (dedupes rows).
+   *
+   * The default is UNION ALL.
    */
   public function union(): self {
     $this->unionMode = 'UNION';
@@ -169,8 +183,9 @@ final class CommonTableExpressionDefinition {
   }
 
   /**
-   * Switches the connector back to UNION ALL. Useful for un-doing
-   * a ->union() call.
+   * Switches the connector back to UNION ALL.
+   *
+   * Useful for undoing a ->union() call.
    */
   public function unionAll(): self {
     $this->unionMode = 'UNION ALL';
@@ -178,7 +193,8 @@ final class CommonTableExpressionDefinition {
   }
 
   /**
-   * TRUE when this Common Table Expression has a recursive part.
+   * Returns TRUE when this Common Table Expression has a recursive part.
+   *
    * Drives the parent's decision to emit `WITH RECURSIVE` vs `WITH`.
    */
   public function isRecursive(): bool {
@@ -186,20 +202,23 @@ final class CommonTableExpressionDefinition {
   }
 
   /**
-   * Returns the assembled bindings (anchor + recursive merged) so
-   * the parent query can include them in the final bind set.
+   * Returns the assembled bindings with anchor and recursive merged.
+   *
+   * The parent query includes them in the final bind set.
    *
    * @return array<string, mixed>
+   *   Bind variables keyed by placeholder name.
    */
   public function bindings(): array {
     return $this->anchorBindings + $this->recursiveBindings;
   }
 
   /**
-   * Renders this Common Table Expression as one body of the parent's
-   * WITH clause:
+   * Renders this Common Table Expression as one body of the WITH clause.
    *
-   *   name (col1, col2) AS (
+   * The rendered shape is:
+   *
+   *   Name (col1, col2) AS (
    *     anchor_sql
    *     UNION ALL
    *     recursive_sql
@@ -230,12 +249,16 @@ final class CommonTableExpressionDefinition {
   }
 
   /**
-   * Validates that every binding key is a non-empty string starting
-   * with `:`. PDO accepts unprefixed keys but Drupal's connection
-   * normalizes to colon-prefixed; we require the prefix consistently
-   * to avoid surprising rewrites.
+   * Validates that every binding key is a non-empty colon-prefixed string.
+   *
+   * PDO accepts unprefixed keys but Drupal's connection normalizes to
+   * colon-prefixed; we require the prefix consistently to avoid surprising
+   * rewrites.
    *
    * @param array<string, mixed> $bindings
+   *   Bind variables keyed by placeholder name.
+   * @param string $where
+   *   Human-readable context used in the exception message.
    */
   private static function validateBindingKeys(array $bindings, string $where): void {
     foreach (array_keys($bindings) as $key) {

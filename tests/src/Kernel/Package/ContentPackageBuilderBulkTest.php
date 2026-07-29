@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Package;
 
+use Drupal\field\Entity\FieldConfig;
+use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
@@ -55,7 +57,7 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
   }
 
   /**
-   * --all packages every entity currently indexed in the graph projection.
+   * Packages every indexed entity in the graph projection with --all.
    */
   public function testBuildBulkAllExportsEveryIndexedEntity(): void {
     Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
@@ -98,7 +100,7 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
   }
 
   /**
-   * --entity-types treats typed entities as roots and walks their closure.
+   * Treats typed entities as roots and walks closure via --entity-types.
    *
    * The typed-bulk mode is not a hard filter — it's a root selector. Every
    * entity of the listed types becomes a root, then the outgoing closure
@@ -179,13 +181,13 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
    * Helper: create an entity_reference field on a bundle.
    */
   private function createEntityReferenceField(string $entity_type, string $bundle, string $field_name, string $target_type): void {
-    \Drupal\field\Entity\FieldStorageConfig::create([
+    FieldStorageConfig::create([
       'entity_type' => $entity_type,
       'field_name' => $field_name,
       'type' => 'entity_reference',
       'settings' => ['target_type' => $target_type],
     ])->save();
-    \Drupal\field\Entity\FieldConfig::create([
+    FieldConfig::create([
       'entity_type' => $entity_type,
       'bundle' => $bundle,
       'field_name' => $field_name,
@@ -194,7 +196,7 @@ final class ContentPackageBuilderBulkTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Returns a unique temporary path for a bulk package archive.
    */
   private function tempZip(): string {
     $path = tempnam(sys_get_temp_dir(), 'cg-bulk-') . '.zip';

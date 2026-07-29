@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Drupal\content_graph_staging\Dispatch;
 
 /**
- * Builds a content_graph package from a set of roots and pushes it
- * to one StagingDestination.
+ * Builds a content_graph package from roots and pushes it to one target.
  *
- * The dispatcher is the single integration point between the package
+ * Pushes to a single StagingDestination. The dispatcher is the single
+ * integration point between the package
  * builder, the async remote client, and the dispatch log. Editor
  * surfaces (bulk action, per-node link, drush command) all funnel
  * through here so log records and error handling are consistent.
@@ -48,8 +48,7 @@ interface StagingDispatcherInterface {
   ): DispatchResult;
 
   /**
-   * Builds a package from the same roots and asks the remote to
-   * run the planner in dry-run, returning the result.
+   * Builds a package and asks the remote to run the planner in dry-run.
    *
    * Same security gates as dispatch() (destination must exist + be
    * protected-permission-cleared if applicable, current user must

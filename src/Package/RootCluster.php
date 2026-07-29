@@ -15,6 +15,8 @@ namespace Drupal\content_graph\Package;
 final readonly class RootCluster {
 
   /**
+   * Constructs a RootCluster.
+   *
    * @param array{entity_type: string, uuid: string} $root
    *   The root selector that drove this cluster.
    * @param list<string> $entityKeys
@@ -31,7 +33,9 @@ final readonly class RootCluster {
    * Convenience builder from a reachableEntities()-shaped result.
    *
    * @param array{entity_type: string, uuid: string} $root
+   *   The root selector for the cluster.
    * @param list<array{entity_type: string, uuid: string, depth?: int}> $reachable
+   *   Reachable entity rows to fold into cluster keys.
    */
   public static function fromReachable(array $root, array $reachable): self {
     $keys = [];

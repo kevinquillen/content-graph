@@ -45,10 +45,8 @@ interface PackageWriterInterface {
    * Optional: packages with no file assets do not need to call this.
    * When called, must be invoked exactly once before close().
    *
-   * @param array{
-   *   schema: string,
-   *   assets: list<array{file_uuid: string, sha256: string, size: int, mime: string, filename: string, uri: string}>,
-   *   } $assetsManifest
+   * @param array{schema: string, assets: list<array{file_uuid: string, sha256: string, size: int, mime: string, filename: string, uri: string}>} $assetsManifest
+   *   The assets manifest mapping File UUIDs to packaged asset bytes.
    */
   public function writeAssetsManifest(array $assetsManifest): void;
 
@@ -71,14 +69,18 @@ interface PackageWriterInterface {
   public function writeAsset(Asset $asset): void;
 
   /**
-   * Writes manifest.json. Must be called exactly once, after all entity
-   * and asset writes so the manifest's counts/warnings can reflect them.
+   * Writes manifest.json.
+   *
+   * Must be called exactly once, after all entity and asset writes so
+   * the manifest's counts/warnings can reflect them.
    */
   public function writeManifest(array $manifest): void;
 
   /**
-   * Finalizes the package: writes checksums.json, closes the archive,
-   * atomically renames the temp file onto the destination.
+   * Finalizes the package.
+   *
+   * Writes checksums.json, closes the archive, and atomically renames
+   * the temp file onto the destination.
    *
    * @throws \RuntimeException
    *   When the archive cannot be finalized.
@@ -86,8 +88,10 @@ interface PackageWriterInterface {
   public function close(): void;
 
   /**
-   * Aborts a partially-written package. Safe to call after any failure.
-   * Deletes the temporary file if present; never throws.
+   * Aborts a partially-written package.
+   *
+   * Safe to call after any failure. Deletes the temporary file if
+   * present; never throws.
    */
   public function abort(): void;
 

@@ -21,10 +21,9 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph')]
 final class CommonTableExpressionQueryTest extends TestCase {
 
-  /* ----------------------------------------------------------------
-   *  Identifier validation
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Rejects an expression name that is not a valid identifier.
+   */
   public function testInvalidExpressionNameThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
@@ -32,12 +31,18 @@ final class CommonTableExpressionQueryTest extends TestCase {
     $query->commonTableExpression('1bad name');
   }
 
+  /**
+   * Rejects a column name that is not a valid identifier.
+   */
   public function testInvalidColumnNameThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
     $query->commonTableExpression('descendants')->columns('uuid', 'bad column');
   }
 
+  /**
+   * Accepts identifiers containing underscores and digits.
+   */
   public function testValidIdentifiersPass(): void {
     $query = new CommonTableExpressionQuery();
     $expression = $query
@@ -46,10 +51,9 @@ final class CommonTableExpressionQueryTest extends TestCase {
     $this->assertSame('descendants_with_underscores', $expression->name());
   }
 
-  /* ----------------------------------------------------------------
-   *  Anchor + recursive SQL validation
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Rejects anchor SQL that is empty or whitespace only.
+   */
   public function testEmptyAnchorThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
@@ -57,22 +61,27 @@ final class CommonTableExpressionQueryTest extends TestCase {
     $query->commonTableExpression('foo')->anchor("   \n  ");
   }
 
+  /**
+   * Rejects recursive SQL that is empty.
+   */
   public function testEmptyRecursiveThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
     $query->commonTableExpression('foo')->recursive('');
   }
 
+  /**
+   * Rejects a select clause that is empty.
+   */
   public function testEmptySelectThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
     $query->select('');
   }
 
-  /* ----------------------------------------------------------------
-   *  Bind variable validation
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Rejects anchor bindings whose keys lack a colon prefix.
+   */
   public function testAnchorBindingWithoutColonPrefixThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
@@ -83,6 +92,9 @@ final class CommonTableExpressionQueryTest extends TestCase {
     );
   }
 
+  /**
+   * Rejects recursive bindings that use an empty key.
+   */
   public function testRecursiveBindingWithEmptyKeyThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
@@ -92,16 +104,18 @@ final class CommonTableExpressionQueryTest extends TestCase {
     );
   }
 
+  /**
+   * Rejects select bindings whose keys lack a colon prefix.
+   */
   public function testSelectBindingWithoutColonPrefixThrows(): void {
     $query = new CommonTableExpressionQuery();
     $this->expectException(CommonTableExpressionQueryException::class);
     $query->select('SELECT * FROM foo WHERE id = :id', ['id' => 1]);
   }
 
-  /* ----------------------------------------------------------------
-   *  toSql() lifecycle errors
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Fails to render when no expression has been registered.
+   */
   public function testToSqlThrowsWithoutExpressions(): void {
     $query = new CommonTableExpressionQuery();
     $query->select('SELECT 1');
@@ -110,6 +124,9 @@ final class CommonTableExpressionQueryTest extends TestCase {
     $query->toSql();
   }
 
+  /**
+   * Fails to render when no select clause has been set.
+   */
   public function testToSqlThrowsWithoutSelect(): void {
     $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('foo')->anchor('SELECT 1');
@@ -118,6 +135,9 @@ final class CommonTableExpressionQueryTest extends TestCase {
     $query->toSql();
   }
 
+  /**
+   * Fails to render when an expression has no anchor.
+   */
   public function testRenderingExpressionWithoutAnchorThrows(): void {
     $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('foo');
@@ -127,10 +147,9 @@ final class CommonTableExpressionQueryTest extends TestCase {
     $query->toSql();
   }
 
-  /* ----------------------------------------------------------------
-   *  SQL output — non-recursive Common Table Expression
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Emits WITH without RECURSIVE for a non-recursive expression.
+   */
   public function testNonRecursiveExpressionEmitsWithKeywordNotRecursive(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -152,10 +171,9 @@ SQL;
     $this->assertSame($expected, $query->toSql());
   }
 
-  /* ----------------------------------------------------------------
-   *  SQL output — single recursive expression
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Renders a single recursive expression to the expected SQL.
+   */
   public function testSingleRecursiveExpressionRendersCorrectly(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -191,6 +209,9 @@ SQL;
     $this->assertSame($expected, $query->toSql());
   }
 
+  /**
+   * Omits the column list when no columns are declared.
+   */
   public function testColumnsAreOptional(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -203,10 +224,9 @@ SQL;
     $this->assertStringNotContainsString('foo (', $sql);
   }
 
-  /* ----------------------------------------------------------------
-   *  SQL output — UNION vs UNION ALL connector
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Defaults recursive members to a UNION ALL connector.
+   */
   public function testRecursiveDefaultsToUnionAll(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -218,6 +238,9 @@ SQL;
     $this->assertStringNotContainsString("\n  UNION\n", $query->toSql());
   }
 
+  /**
+   * Switches the connector to a distinct UNION via union().
+   */
   public function testUnionCanBeSwitchedToDistinct(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -230,6 +253,9 @@ SQL;
     $this->assertStringNotContainsString('UNION ALL', $query->toSql());
   }
 
+  /**
+   * Reverts a prior union() call back to UNION ALL.
+   */
   public function testUnionAllUndoesUnion(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -242,10 +268,9 @@ SQL;
     $this->assertStringContainsString('UNION ALL', $query->toSql());
   }
 
-  /* ----------------------------------------------------------------
-   *  SQL output — multiple Common Table Expressions
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Renders multiple expressions comma-separated in registration order.
+   */
   public function testMultipleExpressionsAreCommaSeparatedInOrder(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -259,7 +284,7 @@ SQL;
     $query->select('SELECT * FROM ancestors UNION SELECT * FROM descendants');
 
     $sql = $query->toSql();
-    // ancestors registered first must appear first.
+    // Ancestors registered first must appear first.
     $this->assertLessThan(
       strpos($sql, 'descendants AS'),
       strpos($sql, 'ancestors AS'),
@@ -271,6 +296,9 @@ SQL;
     );
   }
 
+  /**
+   * Emits WITH RECURSIVE when any expression is recursive.
+   */
   public function testWithRecursiveTriggeredIfAnyExpressionIsRecursive(): void {
     $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('a')->anchor('SELECT 1');
@@ -279,6 +307,9 @@ SQL;
     $this->assertStringStartsWith('WITH RECURSIVE', $query->toSql());
   }
 
+  /**
+   * Omits the RECURSIVE keyword when no expression is recursive.
+   */
   public function testNoneRecursiveDoesNotEmitRecursiveKeyword(): void {
     $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('a')->anchor('SELECT 1');
@@ -289,10 +320,9 @@ SQL;
     $this->assertStringNotContainsString('RECURSIVE', $sql);
   }
 
-  /* ----------------------------------------------------------------
-   *  Repeat-name semantics
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Returns the same definition when a name is reused.
+   */
   public function testCommonTableExpressionByNameReturnsSameDefinition(): void {
     $query = new CommonTableExpressionQuery();
     $a = $query->commonTableExpression('foo')->anchor('SELECT 1');
@@ -305,10 +335,9 @@ SQL;
     $this->assertStringContainsString('SELECT 2 FROM foo', $sql);
   }
 
-  /* ----------------------------------------------------------------
-   *  getBindings — merging + collision detection
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Merges bindings across expressions and the select clause.
+   */
   public function testBindingsAreMergedAcrossExpressionsAndSelect(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -327,6 +356,9 @@ SQL;
     );
   }
 
+  /**
+   * Treats identical colliding bindings as idempotent.
+   */
   public function testCollidingBindingsWithSameValueAreIdempotent(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -342,6 +374,9 @@ SQL;
     $this->assertSame([':shared' => 'same'], $query->getBindings());
   }
 
+  /**
+   * Rejects colliding bindings that carry different values.
+   */
   public function testCollidingBindingsWithDifferentValuesThrow(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -357,6 +392,9 @@ SQL;
     $query->getBindings();
   }
 
+  /**
+   * Rejects select bindings that conflict with expression bindings.
+   */
   public function testSelectBindingsConflictWithExpressionBindings(): void {
     $query = new CommonTableExpressionQuery();
     $query
@@ -368,10 +406,9 @@ SQL;
     $query->getBindings();
   }
 
-  /* ----------------------------------------------------------------
-   *  Introspection
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Returns the registered definitions from getExpressions().
+   */
   public function testGetExpressionsReturnsRegisteredDefinitions(): void {
     $query = new CommonTableExpressionQuery();
     $query->commonTableExpression('alpha')->anchor('SELECT 1');
@@ -385,16 +422,9 @@ SQL;
     );
   }
 
-  /* ----------------------------------------------------------------
-   *  Real-world example — content_graph closure walk
-   *
-   *  Locks the full assembled SQL for the canonical recursive walk
-   *  use case (descendants of a root, capped at max_depth). This is
-   *  the query the existing GraphTraversal would express natively
-   *  via this wrapper; pinning it here documents the expected output
-   *  for downstream readers.
-   * ---------------------------------------------------------------- */
-
+  /**
+   * Pins the assembled SQL and bindings for the canonical descendants walk.
+   */
   public function testCanonicalDescendantsWalkSqlIsStable(): void {
     $query = new CommonTableExpressionQuery();
     $query

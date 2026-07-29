@@ -9,7 +9,6 @@ use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
-use Drupal\Core\Render\Element\Pager;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -61,7 +60,7 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
    *
    * Optional query filters:
    * - ?operator=UUID — restrict to one operator
-   * - ?status=queued|processing|completed|failed — restrict to one state
+   * - ?status=queued|processing|completed|failed — restrict to one state.
    */
   public function listJobs(Request $request): array {
     $operatorFilter = $request->query->get('operator');

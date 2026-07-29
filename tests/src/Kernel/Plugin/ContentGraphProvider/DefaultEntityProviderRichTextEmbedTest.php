@@ -15,8 +15,10 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
- * Kernel coverage for `<drupal-media>` / `<drupal-entity>` discovery
- * via the default provider's rich-text embed integration.
+ * Kernel coverage for embed discovery via the default provider.
+ *
+ * Discovers `<drupal-media>` and `<drupal-entity>` tags via the
+ * default provider's rich-text embed integration.
  *
  * Spins up a real node entity with a body field containing embed
  * tags, runs the provider's `discoverEdges()`, and asserts the

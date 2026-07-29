@@ -71,7 +71,7 @@ final class Neo4jCommands extends DrushCommands {
       ? function (int $current, int $total) {
         $this->io()->writeln(sprintf('  …synced %d entities', $current));
       }
-      : NULL;
+    : NULL;
     $counts = $this->sync->bulkSync($types, $progress);
     $this->io()->success(sprintf(
       'Reconcile complete. entities=%d edges=%d deleted=%d',

@@ -222,6 +222,8 @@ final class ContentGraphPromoteForm extends FormBase {
    * Resolves the form's selection into [roots, ?entityTypes].
    *
    * @return array{0: list<array{entity_type: string, uuid: string}>, 1: list<string>|null}
+   *   A tuple of the selected root descriptors and the selected entity type
+   *   list, with NULL for the list when roots mode is used.
    */
   private function resolveSelection(FormStateInterface $form_state): array {
     $mode = (string) $form_state->getValue('mode');
@@ -254,7 +256,10 @@ final class ContentGraphPromoteForm extends FormBase {
   }
 
   /**
+   * Builds the entity type checkbox options for content entity types.
+   *
    * @return array<string, string>
+   *   Option labels keyed by entity type ID.
    */
   private function indexableEntityTypeOptions(): array {
     $out = [];

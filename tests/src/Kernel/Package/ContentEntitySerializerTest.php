@@ -40,6 +40,9 @@ final class ContentEntitySerializerTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The content entity serializer under test.
+   */
   private ContentEntitySerializerInterface $serializer;
 
   /**

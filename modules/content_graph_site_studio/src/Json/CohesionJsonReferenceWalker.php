@@ -62,7 +62,7 @@ final readonly class CohesionJsonReferenceWalker {
   private const BRACKET_REFERENCE_PATTERN = '/\[([a-z0-9_-]+):([a-z0-9_-]+):([a-f0-9-]{32,40})\]/i';
 
   /**
-   * componentContentId form: `"componentContentId":"cc_<uuid>"`.
+   * ComponentContentId form: `"componentContentId":"cc_<uuid>"`.
    *
    * Detected via the JSON-encoded key/value pair shape. The `cc_`
    * prefix is Cohesion's convention (`Element::getComponentContentId()`
@@ -124,6 +124,7 @@ final readonly class CohesionJsonReferenceWalker {
    *     keys in the same JSON object)
    *
    * @return list<array{entity_type: string, kind: string, uuid?: string, local_id?: string}>
+   *   Distinct reference tuples in first-occurrence order.
    */
   public function extractReferences(string $json): array {
     if ($json === '') {

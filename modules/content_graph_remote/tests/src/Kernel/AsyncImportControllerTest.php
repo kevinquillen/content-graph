@@ -7,7 +7,6 @@ namespace Drupal\Tests\content_graph_remote\Kernel;
 use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\content_graph_remote\Controller\AsyncImportController;
-use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -37,10 +36,25 @@ final class AsyncImportControllerTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The async import controller under test.
+   *
+   * @var \Drupal\content_graph_remote\Controller\AsyncImportController
+   */
   private AsyncImportController $controller;
 
+  /**
+   * Store used to seed job rows and assert persisted state.
+   *
+   * @var \Drupal\content_graph\Import\Async\ImportJobStoreInterface
+   */
   private ImportJobStoreInterface $store;
 
+  /**
+   * Path to the throwaway zip used as the upload payload.
+   *
+   * @var string
+   */
   private string $tempZipPath;
 
   /**
@@ -149,7 +163,7 @@ final class AsyncImportControllerTest extends KernelTestBase {
   public function testReceiveRejectsMissingTimestamp(): void {
     // Construct directly here — the helper would substitute time() for
     // a NULL timestamp, so we'd be testing "has timestamp" rather than
-    // "omitted timestamp."
+    // "omitted timestamp.".
     $uploaded = new UploadedFile($this->tempZipPath, 'package.zip', 'application/zip', NULL, TRUE);
     $request = Request::create('/content-graph/import-async', 'POST', [
       'package_sha256' => hash_file('sha256', $this->tempZipPath),
@@ -173,7 +187,7 @@ final class AsyncImportControllerTest extends KernelTestBase {
   }
 
   /**
-   * request_id present but malformed → 400.
+   * Request_id present but malformed → 400.
    */
   public function testReceiveRejectsMalformedRequestId(): void {
     $response = $this->controller->receive($this->buildPostRequest(requestId: "\x01\x02\x03binary"));
@@ -281,7 +295,7 @@ final class AsyncImportControllerTest extends KernelTestBase {
   }
 
   /**
-   * operator_uuid is NOT authoritative for authorization.
+   * Operator_uuid is NOT authoritative for authorization.
    *
    * ADR 0002 §6: even if the client claims operator_uuid X, the row's
    * received_by_uid is the actual authenticated Drupal user id. Any

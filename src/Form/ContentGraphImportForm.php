@@ -39,7 +39,7 @@ final class ContentGraphImportForm extends FormBase {
   /**
    * Base URI for uploaded import packages.
    *
-   * private:// is required (not temporary://) so even a misconfigured
+   * Private:// is required (not temporary://) so even a misconfigured
    * docroot can't expose uploads via the web — private:// is access-
    * controlled by Drupal's file controller and required to live outside
    * the docroot by Drupal's own setup rules. Mirrors the staging
@@ -230,7 +230,7 @@ final class ContentGraphImportForm extends FormBase {
       FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
     )) {
       $this->messenger()->addError($this->t(
-        'private:// is not configured on this site, so import uploads cannot be staged securely. Set <code>$settings[\'file_private_path\']</code> in settings.php and clear cache.',
+        "private:// is not configured on this site, so import uploads cannot be staged securely. Set <code>\$settings['file_private_path']</code> in settings.php and clear cache.",
       ));
     }
   }

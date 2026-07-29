@@ -71,7 +71,7 @@ final class Neo4jSettingsForm extends ConfigFormBase {
       '#title' => $this->t('Sync mode'),
       '#default_value' => $config->get('sync_mode') ?: 'queued',
       '#options' => [
-        'queued' => $this->t('Queued (recommended). Entity changes enqueue a sync job; Drupal\'s queue runner processes asynchronously. Saves stay fast even when Neo4j is slow.'),
+        'queued' => $this->t("Queued (recommended). Entity changes enqueue a sync job; Drupal's queue runner processes asynchronously. Saves stay fast even when Neo4j is slow."),
         'incremental' => $this->t('Incremental. Sync runs inline on every entity save and delete. Lowest latency, but a slow Neo4j slows down content edits and any sync error surfaces to the editor.'),
         'disabled' => $this->t('Disabled. Hooks are no-ops. Reconcile manually via <code>drush content-graph:neo4j-sync</code>.'),
       ],

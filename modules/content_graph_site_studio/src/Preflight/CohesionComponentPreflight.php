@@ -91,8 +91,9 @@ final readonly class CohesionComponentPreflight implements ContentPreflightInter
   }
 
   /**
-   * Walks package entity payloads, collects distinct componentId
-   * machine names with reference counts.
+   * Collects distinct componentId machine names with reference counts.
+   *
+   * Walks every package entity payload that carries json_values.
    *
    * @return array<string, int>
    *   Map keyed by componentId, value = reference count.

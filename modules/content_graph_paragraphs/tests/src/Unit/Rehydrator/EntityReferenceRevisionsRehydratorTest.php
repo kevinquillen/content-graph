@@ -7,7 +7,6 @@ namespace Drupal\Tests\content_graph_paragraphs\Unit\Rehydrator;
 use Drupal\content_graph\Import\EntityMatcherInterface;
 use Drupal\content_graph_paragraphs\Rehydrator\EntityReferenceRevisionsRehydrator;
 use Drupal\Core\Entity\EntityInterface;
-use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableInterface;
@@ -25,10 +24,25 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph_paragraphs')]
 final class EntityReferenceRevisionsRehydratorTest extends TestCase {
 
+  /**
+   * The mocked entity matcher.
+   *
+   * @var \Drupal\content_graph\Import\EntityMatcherInterface
+   */
   private EntityMatcherInterface $matcher;
 
+  /**
+   * The mocked entity type manager.
+   *
+   * @var \Drupal\Core\Entity\EntityTypeManagerInterface
+   */
   private EntityTypeManagerInterface $entityTypeManager;
 
+  /**
+   * The rehydrator under test.
+   *
+   * @var \Drupal\content_graph_paragraphs\Rehydrator\EntityReferenceRevisionsRehydrator
+   */
   private EntityReferenceRevisionsRehydrator $rehydrator;
 
   /**
@@ -44,6 +58,9 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
     );
   }
 
+  /**
+   * Tests that only the entity_reference_revisions field type is supported.
+   */
   public function testSupportsOnlyEntityReferenceRevisionsFieldType(): void {
     $this->assertTrue($this->rehydrator->supportsFieldType('entity_reference_revisions'));
     $this->assertFalse($this->rehydrator->supportsFieldType('entity_reference'));
@@ -52,7 +69,9 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
   }
 
   /**
-   * Happy path: resolves a single ERR item to local target_id +
+   * Tests resolving a single ERR item to local target and revision ids.
+   *
+   * Happy path: resolves a single ERR item to a local target_id plus the
    * latest local target_revision_id.
    */
   public function testRehydratesSingleItemWithLatestRevision(): void {
@@ -72,7 +91,7 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
   }
 
   /**
-   * Multiple items round-trip in order, preserving delta sequence.
+   * Tests that multiple items rehydrate in order, preserving delta sequence.
    */
   public function testRehydratesMultipleItemsInOrder(): void {
     $first = $this->mockRevisionableParagraph(id: 1, revisionId: 11);
@@ -96,8 +115,10 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
   }
 
   /**
-   * Missing target_uuid is a malformed package; item dropped with a
-   * named warning so the operator can find which field/delta.
+   * Tests that a missing target_uuid drops the item with a named warning.
+   *
+   * Missing target_uuid is a malformed package; the item is dropped with a
+   * named warning so the operator can find which field and delta.
    */
   public function testMissingTargetUuidDropsItemWithWarning(): void {
     $result = $this->rehydrator->rehydrate('field_paragraphs', [
@@ -111,10 +132,12 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
   }
 
   /**
-   * Unresolved target (matcher returns NULL) drops the item with a
-   * specific warning. Most common cause is the paragraph not being
-   * part of the package — referencing a paragraph that doesn't exist
-   * is worse than dropping the reference.
+   * Tests that an unresolvable target drops the item with a warning.
+   *
+   * An unresolved target (matcher returns NULL) drops the item with a
+   * specific warning. The most common cause is the paragraph not being
+   * part of the package; referencing a paragraph that doesn't exist is
+   * worse than dropping the reference.
    */
   public function testUnresolvableTargetDropsItemWithWarning(): void {
     $this->matcher->method('match')->willReturn(NULL);
@@ -130,7 +153,9 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
   }
 
   /**
-   * Non-revisionable target uses target_id only — no
+   * Tests that a non-revisionable target omits the revision id.
+   *
+   * A non-revisionable target uses target_id only, with no
    * target_revision_id in the rehydrated value.
    */
   public function testNonRevisionableTargetOmitsRevisionId(): void {
@@ -149,8 +174,10 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
   }
 
   /**
-   * Mixed: one resolved item, one missing — the resolved item lands,
-   * the missing one warns. Common shape on partial imports.
+   * Tests that mixed resolved and missing items produce a partial result.
+   *
+   * One resolved item and one missing: the resolved item lands and the
+   * missing one warns. This is a common shape on partial imports.
    */
   public function testMixedResolvedAndMissingItemsArePartialResult(): void {
     $resolved = $this->mockRevisionableParagraph(id: 5, revisionId: 55);
@@ -173,9 +200,18 @@ final class EntityReferenceRevisionsRehydratorTest extends TestCase {
   }
 
   /**
-   * Builds a mock revisionable entity with the configured id and
-   * revision id. Used by tests that need the rehydrator to read
-   * those back via the matcher's return value.
+   * Builds a mock revisionable entity with the given id and revision id.
+   *
+   * Used by tests that need the rehydrator to read those back via the
+   * matcher's return value.
+   *
+   * @param int $id
+   *   The entity id the mock should return.
+   * @param int $revisionId
+   *   The revision id the mock should return.
+   *
+   * @return \Drupal\Core\Entity\RevisionableInterface
+   *   The configured mock entity.
    */
   private function mockRevisionableParagraph(int $id, int $revisionId): RevisionableInterface {
     $entityType = $this->createMock(EntityTypeInterface::class);

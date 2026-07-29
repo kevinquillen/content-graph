@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel;
 
+use Drupal\paragraphs\Entity\Paragraph;
+use Drupal\paragraphs\Entity\ParagraphsType;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\KernelTests\KernelTestBase;
@@ -14,23 +16,23 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Drupal\Core\Database\Statement\FetchAs;
 
 /**
- * Verifies that custom reference field types declared by contrib /
- * custom modules are walked correctly via the FieldTypeClassifier's
- * inheritance check.
+ * Verifies that custom reference field types are walked correctly.
  *
- * This is the regression test against "missed cohesion_entity_reference_revisions"
- * class of bug — any field type whose plugin class extends
+ * Field types declared by contrib or custom modules are resolved via
+ * the FieldTypeClassifier's inheritance check. This is the regression
+ * test against the "missed cohesion_entity_reference_revisions" class
+ * of bug: any field type whose plugin class extends
  * EntityReferenceRevisionsItem (or any other recognized reference base)
  * should emit an edge AND get skipped from the normalized body.
  *
- * The test uses a synthetic field type plugin
- * (`cgcf_test_err_ref`) declared in the
- * `content_graph_custom_field_test` fixture module. The plugin extends
- * EntityReferenceRevisionsItem with a distinct plugin ID, mirroring
- * the shape of Site Studio's cohesion_entity_reference_revisions.
+ * The test uses a synthetic field type plugin (`cgcf_test_err_ref`)
+ * declared in the `content_graph_custom_field_test` fixture module.
+ * The plugin extends EntityReferenceRevisionsItem with a distinct
+ * plugin ID, mirroring the shape of Site Studio's
+ * cohesion_entity_reference_revisions.
  *
  * Without the classifier fix this test would fail at the edge
- * assertion — the legacy hardcoded list would skip the custom type.
+ * assertion: the legacy hardcoded list would skip the custom type.
  */
 #[Group('content_graph')]
 #[RunTestsInSeparateProcesses]
@@ -75,7 +77,7 @@ final class CustomFieldTypeIsWalkedTest extends KernelTestBase {
     $this->installConfig(['filter', 'node']);
 
     NodeType::create(['type' => 'host', 'name' => 'Host'])->save();
-    \Drupal\paragraphs\Entity\ParagraphsType::create(['id' => 'content', 'label' => 'Content'])->save();
+    ParagraphsType::create(['id' => 'content', 'label' => 'Content'])->save();
 
     // Attach the custom-typed field to the node type. The field type's
     // plugin class extends EntityReferenceRevisionsItem — so the
@@ -99,10 +101,13 @@ final class CustomFieldTypeIsWalkedTest extends KernelTestBase {
     ])->save();
   }
 
+  /**
+   * Emits an edge for a custom reference field type.
+   */
   public function testEdgeIsEmittedForCustomReferenceField(): void {
     // Create a paragraph (the reference target) and a host node
     // referencing it via the custom field type.
-    $paragraph = \Drupal\paragraphs\Entity\Paragraph::create([
+    $paragraph = Paragraph::create([
       'type' => 'content',
     ]);
     $paragraph->save();
@@ -141,8 +146,11 @@ final class CustomFieldTypeIsWalkedTest extends KernelTestBase {
     );
   }
 
+  /**
+   * Skips a custom reference field from the normalized body.
+   */
   public function testNormalizerSkipsCustomReferenceFieldFromBody(): void {
-    $paragraph = \Drupal\paragraphs\Entity\Paragraph::create(['type' => 'content']);
+    $paragraph = Paragraph::create(['type' => 'content']);
     $paragraph->save();
     $node = Node::create([
       'type' => 'host',

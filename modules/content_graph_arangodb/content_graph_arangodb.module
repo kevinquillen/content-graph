@@ -77,7 +77,7 @@ function _content_graph_arangodb_dispatch(string $op, EntityInterface $entity): 
     }
     return;
   }
-  // queued (default).
+  // Queued (default).
   \Drupal::queue('content_graph_arangodb_sync')->createItem([
     'op' => $op,
     'entity_type' => $entityType,

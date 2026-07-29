@@ -16,12 +16,18 @@ use PHPUnit\Framework\Attributes\Group;
 #[Group('content_graph')]
 final class SensitiveFieldRedactorTest extends UnitTestCase {
 
+  /**
+   * Redacts the pass field using the default denylist.
+   */
   public function testDefaultDenylistRedactsPass(): void {
     $r = new SensitiveFieldRedactor();
     $this->assertTrue($r->isRedacted('pass'));
     $this->assertFalse($r->isRedacted('field_other'));
   }
 
+  /**
+   * Honors a custom denylist supplied to the constructor.
+   */
   public function testCustomDenylistViaConstructor(): void {
     $r = new SensitiveFieldRedactor(['pass', 'field_api_token']);
     $this->assertTrue($r->isRedacted('pass'));
@@ -29,6 +35,9 @@ final class SensitiveFieldRedactorTest extends UnitTestCase {
     $this->assertFalse($r->isRedacted('field_other'));
   }
 
+  /**
+   * Replaces readable sensitive field values with the placeholder.
+   */
   public function testReadableFieldsAreReplacedWithPlaceholder(): void {
     $r = new SensitiveFieldRedactor(['pass', 'field_secret']);
     $out = $r->redactReadableFields([
@@ -41,6 +50,9 @@ final class SensitiveFieldRedactorTest extends UnitTestCase {
     $this->assertSame('visible', $out['field_safe']);
   }
 
+  /**
+   * Keeps field types but redacts values in a normalized payload.
+   */
   public function testNormalizedPayloadKeepsTypeAndReplacesValues(): void {
     $r = new SensitiveFieldRedactor(['pass']);
     $out = $r->redactNormalizedPayload([
@@ -55,6 +67,9 @@ final class SensitiveFieldRedactorTest extends UnitTestCase {
     $this->assertSame(['x@y.com'], $out['fields']['mail']['values']);
   }
 
+  /**
+   * Populates the denylist from the redactor configuration.
+   */
   public function testFromConfigPopulatesFromConfigValue(): void {
     $r = SensitiveFieldRedactor::fromConfig(
       $this->configFactoryReturning(['pass', 'field_token', 'field_other']),
@@ -64,11 +79,17 @@ final class SensitiveFieldRedactorTest extends UnitTestCase {
     $this->assertTrue($r->isRedacted('field_other'));
   }
 
+  /**
+   * Falls back to the default denylist when configuration is empty.
+   */
   public function testFromConfigFallsBackToDefaultWhenEmpty(): void {
     $r = SensitiveFieldRedactor::fromConfig($this->configFactoryReturning([]));
     $this->assertSame(['pass'], $r->getRedactedFieldNames());
   }
 
+  /**
+   * Strips empty entries from the configured denylist.
+   */
   public function testFromConfigStripsEmptyAndNonStringEntries(): void {
     $r = SensitiveFieldRedactor::fromConfig(
       $this->configFactoryReturning(['', 'pass', '   keep_with_space   ', 'token']),
@@ -83,6 +104,8 @@ final class SensitiveFieldRedactorTest extends UnitTestCase {
   }
 
   /**
+   * Builds a config factory stub returning the given redactor field names.
+   *
    * @param array<int, mixed> $fieldNames
    *   What `get('field_names')` should return.
    */

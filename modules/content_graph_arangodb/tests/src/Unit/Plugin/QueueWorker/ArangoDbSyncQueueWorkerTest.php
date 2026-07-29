@@ -19,10 +19,19 @@ use Psr\Log\LoggerInterface;
 #[Group('content_graph_arangodb')]
 final class ArangoDbSyncQueueWorkerTest extends TestCase {
 
+  /**
+   * Mocked ArangoDB sync service.
+   */
   private ArangoDbSyncInterface $sync;
 
+  /**
+   * Mocked logger.
+   */
   private LoggerInterface $logger;
 
+  /**
+   * The queue worker under test.
+   */
   private ArangoDbSyncQueueWorker $worker;
 
   /**
@@ -41,6 +50,9 @@ final class ArangoDbSyncQueueWorkerTest extends TestCase {
     );
   }
 
+  /**
+   * Tests that a sync op routes to syncEntity().
+   */
   public function testSyncItemRoutesToSyncEntity(): void {
     $this->sync->expects($this->once())
       ->method('syncEntity')
@@ -54,6 +66,9 @@ final class ArangoDbSyncQueueWorkerTest extends TestCase {
     ]);
   }
 
+  /**
+   * Tests that a delete op routes to deleteEntity().
+   */
   public function testDeleteItemRoutesToDeleteEntity(): void {
     $this->sync->expects($this->never())->method('syncEntity');
     $this->sync->expects($this->once())
@@ -67,6 +82,9 @@ final class ArangoDbSyncQueueWorkerTest extends TestCase {
     ]);
   }
 
+  /**
+   * Tests that a malformed item is logged and skipped.
+   */
   public function testMalformedItemIsLoggedAndSkipped(): void {
     $this->logger->expects($this->once())
       ->method('warning')
@@ -77,6 +95,9 @@ final class ArangoDbSyncQueueWorkerTest extends TestCase {
     $this->worker->processItem(['op' => 'sync']);
   }
 
+  /**
+   * Tests that an unknown op is logged.
+   */
   public function testUnknownOpIsLogged(): void {
     $this->logger->expects($this->once())
       ->method('warning')
@@ -91,6 +112,9 @@ final class ArangoDbSyncQueueWorkerTest extends TestCase {
     ]);
   }
 
+  /**
+   * Tests that a sync exception is logged and swallowed.
+   */
   public function testSyncExceptionIsLoggedAndSwallowed(): void {
     $this->sync->method('syncEntity')->willThrowException(
       new \RuntimeException('ArangoDB unreachable'),

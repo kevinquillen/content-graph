@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging\Commands;
 
+use Symfony\Component\Console\Helper\Table;
 use Drupal\content_graph_staging\Dispatch\DispatchLogInterface;
 use Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface;
 use Drush\Attributes as CLI;
@@ -29,6 +30,10 @@ final class StagingCommands extends DrushCommands {
    *   /admin/config/services/content-graph/destinations).
    * @param array<int, string> $uuids
    *   One or more entity UUIDs to send.
+   * @param array<string, mixed> $options
+   *   Drush options: 'entity-type' (entity type ID applied to every
+   *   UUID, default 'node') and 'note' (text forwarded to the remote
+   *   import job).
    *
    * @usage drush content-graph:dispatch prod_eu 11111111-1111-1111-1111-111111111111
    *   Send one node to the prod_eu destination.
@@ -95,7 +100,7 @@ final class StagingCommands extends DrushCommands {
       $this->output()->writeln('No dispatches recorded.');
       return;
     }
-    $table = new \Symfony\Component\Console\Helper\Table($this->output());
+    $table = new Table($this->output());
     $table->setHeaders(['ID', 'When', 'Destination', 'Status', 'Roots', 'Bytes', 'Job UUID']);
     foreach ($rows as $r) {
       $table->addRow([

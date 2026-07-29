@@ -20,6 +20,9 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph')]
 final class RichTextEmbedWalkerTest extends TestCase {
 
+  /**
+   * The rich text embed walker under test.
+   */
   private RichTextEmbedWalker $walker;
 
   /**
@@ -30,10 +33,16 @@ final class RichTextEmbedWalkerTest extends TestCase {
     $this->walker = new RichTextEmbedWalker();
   }
 
+  /**
+   * Empty HTML yields no embeds.
+   */
   public function testEmptyHtmlYieldsEmptyOutput(): void {
     $this->assertSame([], $this->walker->extractEmbeds(''));
   }
 
+  /**
+   * Plain HTML without embeds yields no embeds.
+   */
   public function testPlainHtmlYieldsEmptyOutput(): void {
     $html = '<p>Just text. No embeds. <strong>Bold!</strong></p>';
     $this->assertSame([], $this->walker->extractEmbeds($html));
@@ -61,7 +70,7 @@ final class RichTextEmbedWalkerTest extends TestCase {
   }
 
   /**
-   * drupal-entity tag (older entity_embed contrib module) works too.
+   * Drupal-entity tag (older entity_embed contrib module) works too.
    */
   public function testExtractsDrupalEntityTag(): void {
     $html = '<drupal-entity data-entity-type="node" data-entity-uuid="cccccccc-1111-2222-3333-444444444444"></drupal-entity>';
@@ -72,8 +81,10 @@ final class RichTextEmbedWalkerTest extends TestCase {
   }
 
   /**
-   * Attribute order doesn't matter — the walker reads each
-   * attribute independently from the tag's attribute block.
+   * Attribute order within an embed tag does not matter.
+   *
+   * The walker reads each attribute independently from the tag's
+   * attribute block.
    */
   public function testAttributeOrderIsIrrelevant(): void {
     $html1 = '<drupal-media data-entity-uuid="dddddddd-1111-2222-3333-444444444444" data-entity-type="media"></drupal-media>';
@@ -87,8 +98,9 @@ final class RichTextEmbedWalkerTest extends TestCase {
   }
 
   /**
-   * Single quotes around values are tolerated (rare but possible
-   * when content is pasted from non-Drupal editors).
+   * Single-quoted attribute values are tolerated.
+   *
+   * Rare but possible when content is pasted from non-Drupal editors.
    */
   public function testSingleQuotedAttributesAreAccepted(): void {
     $html = "<drupal-media data-entity-type='media' data-entity-uuid='eeeeeeee-1111-2222-3333-444444444444'></drupal-media>";
@@ -134,10 +146,9 @@ final class RichTextEmbedWalkerTest extends TestCase {
   }
 
   /**
-   * Surrounding markup that looks-ish like embed text doesn't
-   * trigger false positives.
+   * Plain text that looks like embed markup avoids false positives.
    *
-   * Pre-filter on `drupal-` substring skips most plain HTML
+   * The pre-filter on the `drupal-` substring skips most plain HTML
    * cheaply. The regex itself is anchored to the actual tag form.
    */
   public function testMentionsOfDrupalInPlainTextDontFalsePositive(): void {
@@ -146,12 +157,11 @@ final class RichTextEmbedWalkerTest extends TestCase {
   }
 
   /**
-   * UUID values are lowercased for consistency with the rest of
-   * the closure-walker's identity contract.
+   * UUID values are lowercased for identity consistency.
    *
-   * Drupal stores UUIDs lowercase but content pasted from external
-   * sources sometimes has uppercase letters. Normalize so dedup
-   * works correctly.
+   * This matches the closure-walker's identity contract. Drupal stores
+   * UUIDs lowercase, but content pasted from external sources sometimes
+   * has uppercase letters, so normalizing keeps deduplication correct.
    */
   public function testUuidsAreLowercased(): void {
     $html = '<drupal-media data-entity-type="media" data-entity-uuid="AAAA1111-2222-3333-4444-555555555555"></drupal-media>';
@@ -161,11 +171,10 @@ final class RichTextEmbedWalkerTest extends TestCase {
   }
 
   /**
-   * Tags inside attribute values (uncommon but possible) don't
-   * confuse the parser.
+   * Tags inside attribute values do not confuse the parser.
    *
-   * E.g. someone's caption text might contain an angle bracket;
-   * the regex needs to terminate cleanly at the actual tag close.
+   * For example, a caption's text might contain an angle bracket; the
+   * regex needs to terminate cleanly at the actual tag close.
    */
   public function testEmbedAttributeValueContainingAngleBracketDoesntBreakParser(): void {
     $html = '<drupal-media data-entity-type="media" data-entity-uuid="11111111-2222-3333-4444-555555555555" data-caption="Width &lt; 100px"></drupal-media>';

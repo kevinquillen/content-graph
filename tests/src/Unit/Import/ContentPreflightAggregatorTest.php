@@ -16,12 +16,18 @@ use PHPUnit\Framework\Attributes\Group;
 #[Group('content_graph')]
 final class ContentPreflightAggregatorTest extends UnitTestCase {
 
+  /**
+   * An aggregator with no checks returns no findings.
+   */
   public function testEmptyAggregatorReturnsNoFindings(): void {
     $aggregator = new ContentPreflightAggregator();
     $reader = $this->createStub(PackageReaderInterface::class);
     $this->assertSame([], $aggregator->check($reader));
   }
 
+  /**
+   * Merges findings from every registered check in order.
+   */
   public function testMergesFindingsFromAllChecks(): void {
     $aggregator = new ContentPreflightAggregator();
     $aggregator->addCheck($this->checkReturning([
@@ -37,15 +43,23 @@ final class ContentPreflightAggregatorTest extends UnitTestCase {
     $this->assertSame(['a', 'b', 'c'], array_map(static fn ($f) => $f['code'], $findings));
   }
 
+  /**
+   * Captures a throwing check as a warning finding.
+   */
   public function testThrowingCheckIsCapturedAsWarning(): void {
     $aggregator = new ContentPreflightAggregator();
     $aggregator->addCheck($this->checkReturning([
       ['code' => 'ok', 'message' => 'before', 'severity' => 'warning'],
     ]));
     $aggregator->addCheck(new class implements ContentPreflightInterface {
+
+      /**
+       * {@inheritdoc}
+       */
       public function check(PackageReaderInterface $reader): array {
         throw new \RuntimeException('boom');
       }
+
     });
     $aggregator->addCheck($this->checkReturning([
       ['code' => 'after', 'message' => 'still runs', 'severity' => 'warning'],
@@ -60,6 +74,9 @@ final class ContentPreflightAggregatorTest extends UnitTestCase {
     $this->assertSame('warning', $findings[1]['severity']);
   }
 
+  /**
+   * Returns FALSE from findingsPassed() when any finding is an error.
+   */
   public function testFindingsPassedReturnsFalseOnAnyError(): void {
     $this->assertTrue(ContentPreflightAggregator::findingsPassed([]));
     $this->assertTrue(ContentPreflightAggregator::findingsPassed([
@@ -73,14 +90,23 @@ final class ContentPreflightAggregatorTest extends UnitTestCase {
   }
 
   /**
+   * Builds a preflight check stub that returns the given findings.
+   *
    * @param list<array{code: string, message: string, severity: string}> $findings
+   *   The findings the stub check should return.
    */
   private function checkReturning(array $findings): ContentPreflightInterface {
     return new class($findings) implements ContentPreflightInterface {
+
       public function __construct(private array $findings) {}
+
+      /**
+       * {@inheritdoc}
+       */
       public function check(PackageReaderInterface $reader): array {
         return $this->findings;
       }
+
     };
   }
 

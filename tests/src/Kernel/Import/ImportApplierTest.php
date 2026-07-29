@@ -248,7 +248,7 @@ final class ImportApplierTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Asserts an entity of the given type and UUID exists on the target.
    */
   private function assertEntityExistsByUuid(string $entityType, string $uuid): void {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
@@ -256,7 +256,7 @@ final class ImportApplierTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Loads an entity of the given type by its UUID.
    */
   private function loadByUuid(string $entityType, string $uuid) {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);

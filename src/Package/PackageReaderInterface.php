@@ -38,6 +38,7 @@ interface PackageReaderInterface {
    * Returns the parsed manifest.json contents.
    *
    * @return array
+   *   The decoded manifest.json structure.
    *
    * @throws \RuntimeException
    *   When manifest.json is missing or unreadable.
@@ -61,6 +62,7 @@ interface PackageReaderInterface {
    * should treat NULL as "no assets" rather than as an error.
    *
    * @return array{schema: string, assets: list<array<string, mixed>>}|null
+   *   The decoded assets.json structure, or NULL when absent.
    */
   public function getAssetsManifest(): ?array;
 
@@ -72,6 +74,7 @@ interface PackageReaderInterface {
    * be planned without buffering the full set.
    *
    * @return \Generator<int, array{path: string, payload: array}>
+   *   Yields one entry per packaged entity payload.
    */
   public function iterateEntities(): \Generator;
 
@@ -79,6 +82,7 @@ interface PackageReaderInterface {
    * Returns every asset path (`assets/sha256/{hash}`) in the archive.
    *
    * @return list<string>
+   *   Every asset entry path in the archive.
    */
   public function listAssetPaths(): array;
 
@@ -86,6 +90,7 @@ interface PackageReaderInterface {
    * Returns every entry name in the archive (for validator path scans).
    *
    * @return list<string>
+   *   Every entry name in the archive.
    */
   public function listEntries(): array;
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Import;
 
+use Drupal\content_graph\Package\PackageChecksumInterface;
 use Drupal\content_graph\Import\PackageValidator;
 use Drupal\content_graph\Import\PackageValidatorInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
@@ -173,12 +174,12 @@ final class PackageValidatorTest extends KernelTestBase {
   }
 
   /**
-   * Zip-bomb defense: refuses an archive declaring an absurd
-   * compression ratio without ever extracting it.
+   * Refuses an archive that declares an absurd compression ratio.
    *
-   * ADR 0002 §3 commitment. Uses an explicit low max-ratio of 10
-   * with a moderately compressible payload so the test doesn't
-   * depend on PHP's exact zlib efficiency.
+   * Zip-bomb defense: the archive is rejected without ever extracting
+   * it. ADR 0002 §3 commitment. Uses an explicit low max-ratio of 10
+   * with a moderately compressible payload so the test doesn't depend
+   * on PHP's exact zlib efficiency.
    */
   public function testZipBombHighCompressionRatioIsRejected(): void {
     $path = $this->buildPackage();
@@ -192,7 +193,7 @@ final class PackageValidatorTest extends KernelTestBase {
       $zip->close();
 
       $validator = new PackageValidator(
-        checksum: $this->container->get(\Drupal\content_graph\Package\PackageChecksumInterface::class),
+        checksum: $this->container->get(PackageChecksumInterface::class),
         maxTotalBytes: PackageValidator::DEFAULT_MAX_TOTAL_BYTES,
         maxEntryBytes: PackageValidator::DEFAULT_MAX_ENTRY_BYTES,
         maxFileCount: PackageValidator::DEFAULT_MAX_FILE_COUNT,
@@ -235,7 +236,7 @@ final class PackageValidatorTest extends KernelTestBase {
       $zip->close();
 
       $validator = new PackageValidator(
-        checksum: $this->container->get(\Drupal\content_graph\Package\PackageChecksumInterface::class),
+        checksum: $this->container->get(PackageChecksumInterface::class),
         maxTotalBytes: PackageValidator::DEFAULT_MAX_TOTAL_BYTES,
         maxEntryBytes: PackageValidator::DEFAULT_MAX_ENTRY_BYTES,
         maxFileCount: 50,
@@ -402,7 +403,10 @@ final class PackageValidatorTest extends KernelTestBase {
   }
 
   /**
+   * Collects the entity entry paths contained in the archive.
+   *
    * @return list<string>
+   *   The entity entry file names inside the package archive.
    */
   private function collectEntityEntries(\ZipArchive $zip): array {
     $names = [];

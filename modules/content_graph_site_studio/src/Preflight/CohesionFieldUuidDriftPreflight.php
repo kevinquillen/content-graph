@@ -9,8 +9,10 @@ use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 
 /**
- * Surfaces field-UUID drift between source content and target's
- * cohesion_component config.
+ * Surfaces field-UUID drift against the target's component config.
+ *
+ * Compares field UUIDs referenced by source content against the
+ * target's cohesion_component config.
  *
  * Background:
  *
@@ -54,8 +56,7 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 final readonly class CohesionFieldUuidDriftPreflight implements ContentPreflightInterface {
 
   /**
-   * Same as the componentId preflight — only certain entity types
-   * carry json_values; restrict the scan accordingly.
+   * Entity types whose json_values payloads must be scanned.
    */
   private const ENTITY_TYPES_WITH_JSON_VALUES = [
     'cohesion_layout',
@@ -120,11 +121,13 @@ final readonly class CohesionFieldUuidDriftPreflight implements ContentPreflight
   }
 
   /**
-   * Walks package entities, collects field UUIDs referenced in each
+   * Collects content-side field UUIDs keyed by componentId.
+   *
+   * Walks package entities, collecting field UUIDs referenced in each
    * component instance's model, keyed by the instance's componentId.
    *
    * @return array<string, array<string, true>>
-   *   Map: componentId → set of field UUIDs (as keys).
+   *   Map: componentId to set of field UUIDs (as keys).
    */
   private function collectContentFieldUuidsByComponent(PackageReaderInterface $reader): array {
     $out = [];
@@ -171,8 +174,9 @@ final readonly class CohesionFieldUuidDriftPreflight implements ContentPreflight
   }
 
   /**
-   * Recursively walks the canvas tree mapping instance UUIDs to
-   * their componentIds.
+   * Maps instance UUIDs to their componentIds.
+   *
+   * Recursively walks the canvas tree.
    *
    * @param list<array<string, mixed>> $nodes
    *   Canvas-tree nodes at the current depth.
@@ -205,6 +209,7 @@ final readonly class CohesionFieldUuidDriftPreflight implements ContentPreflight
    * this.
    *
    * @return list<string>
+   *   Lowercased, de-duplicated UUID strings found in the config.
    */
   private function extractAllUuidsFromConfig(object $componentConfig): array {
     if (!method_exists($componentConfig, 'toArray')) {

@@ -50,9 +50,10 @@ final class Neo4jClientFactoryTest extends TestCase {
   }
 
   /**
-   * A well-formed config builds a client (no connection attempt yet —
-   * laudis builds the driver lazily on first query, so just having the
-   * factory return a ClientInterface is the success signal we want).
+   * A well-formed config builds a client.
+   *
+   * No connection is attempted yet: laudis builds the driver lazily on first
+   * query, so a returned ClientInterface is the success signal we want.
    */
   public function testValidSettingsReturnsClient(): void {
     $settings = new Settings([

@@ -185,11 +185,12 @@ final class ContentGraphEndToEndTest extends KernelTestBase {
   /**
    * Regression test: indexKnownRevisions() must index non-revisionable types.
    *
-   * File and user entities implement RevisionableInterface via ContentEntityBase
-   * and their storage implements RevisionableStorageInterface, yet their entity
-   * type definitions declare revisionable: false. A prior bug took the revision
-   * walking branch for these types, collected only NULL revision IDs, and
-   * returned 0 without ever writing to content_graph_entity.
+   * File and user entities implement RevisionableInterface via
+   * ContentEntityBase and their storage implements
+   * RevisionableStorageInterface, yet their entity type definitions declare
+   * revisionable: false. A prior bug took the revision walking branch for
+   * these types, collected only NULL revision IDs, and returned 0 without
+   * ever writing to content_graph_entity.
    */
   public function testIndexKnownRevisionsIndexesNonRevisionableEntityTypes(): void {
     $this->setUpSchemas();

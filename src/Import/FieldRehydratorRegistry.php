@@ -15,13 +15,17 @@ namespace Drupal\content_graph\Import;
 final class FieldRehydratorRegistry {
 
   /**
+   * The registered field rehydrators.
+   *
    * @var list<FieldRehydratorInterface>
    */
   private array $rehydrators = [];
 
   /**
-   * Adds a rehydrator. Called by the compiler pass that processes
-   * tagged services in service order.
+   * Adds a rehydrator.
+   *
+   * Called by the compiler pass that processes tagged services in
+   * service order.
    */
   public function addRehydrator(FieldRehydratorInterface $rehydrator): void {
     $this->rehydrators[] = $rehydrator;

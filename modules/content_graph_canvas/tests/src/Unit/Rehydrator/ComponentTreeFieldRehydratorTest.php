@@ -29,12 +29,24 @@ use PHPUnit\Framework\TestCase;
 #[Group('content_graph_canvas')]
 final class ComponentTreeFieldRehydratorTest extends TestCase {
 
+  /**
+   * Resolves packaged UUIDs to local entities.
+   */
   private EntityMatcherInterface $matcher;
 
+  /**
+   * Reports which component input props are entity references.
+   */
   private CanvasComponentSchemaReaderInterface $schemaReader;
 
+  /**
+   * Supplies the logger channel used during rehydration.
+   */
   private LoggerChannelFactoryInterface $loggerFactory;
 
+  /**
+   * The rehydrator under test.
+   */
   private ComponentTreeFieldRehydrator $rehydrator;
 
   /**
@@ -54,6 +66,9 @@ final class ComponentTreeFieldRehydratorTest extends TestCase {
     );
   }
 
+  /**
+   * Supports only the component_tree field type.
+   */
   public function testSupportsOnlyComponentTreeFieldType(): void {
     $this->assertTrue($this->rehydrator->supportsFieldType('component_tree'));
     $this->assertFalse($this->rehydrator->supportsFieldType('entity_reference'));
@@ -190,8 +205,7 @@ final class ComponentTreeFieldRehydratorTest extends TestCase {
   }
 
   /**
-   * Non-reference props (text, scalars) untouched even when the
-   * component has SOME reference props.
+   * Leaves non-reference props untouched when other props are references.
    */
   public function testNonReferencePropsAreLeftAlone(): void {
     $this->schemaReader->method('entityReferenceProps')
@@ -221,8 +235,7 @@ final class ComponentTreeFieldRehydratorTest extends TestCase {
   }
 
   /**
-   * Malformed inputs JSON: item passes through with a warning rather
-   * than crashing the apply.
+   * Passes an item with malformed inputs JSON through with a warning.
    */
   public function testMalformedInputsJsonWarnsAndPasses(): void {
     $this->schemaReader->method('entityReferenceProps')->willReturn([]);
@@ -241,8 +254,7 @@ final class ComponentTreeFieldRehydratorTest extends TestCase {
   }
 
   /**
-   * Items with empty inputs (containers / spacers) pass through
-   * without crashing.
+   * Passes items that carry empty inputs through without crashing.
    */
   public function testEmptyInputsItemsPassThroughCleanly(): void {
     $packaged = [

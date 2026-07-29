@@ -39,6 +39,9 @@ final class EntityApplierTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The entity applier under test.
+   */
   private EntityApplierInterface $applier;
 
   /**
@@ -110,15 +113,15 @@ final class EntityApplierTest extends KernelTestBase {
   }
 
   /**
-   * Regression: CreateRevision on a non-revisionable entity type
-   * (User) must update in place without calling setNewRevision().
+   * Updates a non-revisionable entity in place for CreateRevision plans.
    *
-   * Before this guard, ContentEntityBase satisfied the
-   * instanceof RevisionableInterface check even when the entity type
-   * itself didn't support revisions, so setNewRevision() threw a
-   * LogicException ("Entity type user does not support revisions.")
-   * mid-apply, aborting the run and rolling back every prior
-   * successful entity in the package.
+   * CreateRevision on a non-revisionable entity type (User) must update
+   * in place without calling setNewRevision(). Before this guard,
+   * ContentEntityBase satisfied the instanceof RevisionableInterface
+   * check even when the entity type itself didn't support revisions, so
+   * setNewRevision() threw a LogicException ("Entity type user does not
+   * support revisions.") mid-apply, aborting the run and rolling back
+   * every prior successful entity in the package.
    */
   public function testCreateRevisionUpdatesNonRevisionableEntityInPlace(): void {
     $existing = User::create([
@@ -327,16 +330,14 @@ final class EntityApplierTest extends KernelTestBase {
   }
 
   /**
-   * Race defense: applyCreate on a uuid that another worker just
-   * created returns success instead of the raw constraint violation.
+   * Returns success when applyCreate hits a UUID another worker created.
    *
-   * Scenario: two workers both plan as `create` based on a snapshot
-   * where the uuid didn't exist. Worker A wins the insert; worker
-   * B's save throws IntegrityConstraintViolationException. The
-   * applier catches it, re-loads via the matcher, and returns
-   * success pointing at the winner's local id. Operator sees a
-   * race-detected warning in the report rather than a confusing
-   * duplicate-key failure.
+   * Two workers both plan as `create` based on a snapshot where the
+   * uuid didn't exist. Worker A wins the insert; worker B's save throws
+   * IntegrityConstraintViolationException. The applier catches it,
+   * re-loads via the matcher, and returns success pointing at the
+   * winner's local id. Operator sees a race-detected warning in the
+   * report rather than a confusing duplicate-key failure.
    */
   public function testApplyCreateDefendsAgainstUuidRace(): void {
     $contestedUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';

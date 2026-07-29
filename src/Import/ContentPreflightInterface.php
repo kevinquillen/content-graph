@@ -42,7 +42,7 @@ interface ContentPreflightInterface {
    *   code: string,
    *   message: string,
    *   severity: 'error'|'warning',
-   * }>
+   *   }>
    *   Empty when the check passed cleanly.
    */
   public function check(PackageReaderInterface $reader): array;

@@ -11,9 +11,10 @@ use Drupal\file\Plugin\Field\FieldType\FileItem;
 use Drupal\image\Plugin\Field\FieldType\ImageItem;
 
 /**
- * Classifies a Drupal field type ID into the canonical reference shape it
- * inherits from (entity_reference, entity_reference_revisions, file, image)
- * — or NULL when the field is not reference-like.
+ * Classifies a field type ID into the canonical reference shape it inherits.
+ *
+ * The shape is one of entity_reference, entity_reference_revisions, file, or
+ * image, or NULL when the field is not reference-like.
  *
  * Why this exists:
  *
@@ -51,13 +52,15 @@ final readonly class FieldTypeClassifier {
   }
 
   /**
-   * Returns the canonical reference shape for a field type ID, or NULL
-   * when the field is not reference-like.
+   * Returns the canonical reference shape for a field type ID.
    *
-   * Order of checks matters: image extends file extends entity_reference,
-   * so we test the most specific class first.
+   * Returns NULL when the field is not reference-like. Order of checks
+   * matters: image extends file extends entity_reference, so we test the
+   * most specific class first.
    *
-   * @return 'image'|'file'|'entity_reference_revisions'|'entity_reference'|NULL
+   * @return 'image'|'file'|'entity_reference_revisions'|'entity_reference'|null
+   *   The most specific canonical reference shape, or NULL when the field
+   *   type is not reference-like.
    */
   public function classify(string $fieldType): ?string {
     $class = $this->itemClass($fieldType);

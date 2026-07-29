@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel\Import\Async;
 
+use Drupal\content_graph\Import\PlanItemStatus;
+use Drupal\content_graph\Import\ApplyItemResult;
+use Drupal\content_graph\Import\Async\ImportJob;
 use Drupal\content_graph\Import\Async\ImportJobConsumer;
 use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportApplyReport;
 use Drupal\content_graph\Messaging\ImportPackageReceivedMessage;
-use Drupal\Core\File\FileSystemInterface;
-use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -38,12 +39,24 @@ final class ImportJobConsumerTest extends KernelTestBase {
     'user',
   ];
 
+  /**
+   * The import job store used to seed and inspect jobs.
+   */
   private ImportJobStoreInterface $store;
 
+  /**
+   * The stub applier injected into the consumer.
+   */
   private StubApplier $stubApplier;
 
+  /**
+   * The import job consumer under test.
+   */
   private ImportJobConsumer $consumer;
 
+  /**
+   * Temporary directory holding parked import payloads.
+   */
   private string $parkingDir;
 
   /**
@@ -217,7 +230,7 @@ final class ImportJobConsumerTest extends KernelTestBase {
   /**
    * Builds a queued job with a real parked zip file on disk.
    */
-  private function makeQueuedJobWithRealZip(): \Drupal\content_graph\Import\Async\ImportJob {
+  private function makeQueuedJobWithRealZip(): ImportJob {
     $jobUuid = 'job-' . bin2hex(random_bytes(8));
     $zipPath = $this->parkingDir . '/' . $jobUuid . '.zip';
     file_put_contents($zipPath, 'PK-fake-zip-bytes');
@@ -256,17 +269,32 @@ final class ImportJobConsumerTest extends KernelTestBase {
  */
 final class StubApplier implements ImportApplierInterface {
 
+  /**
+   * Number of times apply() has been invoked.
+   */
   public int $callCount = 0;
 
+  /**
+   * Success counts keyed by status to embed in the produced report.
+   */
   private ?array $reportCounts = NULL;
 
+  /**
+   * Throwable to raise from apply(), or NULL to succeed.
+   */
   private ?\Throwable $throwOnApply = NULL;
 
+  /**
+   * Configures apply() to succeed with the given report counts.
+   */
   public function configureSuccess(array $reportCounts): void {
     $this->reportCounts = $reportCounts;
     $this->throwOnApply = NULL;
   }
 
+  /**
+   * Configures apply() to throw the given exception.
+   */
   public function configureThrow(\Throwable $e): void {
     $this->throwOnApply = $e;
     $this->reportCounts = NULL;
@@ -290,19 +318,21 @@ final class StubApplier implements ImportApplierInterface {
     // of synthetic ApplyItemResult entries, one per requested count.
     $items = [];
     $counts = $this->reportCounts ?? [];
+    // phpcs:ignore DrupalPractice.CodeAnalysis.VariableAnalysis.UnusedVariable
     foreach (($counts['created'] ?? 0) > 0 ? range(1, $counts['created']) : [] as $_) {
-      $items[] = new \Drupal\content_graph\Import\ApplyItemResult(
+      $items[] = new ApplyItemResult(
         entityType: 'node',
         uuid: 'item-' . bin2hex(random_bytes(4)),
-        status: \Drupal\content_graph\Import\PlanItemStatus::Create,
+        status: PlanItemStatus::Create,
         success: TRUE,
       );
     }
+    // phpcs:ignore DrupalPractice.CodeAnalysis.VariableAnalysis.UnusedVariable
     foreach (($counts['skipped'] ?? 0) > 0 ? range(1, $counts['skipped']) : [] as $_) {
-      $items[] = new \Drupal\content_graph\Import\ApplyItemResult(
+      $items[] = new ApplyItemResult(
         entityType: 'node',
         uuid: 'item-' . bin2hex(random_bytes(4)),
-        status: \Drupal\content_graph\Import\PlanItemStatus::SkipIdentical,
+        status: PlanItemStatus::SkipIdentical,
         success: TRUE,
       );
     }

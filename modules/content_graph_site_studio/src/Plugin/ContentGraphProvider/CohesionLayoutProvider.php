@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_site_studio\Plugin\ContentGraphProvider;
 
+use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\Plugin\ContentGraphProvider\DefaultEntityProvider;
@@ -104,7 +105,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
     private readonly CohesionJsonReferenceWalker $referenceWalker,
     private readonly LoggerChannelInterface $logger,
     ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
-    ?\Drupal\content_graph\Field\FieldTypeClassifier $fieldTypeClassifier = NULL,
+    ?FieldTypeClassifier $fieldTypeClassifier = NULL,
   ) {
     parent::__construct(
       $configuration,
@@ -130,7 +131,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
       $container->get('content_graph_site_studio.json_reference_walker'),
       $container->get('logger.factory')->get('content_graph_site_studio'),
       $container->get(RichTextEmbedWalkerInterface::class),
-      $container->get(\Drupal\content_graph\Field\FieldTypeClassifier::class),
+      $container->get(FieldTypeClassifier::class),
     );
   }
 

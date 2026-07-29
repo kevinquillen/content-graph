@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_arangodb\Unit;
 
+use Drupal\Core\Entity\EntityInterface;
 use ArangoDBClient\Connection;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph_arangodb\ArangoDbSync;
@@ -27,17 +28,31 @@ use Psr\Log\LoggerInterface;
 #[Group('content_graph_arangodb')]
 final class ArangoDbSyncTest extends TestCase {
 
+  /**
+   * Mocked content_graph SQL projection database.
+   */
   private GraphDatabaseInterface $graphDatabase;
 
+  /**
+   * Mocked entity repository.
+   */
   private EntityRepositoryInterface $entityRepository;
 
+  /**
+   * Mocked entity payload provider.
+   */
   private EntityPayloadProviderInterface $payloadProvider;
 
   /**
+   * AQL statements captured from the spying sync during a test.
+   *
    * @var list<array{aql: string, params: array}>
    */
   private array $statements = [];
 
+  /**
+   * The sync service under test.
+   */
   private ArangoDbSync $sync;
 
   /**
@@ -56,7 +71,7 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * syncEntity with a missing SQL row is a no-op.
+   * SyncEntity with a missing SQL row is a no-op.
    */
   public function testSyncEntityNoOpsWhenSqlRowMissing(): void {
     $this->graphDatabase->expects($this->once())
@@ -69,7 +84,8 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * Happy path: entity row present → UPSERT document + edge replace.
+   * Writes an UPSERT document plus edge replacements on the happy path.
+   *
    * The document carries the normalized field payload because the
    * live entity loads successfully.
    */
@@ -106,7 +122,7 @@ final class ArangoDbSyncTest extends TestCase {
         return [];
       });
     $this->entityRepository->method('loadEntityByUuid')->willReturn(
-      $this->createConfiguredMock(\Drupal\Core\Entity\EntityInterface::class, [
+      $this->createConfiguredMock(EntityInterface::class, [
         'getEntityTypeId' => 'node',
         'uuid' => 'node-uuid',
       ]),
@@ -147,8 +163,9 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * Edges with no target_uuid are skipped so the mirror doesn't get
-   * phantom relationships pointing at nothing.
+   * Edges with no target_uuid are skipped.
+   *
+   * Keeps the mirror free of phantom relationships pointing at nothing.
    */
   public function testEdgesWithoutTargetUuidAreSkipped(): void {
     $this->graphDatabase->method('rows')
@@ -163,7 +180,8 @@ final class ArangoDbSyncTest extends TestCase {
             'content_hash' => str_repeat('b', 64),
             'langcode' => 'en',
             'deleted' => 0,
-          ]];
+          ],
+          ];
         }
         if ($table === 'content_graph_edge') {
           return [[
@@ -176,7 +194,8 @@ final class ArangoDbSyncTest extends TestCase {
             'edge_kind' => 'entity_reference',
             'source_revision_id' => NULL,
             'target_revision_id' => NULL,
-          ]];
+          ],
+          ];
         }
         return [];
       });
@@ -193,7 +212,7 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * file entity edges land in the cg_files collection, not cg_entities.
+   * File entity edges land in the cg_files collection, not cg_entities.
    */
   public function testFileTargetEdgesPointAtFilesCollection(): void {
     $this->graphDatabase->method('rows')
@@ -208,7 +227,8 @@ final class ArangoDbSyncTest extends TestCase {
             'content_hash' => str_repeat('c', 64),
             'langcode' => 'en',
             'deleted' => 0,
-          ]];
+          ],
+          ];
         }
         if ($table === 'content_graph_edge') {
           return [[
@@ -221,7 +241,8 @@ final class ArangoDbSyncTest extends TestCase {
             'edge_kind' => 'file',
             'source_revision_id' => NULL,
             'target_revision_id' => NULL,
-          ]];
+          ],
+          ];
         }
         return [];
       });
@@ -239,7 +260,7 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * file entities trigger a cg_files upsert alongside cg_entities.
+   * File entities trigger a cg_files upsert alongside cg_entities.
    */
   public function testFileEntityWritesFilesDocument(): void {
     $this->graphDatabase->method('rows')
@@ -254,7 +275,8 @@ final class ArangoDbSyncTest extends TestCase {
             'content_hash' => str_repeat('d', 64),
             'langcode' => NULL,
             'deleted' => 0,
-          ]];
+          ],
+          ];
         }
         if ($table === 'content_graph_asset') {
           return [[
@@ -263,7 +285,8 @@ final class ArangoDbSyncTest extends TestCase {
             'sha256' => str_repeat('e', 64),
             'size' => 12345,
             'mime' => 'image/png',
-          ]];
+          ],
+          ];
         }
         return [];
       });
@@ -283,7 +306,7 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * deleteEntity removes incident edges then the document.
+   * DeleteEntity removes incident edges then the document.
    */
   public function testDeleteEntityRemovesEdgesThenDocument(): void {
     $this->sync->deleteEntity('node', 'gone-uuid');
@@ -295,7 +318,7 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * deleting a file entity also removes the cg_files document.
+   * Deleting a file entity also removes the cg_files document.
    */
   public function testDeleteFileEntityRemovesFilesDoc(): void {
     $this->sync->deleteEntity('file', 'file-uuid');
@@ -321,8 +344,9 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * bulkSync walks the projection iterator, calls syncEntity per row,
-   * and reports counts.
+   * BulkSync walks the projection iterator and reports counts.
+   *
+   * Calls syncEntity once per row.
    */
   public function testBulkSyncWalksProjectionAndReportsCounts(): void {
     $rows = [
@@ -369,9 +393,10 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * Helper: build a sync subclass that captures every AQL statement
-   * the production code would execute. We also short-circuit the
-   * schema readiness flag so ensureSchema is a no-op in tests.
+   * Builds a sync subclass that captures every AQL statement executed.
+   *
+   * Also short-circuits the schema readiness flag so ensureSchema is a
+   * no-op in tests.
    */
   private function buildSpyingSync(Connection $client, LoggerInterface $logger): ArangoDbSync {
     $statementsRef = &$this->statements;
@@ -383,7 +408,11 @@ final class ArangoDbSyncTest extends TestCase {
       $logger,
       $statementsRef,
     ) extends ArangoDbSync {
+      /**
+       * Reference to the outer test's captured statements array.
+       */
       private array $capturedStatements;
+
       public function __construct(
         Connection $a,
         GraphDatabaseInterface $b,
@@ -400,9 +429,14 @@ final class ArangoDbSyncTest extends TestCase {
         $reflection = new \ReflectionProperty(ArangoDbSync::class, 'schemaReady');
         $reflection->setValue($this, TRUE);
       }
+
+      /**
+       * {@inheritdoc}
+       */
       protected function execute(string $aql, array $bindVars = []): void {
         $this->capturedStatements[] = ['aql' => $aql, 'params' => $bindVars];
       }
+
     };
   }
 

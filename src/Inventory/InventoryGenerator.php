@@ -89,7 +89,10 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
   }
 
   /**
+   * Builds the Layout Builder inventory sections.
+   *
    * @return list<InventorySection>
+   *   The inventory sections describing Layout Builder usage.
    */
   private function sectionsForLayoutBuilder(): array {
     $sections = [];
@@ -139,7 +142,10 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
   }
 
   /**
+   * Builds the Paragraphs inventory sections.
+   *
    * @return list<InventorySection>
+   *   The inventory sections describing Paragraphs usage.
    */
   private function sectionsForParagraphs(): array {
     $sections = [];
@@ -184,7 +190,10 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
   }
 
   /**
+   * Builds the Site Studio inventory sections.
+   *
    * @return list<InventorySection>
+   *   The inventory sections describing Site Studio usage.
    */
   private function sectionsForSiteStudio(): array {
     $sections = [];
@@ -249,7 +258,10 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
   }
 
   /**
+   * Builds the Canvas inventory sections.
+   *
    * @return list<InventorySection>
+   *   The inventory sections describing Canvas usage.
    */
   private function sectionsForCanvas(): array {
     $sections = [];
@@ -305,9 +317,18 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
   }
 
   /**
-   * Renders a key→count map as a frequency section sorted high-to-low.
+   * Renders a map of identifier counts as a frequency section.
    *
+   * Rows are sorted from the highest count to the lowest.
+   *
+   * @param string $title
+   *   The section title.
    * @param array<string, int> $counts
+   *   Occurrence counts keyed by identifier.
+   * @param string|null $summary
+   *   Optional summary prose. Defaults to a distinct-count summary.
+   * @param int $limit
+   *   Maximum number of rows to include.
    */
   private function frequencySection(string $title, array $counts, ?string $summary = NULL, int $limit = 50): InventorySection {
     arsort($counts);

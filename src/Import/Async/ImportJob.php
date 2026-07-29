@@ -24,6 +24,8 @@ namespace Drupal\content_graph\Import\Async;
 final readonly class ImportJob {
 
   /**
+   * Constructs an ImportJob.
+   *
    * @param string $jobUuid
    *   Stable identifier used in status URLs and message payloads.
    * @param string $statusToken

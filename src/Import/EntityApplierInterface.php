@@ -30,6 +30,7 @@ interface EntityApplierInterface {
    *   nothing on its own; the orchestrator passes the matched entity.
    *
    * @return \Drupal\content_graph\Import\EntityApplierResult
+   *   The outcome of applying the entity payload.
    */
   public function apply(ImportPlanItem $item, array $payload, ?EntityInterface $existing): EntityApplierResult;
 

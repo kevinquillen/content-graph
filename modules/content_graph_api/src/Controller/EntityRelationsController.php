@@ -99,9 +99,16 @@ final class EntityRelationsController extends ControllerBase {
    * Loads the rows of every distinct neighbor referenced by the edges.
    *
    * @param list<array> $outgoing
+   *   Outgoing edges from the anchor entity.
    * @param list<array> $incoming
+   *   Incoming edges to the anchor entity.
+   * @param string $excludeType
+   *   Entity type of the anchor, excluded from the neighbor set.
+   * @param string $excludeUuid
+   *   UUID of the anchor, excluded from the neighbor set.
    *
    * @return list<array>
+   *   The de-duplicated neighbor entity rows.
    */
   private function collectNeighborEntities(array $outgoing, array $incoming, string $excludeType, string $excludeUuid): array {
     $keys = [];

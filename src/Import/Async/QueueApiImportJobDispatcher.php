@@ -10,7 +10,7 @@ use Drupal\Core\Queue\QueueFactory;
 /**
  * Drupal-Queue-API implementation of the dispatcher.
  *
- * v1 transport: enqueues the message as a queue item in the named
+ * V1 transport: enqueues the message as a queue item in the named
  * `content_graph_import` queue. The queue worker plugin
  * (Phase 3) picks items up via `drush queue:run content_graph_import`
  * and routes them to ImportJobConsumer for the actual apply.

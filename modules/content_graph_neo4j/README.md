@@ -92,7 +92,7 @@ For production use `queued` and run the queue worker frequently:
 
 ```cron
 # every minute
-* * * * * cd /var/www/html && ./vendor/bin/drush queue:run content_graph_neo4j_sync
+* * * * * /var/www/html/vendor/bin/drush queue:run content_graph_neo4j_sync
 ```
 
 `entity_types` in config restricts which types the hooks act on. Empty
@@ -173,7 +173,8 @@ ORDER BY broken_pages DESC;
 ### File usage — which content stores which assets
 
 ```cypher
-MATCH (content:Entity)-[:REFERENCES]->(:Entity {entityType: 'file'})-[:STORES]->(f:File)
+MATCH (content:Entity)-[:REFERENCES]->(:Entity {entityType: 'file'})
+      -[:STORES]->(f:File)
 RETURN f.uri, f.bytes, count(content) AS used_by
 ORDER BY used_by DESC, f.bytes DESC
 LIMIT 50;

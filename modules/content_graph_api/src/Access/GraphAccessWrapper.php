@@ -42,9 +42,12 @@ final class GraphAccessWrapper {
   }
 
   /**
-   * Filters a closure result.
+   * Filters a closure result to the rows the account may view.
    *
    * @param array{entities: list<array>, edges: list<array>, missing: list<array>, cycles: list<array>} $closure
+   *   The raw dependency closure to filter.
+   * @param \Drupal\Core\Session\AccountInterface $account
+   *   The account whose view access is checked against each entity.
    *
    * @return array{
    *   entities: list<array>,

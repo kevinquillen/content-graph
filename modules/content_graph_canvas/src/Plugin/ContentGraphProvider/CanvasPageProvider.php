@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_canvas\Plugin\ContentGraphProvider;
 
+use Drupal\content_graph\Field\FieldTypeClassifier;
+use Drupal\content_graph\Text\RichTextEmbedWalkerInterface;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\Plugin\ContentGraphProvider\DefaultEntityProvider;
@@ -76,8 +78,8 @@ final class CanvasPageProvider extends DefaultEntityProvider {
     ContentEntitySerializerInterface $packageSerializer,
     private readonly CanvasComponentSchemaReaderInterface $schemaReader,
     private readonly LoggerChannelInterface $logger,
-    ?\Drupal\content_graph\Text\RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
-    ?\Drupal\content_graph\Field\FieldTypeClassifier $fieldTypeClassifier = NULL,
+    ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
+    ?FieldTypeClassifier $fieldTypeClassifier = NULL,
   ) {
     parent::__construct(
       $configuration,
@@ -102,8 +104,8 @@ final class CanvasPageProvider extends DefaultEntityProvider {
       $container->get(ContentEntitySerializerInterface::class),
       $container->get('content_graph_canvas.component_schema_reader'),
       $container->get('logger.factory')->get('content_graph_canvas'),
-      $container->get(\Drupal\content_graph\Text\RichTextEmbedWalkerInterface::class),
-      $container->get(\Drupal\content_graph\Field\FieldTypeClassifier::class),
+      $container->get(RichTextEmbedWalkerInterface::class),
+      $container->get(FieldTypeClassifier::class),
     );
   }
 
@@ -224,6 +226,10 @@ final class CanvasPageProvider extends DefaultEntityProvider {
    *   Decoded inputs from one component_tree item.
    * @param string $componentId
    *   Component config id; used to look up the prop schema.
+   * @param string $sourceUuid
+   *   UUID of the canvas_page being exported; used for log context.
+   * @param int $delta
+   *   The component_tree item delta; used for log context.
    *
    * @return array<string, mixed>
    *   Inputs with reference props translated to target_uuid shape.
@@ -263,6 +269,14 @@ final class CanvasPageProvider extends DefaultEntityProvider {
    *   or null.
    * @param string $targetType
    *   The entity type the prop references (from schema).
+   * @param string $componentId
+   *   Component config id; used for log context.
+   * @param string $propName
+   *   The input-prop name being translated; used for log context.
+   * @param string $sourceUuid
+   *   UUID of the canvas_page being exported; used for log context.
+   * @param int $delta
+   *   The component_tree item delta; used for log context.
    *
    * @return mixed
    *   Rewritten value, same shape as input.
@@ -307,6 +321,7 @@ final class CanvasPageProvider extends DefaultEntityProvider {
    * will surface this as a missing-dependency warning.
    *
    * @return array<string, mixed>
+   *   The item with target_id replaced by target_uuid, sidecars kept.
    */
   private function translateSingleReference(
     array $item,
@@ -346,6 +361,7 @@ final class CanvasPageProvider extends DefaultEntityProvider {
    * the inputs we just yield the references we'd emit edges for.
    *
    * @return list<array{target_type: string, uuid: string, target_id: string|null}>
+   *   Reference tuples for each resolvable target in the inputs.
    */
   private function extractReferencesFromInputs(array $inputs, string $componentId): array {
     $refProps = $this->schemaReader->entityReferenceProps($componentId);
@@ -386,6 +402,7 @@ final class CanvasPageProvider extends DefaultEntityProvider {
    * Normalizes a single-or-multi-value prop to a list of items.
    *
    * @return list<array<string, mixed>>
+   *   The prop value as a list of reference item arrays.
    */
   private function normalizeToItemList(mixed $value): array {
     if (!is_array($value)) {

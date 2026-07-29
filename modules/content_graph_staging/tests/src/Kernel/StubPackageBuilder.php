@@ -15,35 +15,51 @@ use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 final class StubPackageBuilder implements ContentPackageBuilderInterface {
 
   /**
+   * The skipped-root records returned by the next build() call.
+   *
    * @var list<array{entity_type: string, uuid: string, reason: string}>
    */
   private array $nextSkipped = [];
 
   /**
+   * The warnings returned by the next build() call.
+   *
    * @var list<string>
    */
   private array $nextWarnings = [];
 
+  /**
+   * The exception thrown by the next build() call.
+   *
+   * @var \Throwable|null
+   */
   private ?\Throwable $nextException = NULL;
 
   /**
+   * Arms the skipped-root records returned by the next build() call.
+   *
    * @param list<array{entity_type: string, uuid: string, reason: string}> $skipped
+   *   The skipped-root records to return.
    */
   public function setNextSkipped(array $skipped): void {
     $this->nextSkipped = $skipped;
   }
 
   /**
+   * Arms the warnings returned by the next build() call.
+   *
    * @param list<string> $warnings
+   *   The warning messages to return.
    */
   public function setNextWarnings(array $warnings): void {
     $this->nextWarnings = $warnings;
   }
 
   /**
-   * Arms the builder to throw on the next build() call. Lets tests
-   * exercise the dispatcher's build-failure catch path without
-   * needing a real package-builder service in the container.
+   * Arms the builder to throw on the next build() call.
+   *
+   * Lets tests exercise the dispatcher's build-failure catch path
+   * without needing a real package-builder service in the container.
    */
   public function setNextException(\Throwable $e): void {
     $this->nextException = $e;

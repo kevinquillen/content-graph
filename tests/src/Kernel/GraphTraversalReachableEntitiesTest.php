@@ -60,7 +60,7 @@ final class GraphTraversalReachableEntitiesTest extends KernelTestBase {
    *
    * Topology:
    *   root → child_a → grandchild_a
-   *        → child_b → grandchild_b
+   *        → child_b → grandchild_b.
    */
   public function testSingleRootReachesDownstream(): void {
     $this->insertEntity('node', 'root-uuid');
@@ -87,8 +87,7 @@ final class GraphTraversalReachableEntitiesTest extends KernelTestBase {
   }
 
   /**
-   * Multiple paths to the same target are deduplicated; the shortest
-   * depth wins.
+   * Multiple paths to the same target are deduplicated; shortest depth wins.
    *
    * Topology:
    *   root → a → shared
@@ -149,8 +148,9 @@ final class GraphTraversalReachableEntitiesTest extends KernelTestBase {
   }
 
   /**
-   * Multiple roots are walked together; their reachable sets are
-   * unioned (with deduplication) in one query.
+   * Multiple roots are walked together and their reachable sets unioned.
+   *
+   * Deduplication happens across roots in a single query.
    */
   public function testMultipleRootsAreWalkedTogether(): void {
     $this->insertEntity('node', 'root-a');

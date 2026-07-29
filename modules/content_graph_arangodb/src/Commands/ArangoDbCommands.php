@@ -33,7 +33,7 @@ final class ArangoDbCommands extends DrushCommands {
         'query' => 'RETURN 1',
         'bindVars' => [],
       ]))->execute()->getAll();
-      if (($smoke[0] ?? null) !== 1) {
+      if (($smoke[0] ?? NULL) !== 1) {
         $this->io()->error('ArangoDB responded but the smoke query returned an unexpected value.');
         return 1;
       }
@@ -65,7 +65,7 @@ final class ArangoDbCommands extends DrushCommands {
       ? function (int $current, int $total) {
         $this->io()->writeln(sprintf('  …synced %d entities', $current));
       }
-      : NULL;
+    : NULL;
     $counts = $this->sync->bulkSync($types, $progress);
     $this->io()->success(sprintf(
       'Reconcile complete. entities=%d edges=%d deleted=%d',

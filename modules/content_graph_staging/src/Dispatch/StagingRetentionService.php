@@ -51,6 +51,7 @@ final readonly class StagingRetentionService {
    * Sweeps the outbound dir, returns counts.
    *
    * @return array{scanned: int, deleted: int, failed: int}
+   *   Counts of files scanned, deleted, and failed to delete.
    */
   public function run(int $staleSeconds = self::DEFAULT_STALE_SECONDS): array {
     $dirUri = StagingDispatcher::OUTBOUND_DIR_URI;

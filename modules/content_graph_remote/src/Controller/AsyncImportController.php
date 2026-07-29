@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_remote\Controller;
 
+use Drupal\content_graph\Import\Async\ImportJobFailureKind;
 use Drupal\content_graph\Import\Async\ImportJob;
 use Drupal\content_graph\Import\Async\ImportJobDispatcherInterface;
 use Drupal\content_graph\Import\Async\ImportJobStatus;
@@ -31,8 +32,10 @@ use Symfony\Component\HttpFoundation\Request;
  * POST /content-graph/import-async
  *   multipart/form-data:
  *     package              file       The zip
- *     package_sha256       string     64-hex; server recomputes and rejects on mismatch
- *     request_timestamp    int        Unix epoch seconds; rejected if outside +-replay_window_seconds
+ *     package_sha256       string     64-hex; server recomputes
+ *                                      and rejects on mismatch
+ *     request_timestamp    int        Unix epoch seconds; rejected
+ *                                      if outside +-replay_window_seconds
  *     request_id           string     Optional 1..128 ascii; idempotency key
  *     rollback_on_failure  "1"|"0"    Optional, default "1"
  *     operator_uuid        string     Optional; audit-only, NOT auth
@@ -249,7 +252,7 @@ final class AsyncImportController implements ContainerInjectionInterface {
     catch (\Throwable $e) {
       $this->jobStore->markFailed(
         $job->jobUuid,
-        \Drupal\content_graph\Import\Async\ImportJobFailureKind::ApplyError,
+        ImportJobFailureKind::ApplyError,
         NULL,
         sprintf('Dispatch failed at receive time: %s', $e->getMessage()),
       );
@@ -261,8 +264,9 @@ final class AsyncImportController implements ContainerInjectionInterface {
   }
 
   /**
-   * POST: receive a package, run the planner in dry-run, return the
-   * plan WITHOUT queueing.
+   * Receives a package, runs the planner dry-run, returns the plan.
+   *
+   * POST endpoint that previews an import WITHOUT queueing anything.
    *
    * Same auth + replay protection + sha verification as `receive()`,
    * same multipart shape. The difference: after persisting to a temp

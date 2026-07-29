@@ -47,15 +47,17 @@ final class ClusterAwareChunkingTest extends KernelTestBase {
   }
 
   /**
+   * Ships a host and its dependencies together in the same chunk.
+   *
    * Topology: two hosts each with two private dependencies, plus
    * one shared dependency. Total 7 entities. With a small chunk
    * cap, the OLD chunker would split hosts from their dependencies;
    * the NEW chunker keeps each host's cluster intact.
    *
-   *   host-A → dep-A1 → leaf-A1
+   *   Host-A → dep-A1 → leaf-A1
    *          → shared-author
    *   host-B → dep-B1 → leaf-B1
-   *          → shared-author
+   *          → shared-author.
    *
    * 7 entities total. Cap 4 → host-A's cluster (4 entities) fits
    * exactly in one chunk; host-B's cluster (4 entities, sharing
@@ -135,7 +137,8 @@ final class ClusterAwareChunkingTest extends KernelTestBase {
   }
 
   /**
-   * A cluster larger than the cap ships intact in an oversized chunk.
+   * Ships a cluster larger than the cap intact in an oversized chunk.
+   *
    * The totals record the oversized count for operator visibility.
    */
   public function testOversizedClusterShipsIntactAndIsReported(): void {

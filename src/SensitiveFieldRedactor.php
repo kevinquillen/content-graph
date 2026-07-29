@@ -45,12 +45,16 @@ final readonly class SensitiveFieldRedactor {
   public const DEFAULT_FIELD_NAMES = ['pass'];
 
   /**
+   * The denylist of field names to redact.
+   *
    * @var array<string, true>
    *   Field names keyed for O(1) lookup.
    */
   private array $denylist;
 
   /**
+   * Constructs a sensitive field redactor.
+   *
    * @param string[] $fieldNames
    *   Field names to redact. Defaults to the user password field.
    */
@@ -59,12 +63,12 @@ final readonly class SensitiveFieldRedactor {
   }
 
   /**
-   * Factory that pulls the denylist from `content_graph.redactor:field_names`,
-   * falling back to the default when the config is unset or empty.
+   * Creates a redactor with the denylist pulled from configuration.
    *
-   * The config-driven list REPLACES the default (it doesn't merge). To
-   * keep `pass` in the denylist alongside your additions, include it
-   * explicitly in the config value.
+   * Reads `content_graph.redactor:field_names`, falling back to the default
+   * when the config is unset or empty. The config-driven list REPLACES the
+   * default (it doesn't merge). To keep `pass` in the denylist alongside your
+   * additions, include it explicitly in the config value.
    */
   public static function fromConfig(ConfigFactoryInterface $configFactory): self {
     $configured = $configFactory->get('content_graph.redactor')->get('field_names');
@@ -91,6 +95,7 @@ final readonly class SensitiveFieldRedactor {
    * Returns the redacted denylist as a plain list.
    *
    * @return string[]
+   *   The field names that are redacted.
    */
   public function getRedactedFieldNames(): array {
     return array_keys($this->denylist);
@@ -104,8 +109,10 @@ final readonly class SensitiveFieldRedactor {
    * unchanged.
    *
    * @param array<string, mixed> $fields
+   *   The readable field map keyed by field name.
    *
    * @return array<string, mixed>
+   *   The field map with redacted entries replaced by the placeholder.
    */
   public function redactReadableFields(array $fields): array {
     foreach ($this->denylist as $fieldName => $_) {

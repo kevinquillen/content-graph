@@ -20,11 +20,12 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
- * End-to-end round-trip test: export -> wipe -> import a node with Layout
- * Builder content. Exercises the full pipeline: provider edge discovery,
- * package serialization, closure walk through inline blocks, applier
- * with rehydrator translating sections + block_uuid back to local
- * block_id.
+ * End-to-end round-trip test for Layout Builder content.
+ *
+ * Exports, wipes and re-imports a node with Layout Builder content,
+ * exercising the full pipeline: provider edge discovery, package
+ * serialization, closure walk through inline blocks, and the applier with
+ * the rehydrator translating sections + block_uuid back to local block_id.
  */
 #[Group('content_graph')]
 #[RunTestsInSeparateProcesses]
@@ -395,7 +396,7 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Loads a single entity by its UUID.
    */
   private function loadByUuid(string $entityType, string $uuid) {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
@@ -403,7 +404,7 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Returns all revision IDs for an entity UUID in ascending order.
    */
   private function revisionIdsOf(string $entityType, string $uuid): array {
     $storage = $this->container->get('entity_type.manager')->getStorage($entityType);
@@ -417,7 +418,7 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Builds an inline_block SectionComponent for the given block.
    */
   private function inlineComponent(string $uuid, BlockContent $block, string $region, int $weight): SectionComponent {
     $component = new SectionComponent($uuid, $region, [
@@ -432,7 +433,7 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
   }
 
   /**
-   *
+   * Creates the layout_builder__layout field on the landing bundle.
    */
   private function ensureLayoutField(): void {
     FieldStorageConfig::create([

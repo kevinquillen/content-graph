@@ -18,9 +18,11 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
- * Round-trip kernel test: build a node with paragraphs (single-level
- * and nested), export, wipe, import, verify the paragraph tree is
- * intact on the target.
+ * Round-trip kernel test for exporting and importing paragraph trees.
+ *
+ * Builds a node with paragraphs (single-level and nested), exports,
+ * wipes, imports, and verifies the paragraph tree is intact on the
+ * target.
  *
  * Tests both axes of complexity:
  *
@@ -96,7 +98,7 @@ final class ParagraphRoundTripTest extends KernelTestBase {
   /**
    * Single-level paragraph round-trip.
    *
-   *   article
+   *   Article
    *     └─ field_paragraphs[0] → text_block paragraph
    *                                └─ field_body = 'hello'
    */
@@ -173,7 +175,7 @@ final class ParagraphRoundTripTest extends KernelTestBase {
   /**
    * Nested paragraph round-trip.
    *
-   *   article
+   *   Article
    *     └─ field_paragraphs[0] → container paragraph (outer)
    *                                └─ field_inner_paragraphs[0]
    *                                     → text_block paragraph (inner)

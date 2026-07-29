@@ -22,6 +22,8 @@ interface ImportApplierInterface {
    *   UUID of the user running the apply; recorded on each import_log row.
    * @param callable|null $progress
    *   Optional progress callback (int $processed, int $total, array $row).
+   * @param bool $rollbackOnFailure
+   *   Whether to roll back applied entities when the apply fails.
    */
   public function apply(
     string $packagePath,

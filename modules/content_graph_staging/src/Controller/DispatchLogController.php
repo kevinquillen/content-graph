@@ -21,8 +21,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Drupal\Core\Database\Statement\FetchAs;
 
 /**
- * Renders the dispatch log listing at
- * /admin/content/content-graph/dispatches.
+ * Renders the dispatch log listing.
+ *
+ * Serves the /admin/content/content-graph/dispatches admin page.
  */
 final class DispatchLogController extends ControllerBase {
 
@@ -146,8 +147,7 @@ final class DispatchLogController extends ControllerBase {
   }
 
   /**
-   * Proxies the remote's /content-graph/import-job/{uuid} status into
-   * an admin-rendered page.
+   * Proxies a remote import job's status into an admin-rendered page.
    *
    * Reads the stored token from the local dispatch row and uses it as
    * the X-Content-Graph-Status-Token. The remote responds with the

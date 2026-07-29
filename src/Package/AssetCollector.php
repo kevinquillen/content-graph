@@ -17,8 +17,9 @@ use Drupal\file\FileInterface;
 final readonly class AssetCollector implements AssetCollectorInterface {
 
   /**
-   * Stream chunk size for hashing. 1 MiB strikes a balance between syscalls
-   * and memory ceiling.
+   * Stream chunk size for hashing.
+   *
+   * 1 MiB strikes a balance between syscalls and memory ceiling.
    */
   private const HASH_CHUNK_BYTES = 1048576;
 
