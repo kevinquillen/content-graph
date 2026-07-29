@@ -20,9 +20,10 @@ use Symfony\Component\HttpFoundation\RequestStack;
 final class DispatchFilterForm extends FormBase {
 
   public function __construct(
-    private readonly EntityTypeManagerInterface $entityTypeManager,
-    private readonly RequestStack $requestStack,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    RequestStack $requestStack,
   ) {
+    $this->setRequestStack($requestStack);
   }
 
   /**
@@ -46,7 +47,7 @@ final class DispatchFilterForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
-    $query = $this->requestStack->getCurrentRequest()->query;
+    $query = $this->getRequest()->query;
 
     $form['#method'] = 'get';
 

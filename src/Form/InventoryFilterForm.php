@@ -25,9 +25,10 @@ use Symfony\Component\HttpFoundation\RequestStack;
 final class InventoryFilterForm extends FormBase {
 
   public function __construct(
-    private readonly InventoryGeneratorInterface $generator,
-    private readonly RequestStack $requestStack,
+    protected InventoryGeneratorInterface $generator,
+    RequestStack $requestStack,
   ) {
+    $this->setRequestStack($requestStack);
   }
 
   /**
@@ -51,7 +52,7 @@ final class InventoryFilterForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
-    $query = $this->requestStack->getCurrentRequest()->query;
+    $query = $this->getRequest()->query;
     $options = [];
     foreach ($this->generator->getSupportedBuilders() as $id => $label) {
       $options[$id] = $this->generator->isAvailable($id)
