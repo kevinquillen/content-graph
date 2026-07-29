@@ -32,18 +32,18 @@ final class RetryDispatchForm extends ConfirmFormBase {
    *
    * @var array<string, mixed>|null
    */
-  private ?array $row = NULL;
+  protected ?array $row = NULL;
 
   /**
    * The dispatch log row id being retried.
    *
    * @var int
    */
-  private int $dispatchId = 0;
+  protected int $dispatchId = 0;
 
   public function __construct(
-    private readonly DispatchLogInterface $dispatchLog,
-    private readonly StagingDispatcherInterface $dispatcher,
+    protected DispatchLogInterface $dispatchLog,
+    protected StagingDispatcherInterface $dispatcher,
   ) {
   }
 

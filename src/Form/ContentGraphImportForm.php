@@ -48,12 +48,12 @@ final class ContentGraphImportForm extends FormBase {
   public const UPLOAD_BASE_URI = 'private://cg-import';
 
   public function __construct(
-    private readonly ImportPlannerInterface $planner,
-    private readonly ImportApplierInterface $applier,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
-    private readonly FileSystemInterface $fileSystem,
-    private readonly AccountInterface $currentUser,
-    private readonly LoggerChannelInterface $logger,
+    protected ImportPlannerInterface $planner,
+    protected ImportApplierInterface $applier,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected FileSystemInterface $fileSystem,
+    protected AccountInterface $currentUser,
+    protected LoggerChannelInterface $logger,
   ) {
   }
 

@@ -42,11 +42,11 @@ use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 final class ContentGraphPromoteForm extends FormBase {
 
   public function __construct(
-    private readonly ContentPackageBuilderInterface $packageBuilder,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
-    private readonly EntityTypeBundleInfoInterface $bundleInfo,
-    private readonly FileSystemInterface $fileSystem,
-    private readonly AccountInterface $currentUser,
+    protected ContentPackageBuilderInterface $packageBuilder,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected EntityTypeBundleInfoInterface $bundleInfo,
+    protected FileSystemInterface $fileSystem,
+    protected AccountInterface $currentUser,
   ) {
   }
 

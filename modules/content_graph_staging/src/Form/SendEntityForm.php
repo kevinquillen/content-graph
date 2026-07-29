@@ -24,9 +24,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 final class SendEntityForm extends FormBase {
 
   public function __construct(
-    private readonly StagingDispatcherInterface $dispatcher,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
-    private readonly AccountInterface $currentUser,
+    protected StagingDispatcherInterface $dispatcher,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected AccountInterface $currentUser,
   ) {
   }
 

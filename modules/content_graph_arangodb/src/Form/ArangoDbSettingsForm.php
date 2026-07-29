@@ -24,7 +24,7 @@ final class ArangoDbSettingsForm extends ConfigFormBase {
   public function __construct(
     $config_factory,
     TypedConfigManagerInterface $typedConfigManager,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
+    protected EntityTypeManagerInterface $entityTypeManager,
   ) {
     parent::__construct($config_factory, $typedConfigManager);
   }
