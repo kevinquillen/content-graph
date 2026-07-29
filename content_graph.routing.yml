@@ -11,7 +11,14 @@ content_graph.admin_config:
     _controller: '\Drupal\system\Controller\SystemController::systemAdminMenuBlockPage'
     _title: 'Content Graph'
   requirements:
-    _permission: 'access administration pages'
+    # Overview container only: systemAdminMenuBlockPage renders one card
+    # per child link, each filtered by that child's own access. Gate the
+    # landing on OR ('+') of the main module's child-page permissions so
+    # anyone who can use a child can reach the section, without the overly
+    # broad "access administration pages". Note Drupal's separator
+    # semantics: '+' is OR, ',' is AND. Submodule children (neo4j,
+    # arangodb, staging) still enforce their own permissions per card.
+    _permission: 'view content graph+export content graph packages+apply content graph imports+administer content graph'
 
 content_graph.preview:
   path: '/admin/content/content-graph'
