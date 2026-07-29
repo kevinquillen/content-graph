@@ -115,7 +115,11 @@ final class StagingDestination extends ConfigEntityBase implements StagingDestin
    * {@inheritdoc}
    */
   public function getAuthUsername(): string {
-    return $this->auth_username;
+    // Trimmed because surrounding whitespace is invisible in the UI and in
+    // config exports, but is sent verbatim in the basic auth header. A
+    // stray space produces a username no Drupal account matches, so the
+    // remote treats the push as anonymous and denies it on permission.
+    return trim($this->auth_username);
   }
 
   /**
