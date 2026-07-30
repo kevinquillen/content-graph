@@ -230,6 +230,64 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
   }
 
   /**
+   * {@inheritdoc}
+   */
+  public function probeAssets(
+    string $remoteBaseUrl,
+    array $assetRows,
+    string $username,
+    string $password,
+    float $timeoutSeconds = 30.0,
+  ): array {
+    if ($assetRows === []) {
+      return [];
+    }
+    $rows = [];
+    foreach ($assetRows as $row) {
+      if (!is_array($row) || !isset($row['uri'], $row['sha256'])) {
+        continue;
+      }
+      $rows[] = ['uri' => (string) $row['uri'], 'sha256' => (string) $row['sha256']];
+    }
+    if ($rows === []) {
+      return [];
+    }
+
+    $url = rtrim($remoteBaseUrl, '/') . '/content-graph/assets/probe';
+    try {
+      $response = $this->httpClient->request('POST', $url, [
+        'auth' => [$username, $password],
+        'json' => ['assets' => $rows],
+        'timeout' => $timeoutSeconds,
+        'http_errors' => FALSE,
+        'headers' => ['Accept' => 'application/json'],
+      ]);
+    }
+    catch (GuzzleException $e) {
+      throw new \RuntimeException(sprintf('Asset probe to %s failed at transport level: %s', $url, $e->getMessage()), 0, $e);
+    }
+
+    $status = $response->getStatusCode();
+    $body = $this->decodeJson((string) $response->getBody(), $url, $status);
+    if ($status !== 200) {
+      throw new \RuntimeException(sprintf(
+        'Asset probe to %s returned HTTP %d (error=%s).',
+        $url,
+        $status,
+        is_array($body) ? ($body['error'] ?? 'unknown') : 'unknown',
+      ));
+    }
+
+    $known = [];
+    foreach ((array) ($body['known'] ?? []) as $hash) {
+      if (is_string($hash) && $hash !== '') {
+        $known[] = $hash;
+      }
+    }
+    return $known;
+  }
+
+  /**
    * Decodes a JSON body, throwing a descriptive error on parse failure.
    *
    * A non-JSON body almost always means the request never reached the

@@ -176,6 +176,16 @@ final readonly class AssetApplier implements AssetApplierInterface {
   }
 
   /**
+   * {@inheritdoc}
+   */
+  public function holdsBytes(string $uri, string $sha256): bool {
+    if ($uri === '' || $sha256 === '' || !$this->schemeAvailable($uri)) {
+      return FALSE;
+    }
+    return $this->bytesAlreadyMatch($uri, $sha256);
+  }
+
+  /**
    * Returns TRUE when the target uri already holds bytes with the same hash.
    */
   private function bytesAlreadyMatch(string $targetUri, string $expectedHash): bool {

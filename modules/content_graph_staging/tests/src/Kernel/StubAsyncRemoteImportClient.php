@@ -150,4 +150,26 @@ final class StubAsyncRemoteImportClient implements AsyncRemoteImportClientInterf
     return [];
   }
 
+  /**
+   * Digests the stub reports the remote as already holding.
+   *
+   * @var list<string>
+   */
+  public array $knownAssetHashes = [];
+
+  /**
+   * The asset rows the dispatcher last probed with.
+   *
+   * @var list<array<string, mixed>>
+   */
+  public array $probedAssetRows = [];
+
+  /**
+   * {@inheritdoc}
+   */
+  public function probeAssets(string $remoteBaseUrl, array $assetRows, string $username, string $password, float $timeoutSeconds = 30.0): array {
+    $this->probedAssetRows = $assetRows;
+    return $this->knownAssetHashes;
+  }
+
 }
