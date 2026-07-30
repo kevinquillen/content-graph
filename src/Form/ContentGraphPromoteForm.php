@@ -82,7 +82,7 @@ final class ContentGraphPromoteForm extends FormBase {
         'types' => $this->t('All entities of selected types'),
         'all' => $this->t('Every indexed entity (whole graph)'),
       ],
-      '#default' => 'roots',
+      '#default_value' => 'roots',
       '#required' => TRUE,
     ];
 
