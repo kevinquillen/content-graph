@@ -89,6 +89,9 @@ final class GraphIndexer implements GraphIndexerInterface {
 
     $now = $this->time->getRequestTime();
     $provider = $this->provider($entity);
+    // Discovered once and reused for both the hash and the edge rows
+    // below, since it walks every field on the entity.
+    $edges = $provider?->discoverEdges($entity) ?? [];
     $normalized = $this->normalizer->normalize($entity) + [
       'provider' => $provider?->normalize($entity) ?? [],
     ];
@@ -113,6 +116,17 @@ final class GraphIndexer implements GraphIndexerInterface {
     // target, since that site assigns its own serial. `uuid` stays; it is
     // the cross-site identity and is stable by definition.
     unset($hashableFor['id']);
+    // Fold the outgoing references in. GraphNormalizer deliberately skips
+    // reference-like fields so the stored document does not duplicate the
+    // edge table, but the hash is computed from that same document and the
+    // planner compares nothing else. Without this, which entities a node
+    // points at is invisible to change detection: retagging a node,
+    // swapping its author or hero media, or adding, removing and
+    // reordering its paragraphs all left the hash untouched, so the
+    // planner said skip_identical and the reference was never written to
+    // the target. Layout escaped only because LayoutBuilderProvider
+    // overrides normalize() and emits its own payload.
+    $hashableFor['references'] = $this->referenceFingerprint($edges);
     $content_hash = $this->normalizer->hash($hashableFor);
     $revision_id = $this->revisionId($entity);
     $revision_key = $revision_id ?? '';
@@ -160,7 +174,7 @@ final class GraphIndexer implements GraphIndexerInterface {
     }
 
     $this->deleteEdges($entity->getEntityTypeId(), (string) $entity->uuid(), $revision_id, $langcode);
-    foreach ($provider?->discoverEdges($entity) ?? [] as $edge) {
+    foreach ($edges as $edge) {
       // Edges to config entities (user roles, vocabularies, view modes, etc.)
       // are not graph dependencies — they belong to config deployment, not
       // content packaging. Skipping them keeps the missing-dependency report
@@ -243,6 +257,42 @@ final class GraphIndexer implements GraphIndexerInterface {
       }
     }
     return $count;
+  }
+
+  /**
+   * Reduces discovered edges to the parts that mean the same on any site.
+   *
+   * Only the field the reference sits in, its position, and what it points
+   * at. Deliberately excluded are the edge row's `source_revision_id` and
+   * `target_id`, which are per-site serials: folding those in would make an
+   * imported entity's hash diverge from its source the moment the target
+   * assigned its own IDs, which is the divergence the rest of this method
+   * works to avoid.
+   *
+   * Sorted here rather than trusting the provider's order, because
+   * GraphNormalizer::hash() leaves lists in place and only sorts
+   * associative arrays, so an unstable order would produce an unstable
+   * hash.
+   *
+   * @param list<array<string, mixed>> $edges
+   *   Edge rows as returned by the provider.
+   *
+   * @return list<array<string, mixed>>
+   *   Portable reference rows in a deterministic order.
+   */
+  private function referenceFingerprint(array $edges): array {
+    $rows = [];
+    foreach ($edges as $edge) {
+      $rows[] = [
+        'field_name' => (string) ($edge['field_name'] ?? ''),
+        'field_type' => (string) ($edge['field_type'] ?? ''),
+        'delta' => (int) ($edge['delta'] ?? 0),
+        'target_entity_type' => (string) ($edge['target_entity_type'] ?? ''),
+        'target_uuid' => (string) ($edge['target_uuid'] ?? ''),
+      ];
+    }
+    usort($rows, static fn (array $a, array $b): int => array_values($a) <=> array_values($b));
+    return $rows;
   }
 
   /**

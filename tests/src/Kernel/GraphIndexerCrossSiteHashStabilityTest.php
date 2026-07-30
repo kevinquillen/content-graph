@@ -7,6 +7,7 @@ namespace Drupal\Tests\content_graph\Kernel;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
+use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -118,6 +119,77 @@ final class GraphIndexerCrossSiteHashStabilityTest extends KernelTestBase {
       $before,
       $this->indexAndReadHash($node),
       'A real content edit must move the hash.',
+    );
+  }
+
+  /**
+   * Repointing a reference must move the hash.
+   *
+   * GraphNormalizer skips reference-like fields so the document does not
+   * duplicate the edge table, and DefaultEntityProvider::normalize()
+   * returns nothing to fill the gap. Change detection compares only the
+   * hash, so without the reference fingerprint, retagging a node, swapping
+   * its author, or adding, removing and reordering its paragraphs all left
+   * the hash untouched and the planner reported skip_identical.
+   */
+  public function testChangingReferenceTargetMovesTheHash(): void {
+    $first = User::create(['name' => 'first author', 'status' => 1]);
+    $first->save();
+    $second = User::create(['name' => 'second author', 'status' => 1]);
+    $second->save();
+
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'reference node',
+      'status' => 1,
+      'uid' => $first->id(),
+    ]);
+    $node->save();
+
+    $before = $this->indexAndReadHash($node);
+
+    $node->set('uid', $second->id());
+    $node->save();
+
+    $this->assertNotSame(
+      $before,
+      $this->indexAndReadHash($node),
+      'Pointing a reference at a different entity must move the hash.',
+    );
+  }
+
+  /**
+   * The reference fingerprint must not reintroduce per-site identifiers.
+   *
+   * Edge rows also carry source_revision_id and target_id, both per-site
+   * serials. Folding either into the hash would undo the cross-site
+   * stability the rest of this class exists to protect, and a new revision
+   * would move the hash again exactly as it did before.
+   */
+  public function testReferenceFingerprintStaysCrossSiteStable(): void {
+    $author = User::create(['name' => 'stable author', 'status' => 1]);
+    $author->save();
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'stable reference node',
+      'status' => 1,
+      'uid' => $author->id(),
+    ]);
+    $node->save();
+
+    $before = $this->indexAndReadHash($node);
+
+    // A new revision changes source_revision_id on every edge row while
+    // the reference itself stays put.
+    $node->setNewRevision(TRUE);
+    $node->setRevisionLogMessage('Imported by content_graph');
+    $node->setChangedTime(time() + 3600);
+    $node->save();
+
+    $this->assertSame(
+      $before,
+      $this->indexAndReadHash($node),
+      'Edge revision IDs must not reach the hash.',
     );
   }
 
