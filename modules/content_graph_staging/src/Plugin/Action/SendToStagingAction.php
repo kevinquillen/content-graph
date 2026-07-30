@@ -41,10 +41,10 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
     array $configuration,
     string $plugin_id,
     mixed $plugin_definition,
-    private readonly StagingDispatcherInterface $dispatcher,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
-    private readonly AccountInterface $currentUser,
-    private readonly MessengerInterface $messengerService,
+    protected StagingDispatcherInterface $dispatcher,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected AccountInterface $currentUser,
+    protected MessengerInterface $messengerService,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
