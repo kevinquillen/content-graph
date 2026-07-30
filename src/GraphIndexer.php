@@ -105,6 +105,14 @@ final class GraphIndexer implements GraphIndexerInterface {
         array_flip($hashable),
       );
     }
+    // Drop the serial entity ID. The normalizer emits it alongside the
+    // fields, and the provider allowlist above only narrows `fields`, so
+    // without this the per-site auto-increment lands in the hash. Two
+    // sites holding the same content then disagree whenever the local IDs
+    // differ, which is guaranteed for anything an import created on the
+    // target, since that site assigns its own serial. `uuid` stays; it is
+    // the cross-site identity and is stable by definition.
+    unset($hashableFor['id']);
     $content_hash = $this->normalizer->hash($hashableFor);
     $revision_id = $this->revisionId($entity);
     $revision_key = $revision_id ?? '';
