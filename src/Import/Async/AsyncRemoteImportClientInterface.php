@@ -114,4 +114,35 @@ interface AsyncRemoteImportClientInterface {
     float $timeoutSeconds = 30.0,
   ): array;
 
+  /**
+   * Asks the remote which packaged asset digests it already holds.
+   *
+   * Asset bytes dominate package size, so omitting the ones the target
+   * already has is the largest available saving on a repeat push. Requires
+   * basic auth: the answer discloses whether specific bytes exist there.
+   *
+   * @param string $remoteBaseUrl
+   *   Base URL of the destination site.
+   * @param list<array<string, mixed>> $assetRows
+   *   The assets.json rows about to be packaged; only `uri` and `sha256`
+   *   are sent.
+   * @param string $username
+   *   Basic auth username.
+   * @param string $password
+   *   Basic auth password.
+   * @param float $timeoutSeconds
+   *   Request timeout.
+   *
+   * @return list<string>
+   *   The sha256 digests already present on the remote. An empty list is
+   *   always a safe answer: it just means nothing gets omitted.
+   */
+  public function probeAssets(
+    string $remoteBaseUrl,
+    array $assetRows,
+    string $username,
+    string $password,
+    float $timeoutSeconds = 30.0,
+  ): array;
+
 }

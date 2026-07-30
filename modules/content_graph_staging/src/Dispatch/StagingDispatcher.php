@@ -216,7 +216,9 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
   ): DispatchResult {
     $destinationId = (string) $destination->id();
     try {
-      $report = $this->builder->build($roots, $packagePath, $operatorUuid, []);
+      $report = $this->builder->build($roots, $packagePath, $operatorUuid, [
+        'asset_probe' => $this->assetProbeFor($destination, $password),
+      ]);
       $packageUuid = (string) ($report['package_uuid'] ?? '');
       $warnings = is_array($report['warnings'] ?? NULL) ? $report['warnings'] : [];
       $skipped = is_array($report['skipped'] ?? NULL) ? $report['skipped'] : [];
@@ -342,6 +344,46 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     );
     $tail = count($skipped) > 5 ? sprintf(' +%d more', count($skipped) - 5) : '';
     return implode(', ', $parts) . $tail;
+  }
+
+  /**
+   * Builds the asset-negotiation callback handed to the package builder.
+   *
+   * Asks the destination which asset digests it already holds so their
+   * bytes can be left out of the zip. Asset bytes are the bulk of a
+   * package, so this is the difference between shipping megabytes and
+   * kilobytes on a repeat push.
+   *
+   * A failure here is deliberately non-fatal. The builder swallows what
+   * this throws and omits nothing, which produces a larger package rather
+   * than a failed dispatch. An older destination without the probe
+   * endpoint therefore keeps working unchanged.
+   *
+   * @param \Drupal\content_graph_staging\Entity\StagingDestination $destination
+   *   The destination being dispatched to.
+   * @param string $password
+   *   The resolved basic auth password for that destination.
+   *
+   * @return callable(list<array<string, mixed>>): list<string>
+   *   Callable taking assets.json rows and returning digests to omit.
+   */
+  private function assetProbeFor(StagingDestination $destination, string $password): callable {
+    return function (array $rows) use ($destination, $password): array {
+      $known = $this->remoteClient->probeAssets(
+        $destination->getBaseUrl(),
+        $rows,
+        $destination->getAuthUsername(),
+        $password,
+      );
+      if ($known !== []) {
+        $this->logger->info('Destination %dest already holds %count of %total asset(s); omitting their bytes.', [
+          '%dest' => (string) $destination->id(),
+          '%count' => count($known),
+          '%total' => count($rows),
+        ]);
+      }
+      return $known;
+    };
   }
 
   /**

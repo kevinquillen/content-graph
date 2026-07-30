@@ -20,6 +20,22 @@ content_graph_remote.import_async:
     no_cache: TRUE
     _auth: [basic_auth, cookie]
 
+# Asset negotiation. The sender posts the assets.json rows it is about to
+# package and gets back the sha256 set this site already holds, so those
+# bytes can be left out of the zip. Same auth as every other write-side
+# endpoint: the answer reveals whether specific bytes exist here, so it is
+# gated on credentials and the import permission, never _access: TRUE.
+content_graph_remote.asset_probe:
+  path: '/content-graph/assets/probe'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\AssetProbeController::probe'
+  methods: [POST]
+  requirements:
+    _permission: 'apply content graph imports'
+  options:
+    no_cache: TRUE
+    _auth: [basic_auth, cookie]
+
 content_graph_remote.import_preview:
   path: '/content-graph/import-preview'
   defaults:

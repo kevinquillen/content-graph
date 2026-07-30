@@ -39,4 +39,26 @@ interface AssetApplierInterface {
     PackageReaderInterface $reader,
   ): AssetApplyResult;
 
+  /**
+   * Whether this site already holds the exact bytes for a packaged asset.
+   *
+   * This is the same content-addressed check apply() runs before it
+   * extracts anything, exposed so a sender can ask the target which asset
+   * bytes it already has and leave those out of the package. Asset bytes
+   * dominate package size, so omitting the ones already present is the
+   * difference between shipping megabytes and shipping kilobytes.
+   *
+   * @param string $uri
+   *   The target stream URI the asset would land at, as recorded in the
+   *   package's assets.json row.
+   * @param string $sha256
+   *   The expected SHA-256 of the bytes.
+   *
+   * @return bool
+   *   TRUE when the URI resolves to a readable file whose contents hash to
+   *   $sha256. FALSE for a missing file, an unreadable one, an unavailable
+   *   stream wrapper, or any hash mismatch.
+   */
+  public function holdsBytes(string $uri, string $sha256): bool;
+
 }

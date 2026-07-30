@@ -667,8 +667,28 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
       foreach ($assetResult['warnings'] as $warning) {
         $warnings[] = $warning;
       }
+      // Asset negotiation. When the caller supplies an `asset_probe`
+      // callable, ask it which sha256 digests the destination already holds
+      // and leave those bytes out. assets.json below still lists every row,
+      // so the target can resolve each File entity; only the bytes are
+      // omitted, and AssetApplier short-circuits on its own content check
+      // before it would ever read the missing package entry. checksums.json
+      // is composed at close() from what was actually written, so skipped
+      // entries drop out of it automatically.
+      $skipHashes = $this->negotiatedAssetHashes($assetResult['assets'], $options);
+      $omittedAssets = 0;
       foreach ($assetResult['assets'] as $asset) {
+        if (isset($skipHashes[$asset->sha256])) {
+          $omittedAssets++;
+          continue;
+        }
         $this->writer->writeAsset($asset);
+      }
+      if ($omittedAssets > 0) {
+        $warnings[] = sprintf(
+          '%d asset(s) already present on the destination were omitted from the package.',
+          $omittedAssets,
+        );
       }
       if ($assetResult['assets'] !== []) {
         $this->writer->writeAssetsManifest([
@@ -996,6 +1016,43 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
    */
   private function packagePath(string $entityType, string $uuid): string {
     return sprintf('entities/%s/%s.json', $entityType, $uuid);
+  }
+
+  /**
+   * Asks the caller's probe which asset digests the destination already has.
+   *
+   * The probe is optional and advisory. Anything it throws is swallowed and
+   * downgraded to "omit nothing", because failing to shrink a package is a
+   * missed optimization while failing to build one is an outage.
+   *
+   * @param list<\Drupal\content_graph\Package\Asset> $assets
+   *   The assets collected for this package.
+   * @param array<string, mixed> $options
+   *   Builder options. `asset_probe` may hold a callable taking the
+   *   assets.json rows and returning the sha256 digests to omit.
+   *
+   * @return array<string, true>
+   *   The digests to skip, as a set for O(1) lookup.
+   */
+  private function negotiatedAssetHashes(array $assets, array $options): array {
+    $probe = $options['asset_probe'] ?? NULL;
+    if ($assets === [] || !is_callable($probe)) {
+      return [];
+    }
+    $rows = array_map(static fn (Asset $a): array => $a->toManifestRow(), $assets);
+    try {
+      $known = $probe($rows);
+    }
+    catch (\Throwable) {
+      return [];
+    }
+    $skip = [];
+    foreach ((array) $known as $hash) {
+      if (is_string($hash) && $hash !== '') {
+        $skip[$hash] = TRUE;
+      }
+    }
+    return $skip;
   }
 
 }
