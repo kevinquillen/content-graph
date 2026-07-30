@@ -122,6 +122,45 @@ final class GraphIndexerCrossSiteHashStabilityTest extends KernelTestBase {
   }
 
   /**
+   * The serial entity ID must not contribute to the hash.
+   *
+   * The normalizer emits `id` next to `fields`, and the provider allowlist
+   * only narrows `fields`, so the per-site auto-increment reached the hash
+   * even after the field-level leaks were closed. Any entity an import
+   * created on the target holds a different serial there, so its hash could
+   * never match the source's.
+   */
+  public function testSerialIdDoesNotContributeToTheHash(): void {
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'serial id node',
+      'status' => 1,
+    ]);
+    $node->save();
+
+    // The normalizer emits the serial next to the fields, and the provider
+    // allowlist narrows only `fields`, which is why the indexer has to drop
+    // it explicitly rather than relying on that filter.
+    $normalized = $this->container->get('content_graph.normalizer')->normalize($node);
+    $this->assertArrayHasKey('id', $normalized, 'The normalizer still emits the serial id.');
+
+    $before = $this->indexAndReadHash($node);
+
+    // Two sites holding identical content under different serials is the
+    // real scenario, and it is guaranteed for anything an import created on
+    // the target. Mutating the ID in memory is the only way to reproduce it
+    // inside a single database. Not saved: the index row is keyed by UUID,
+    // so reindexing overwrites the same row.
+    $node->set('nid', (int) $node->id() + 1000);
+
+    $this->assertSame(
+      $before,
+      $this->indexAndReadHash($node),
+      'The per-site serial id must not affect the hash.',
+    );
+  }
+
+  /**
    * Site-local keys must be absent from the hashable field list.
    */
   public function testSiteLocalKeysAreNotHashable(): void {
