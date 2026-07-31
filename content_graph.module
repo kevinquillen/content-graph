@@ -18,19 +18,27 @@ use Drupal\Core\Entity\EntityInterface;
 /**
  * Implements hook_entity_insert().
  *
- * Queues a newly inserted entity for graph indexing.
+ * Indexes a newly inserted entity into the graph projection.
  */
 function content_graph_entity_insert(EntityInterface $entity): void {
-  \Drupal::service('content_graph.manager')->queueUpsert($entity);
+  \Drupal::service('content_graph.manager')->indexNow($entity);
 }
 
 /**
  * Implements hook_entity_update().
  *
- * Queues an updated entity for graph indexing.
+ * Indexes an updated entity into the graph projection.
+ *
+ * Inline rather than queued. The projection is what the planner compares
+ * to decide whether anything changed, so an index that lags its content
+ * makes a push report success while shipping nothing: the package carries
+ * the new values but advertises the stale hash, the destination agrees it
+ * matches, and the edit is silently skipped. Indexing a Layout Builder
+ * node and its six inline blocks measured 147 ms, which is noise against
+ * the save itself. Bulk callers can still defer via setDeferred().
  */
 function content_graph_entity_update(EntityInterface $entity): void {
-  \Drupal::service('content_graph.manager')->queueUpsert($entity);
+  \Drupal::service('content_graph.manager')->indexNow($entity);
 }
 
 /**

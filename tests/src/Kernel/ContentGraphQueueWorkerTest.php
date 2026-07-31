@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph\Kernel;
 
+use Drupal\content_graph\ContentGraphManagerInterface;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
@@ -54,6 +55,11 @@ final class ContentGraphQueueWorkerTest extends KernelTestBase {
    * Entity insert must enqueue an upsert that the worker can process.
    */
   public function testEntityInsertEnqueuesUpsertProcessedByWorker(): void {
+    // Saves index inline now, so the queue path is opt-in for the bulk
+    // callers that want it. Deferring is what this test is about: the
+    // worker still has to drain whatever those callers enqueue.
+    $this->container->get(ContentGraphManagerInterface::class)->setDeferred(TRUE);
+
     $author = User::create(['name' => 'queue author', 'status' => 1]);
     $author->save();
     $node = Node::create([
@@ -64,10 +70,12 @@ final class ContentGraphQueueWorkerTest extends KernelTestBase {
     ]);
     $node->save();
 
-    // The entity_insert hook should have queued items but not indexed yet.
+    // Deferred, so the hook queued the work instead of indexing it. Scoped
+    // to this node: setUp() saves config entities before deferral is on,
+    // and those index inline, so the table is not empty.
     $queue = $this->container->get('queue')->get('content_graph_index');
     $this->assertGreaterThan(0, $queue->numberOfItems());
-    $this->assertSame('0', $this->countRows('content_graph_entity'));
+    $this->assertSame(0, $this->rowsForNode($node), 'The node must not be indexed until the queue runs.');
 
     $this->processQueue();
 
@@ -109,10 +117,34 @@ final class ContentGraphQueueWorkerTest extends KernelTestBase {
    * The worker must swallow a bad payload without throwing.
    */
   public function testProcessItemIgnoresMalformedPayload(): void {
+    // A delta, not an absolute count: saves elsewhere in this class index
+    // inline, so the table is not guaranteed empty. What matters is that a
+    // bad payload neither throws nor writes.
+    $before = $this->countRows('content_graph_entity');
+
     $worker = $this->container->get('plugin.manager.queue_worker')->createInstance('content_graph_index');
     $worker->processItem(['op' => 'upsert']);
     $worker->processItem('not an array');
-    $this->assertSame('0', $this->countRows('content_graph_entity'));
+
+    $this->assertSame($before, $this->countRows('content_graph_entity'));
+  }
+
+  /**
+   * Counts index rows for one node.
+   *
+   * @param \Drupal\node\Entity\Node $node
+   *   The node to count rows for.
+   *
+   * @return int
+   *   The number of projection rows recorded for that node.
+   */
+  private function rowsForNode(Node $node): int {
+    return (int) $this->container->get('database')->select('content_graph_entity', 'e')
+      ->condition('entity_type', 'node')
+      ->condition('uuid', (string) $node->uuid())
+      ->countQuery()
+      ->execute()
+      ->fetchField();
   }
 
   /**
