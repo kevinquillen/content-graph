@@ -154,6 +154,8 @@ services:
       - '@file_system'
       - '@config.factory'
       - '@logger.factory'
+  # Class-name alias so the OOP hook class can be autowired.
+  Drupal\content_graph\Import\Async\AsyncImportRetentionService: '@content_graph.import.async.retention'
 
   content_graph.import.async.remote_client:
     class: Drupal\content_graph\Import\Async\AsyncRemoteImportClient
@@ -241,6 +243,7 @@ services:
       - '@plugin.manager.content_graph_provider'
       - '@file_system'
       - '@content_graph.sensitive_field_redactor'
+      - '@config.factory'
   Drupal\content_graph\GraphIndexerInterface: '@content_graph.indexer'
 
   content_graph.backfiller:
