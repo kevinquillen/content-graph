@@ -20,6 +20,17 @@ content_graph.admin_config:
     # arangodb, staging) still enforce their own permissions per card.
     _permission: 'view content graph+export content graph packages+apply content graph imports+administer content graph'
 
+# Which entity types and bundles participate in the graph. Gated on
+# administer content graph rather than the view/export permissions,
+# because narrowing this changes what every package can contain.
+content_graph.settings:
+  path: '/admin/config/content-graph/settings'
+  defaults:
+    _form: '\Drupal\content_graph\Form\ContentGraphSettingsForm'
+    _title: 'Graph settings'
+  requirements:
+    _permission: 'administer content graph'
+
 content_graph.preview:
   path: '/admin/content/content-graph'
   defaults:

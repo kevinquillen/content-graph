@@ -1,0 +1,13 @@
+# Which entity types and bundles take part in the graph.
+#
+# Stored as exclusions rather than an allowlist so the default is exactly
+# the historical behaviour: everything with a UUID is graphed. A site that
+# lists nothing here keeps the projection it already has, and an entity type
+# added by a future module is graphed without anyone editing config.
+#
+# Excluding a type stops it being indexed at all, which also removes it from
+# dependency closures, so it will no longer be carried along in packages.
+# That is the point for derived data like path_alias, and a mistake for
+# anything an editor authors.
+disabled_entity_types: {  }
+disabled_bundles: {  }

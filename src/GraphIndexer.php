@@ -13,6 +13,7 @@ use Drupal\Core\Entity\EntityPublishedInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Entity\RevisionableStorageInterface;
+use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\File\FileSystemInterface;
 
 /**
@@ -51,6 +52,8 @@ final class GraphIndexer implements GraphIndexerInterface {
    *   The file system service, used to resolve stream wrapper URIs.
    * @param \Drupal\content_graph\SensitiveFieldRedactor $redactor
    *   The sensitive field redactor.
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
+   *   Supplies the entity type and bundle exclusions that scope the graph.
    */
   public function __construct(
     private readonly GraphDatabaseInterface $database,
@@ -60,6 +63,7 @@ final class GraphIndexer implements GraphIndexerInterface {
     private readonly ContentGraphProviderManagerInterface $providerManager,
     private readonly FileSystemInterface $fileSystem,
     private readonly SensitiveFieldRedactor $redactor,
+    private readonly ConfigFactoryInterface $configFactory,
   ) {
   }
 
@@ -67,7 +71,45 @@ final class GraphIndexer implements GraphIndexerInterface {
    * {@inheritdoc}
    */
   public function supports(EntityInterface $entity): bool {
+    if ($this->isExcluded($entity)) {
+      return FALSE;
+    }
     return $this->provider($entity) !== NULL;
+  }
+
+  /**
+   * Whether the site has excluded this entity's type or bundle.
+   *
+   * Checked here rather than at each caller because every path into the
+   * projection funnels through supports(): the save hooks, the queue
+   * worker, the live indexer, and the rebuild command. One gate means a
+   * type cannot be excluded from editing yet still arrive via a backfill.
+   *
+   * Excluding a type removes it from dependency closures as well, so it
+   * stops being carried along inside other entities' packages. Correct for
+   * derived data such as path_alias, wrong for anything an editor authors,
+   * which is why nothing is excluded by default.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being considered.
+   *
+   * @return bool
+   *   TRUE when configuration excludes it from the graph.
+   */
+  private function isExcluded(EntityInterface $entity): bool {
+    $settings = $this->configFactory->get('content_graph.settings');
+    $entityTypeId = $entity->getEntityTypeId();
+
+    $types = $settings->get('disabled_entity_types') ?? [];
+    if (is_array($types) && in_array($entityTypeId, $types, TRUE)) {
+      return TRUE;
+    }
+
+    $bundles = $settings->get('disabled_bundles') ?? [];
+    if (!is_array($bundles) || !isset($bundles[$entityTypeId]) || !is_array($bundles[$entityTypeId])) {
+      return FALSE;
+    }
+    return in_array($entity->bundle(), $bundles[$entityTypeId], TRUE);
   }
 
   /**
