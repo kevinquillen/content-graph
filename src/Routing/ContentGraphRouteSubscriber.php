@@ -52,6 +52,10 @@ final class ContentGraphRouteSubscriber extends RouteSubscriberBase {
         [
           '_entity_access' => $entity_type_id . '.view',
           '_permission' => 'view content graph',
+          // Hides the tab for entity types and bundles the site has
+          // excluded from the graph, so it cannot describe a projection
+          // row that does not exist.
+          '_content_graph_graphed' => 'TRUE',
         ],
         [
           'parameters' => [
@@ -75,6 +79,10 @@ final class ContentGraphRouteSubscriber extends RouteSubscriberBase {
         [
           '_entity_access' => $entity_type_id . '.view',
           '_permission' => 'view content graph',
+          // Hides the tab for entity types and bundles the site has
+          // excluded from the graph, so it cannot describe a projection
+          // row that does not exist.
+          '_content_graph_graphed' => 'TRUE',
         ],
         [
           'parameters' => [
