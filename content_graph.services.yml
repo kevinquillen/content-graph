@@ -269,6 +269,13 @@ services:
       - '@content_graph.database'
   Drupal\content_graph\GraphTraversalInterface: '@content_graph.traversal'
 
+  content_graph.access.graphed_entity:
+    class: Drupal\content_graph\Access\GraphedEntityAccessCheck
+    arguments:
+      - '@content_graph.indexer'
+    tags:
+      - { name: access_check, applies_to: _content_graph_graphed }
+
   content_graph.manager:
     class: Drupal\content_graph\ContentGraphManager
     arguments:
