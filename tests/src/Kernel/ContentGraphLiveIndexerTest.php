@@ -105,7 +105,13 @@ final class ContentGraphLiveIndexerTest extends KernelTestBase {
     ]);
     $node->save();
 
-    // Sanity: queue worker has not been processed, so nothing is indexed yet.
+    // Saves index inline now, so each entity above already has a row of
+    // its own. Clear the projection so what follows measures the closure
+    // walk rather than the side effect of having saved each entity: the
+    // point of this test is that indexing the node reaches everything
+    // reachable from it, not that saving a media item indexes that media
+    // item.
+    $this->container->get('database')->truncate('content_graph_entity')->execute();
     $this->assertGraphRowCount('node', 0);
     $this->assertGraphRowCount('user', 0);
     $this->assertGraphRowCount('file', 0);

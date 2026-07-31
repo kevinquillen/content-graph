@@ -8,11 +8,17 @@ use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Queue\QueueFactory;
 use Drupal\Component\Datetime\TimeInterface;
+use Psr\Log\LoggerInterface;
 
 /**
  * Coordinates queueing, direct indexing, traversal, and export previews.
  */
-final readonly class ContentGraphManager implements ContentGraphManagerInterface {
+final class ContentGraphManager implements ContentGraphManagerInterface {
+
+  /**
+   * Whether hook-driven indexing is deferred to the queue.
+   */
+  private bool $deferred = FALSE;
 
   /**
    * Constructs a content graph manager.
@@ -27,6 +33,9 @@ final readonly class ContentGraphManager implements ContentGraphManagerInterface
    *   The entity type manager.
    * @param \Drupal\Component\Datetime\TimeInterface $time
    *   The time service.
+   * @param \Psr\Log\LoggerInterface $logger
+   *   Channel used to report an inline indexing failure that fell back to
+   *   the queue, since the entity's projection is stale until it drains.
    */
   public function __construct(
     private GraphIndexerInterface $indexer,
@@ -34,6 +43,7 @@ final readonly class ContentGraphManager implements ContentGraphManagerInterface
     private QueueFactory $queueFactory,
     private EntityTypeManagerInterface $entityTypeManager,
     private TimeInterface $time,
+    private LoggerInterface $logger,
   ) {
   }
 
@@ -45,6 +55,41 @@ final readonly class ContentGraphManager implements ContentGraphManagerInterface
       return;
     }
     $this->queueFactory->get('content_graph_index')->createItem($this->queueItem('upsert', $entity));
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function setDeferred(bool $deferred): void {
+    $this->deferred = $deferred;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function indexNow(EntityInterface $entity): void {
+    if (!$this->indexer->supports($entity)) {
+      return;
+    }
+    if ($this->deferred) {
+      $this->queueUpsert($entity);
+      return;
+    }
+    try {
+      $this->indexer->indexEntity($entity);
+    }
+    catch (\Throwable $e) {
+      // Never cost the editor their save. Queue it so the work is not
+      // lost and cron picks it up, and log loudly, because until it is
+      // picked up this entity's projection is stale and a push of it
+      // would report success while shipping nothing.
+      $this->logger->error('Inline graph indexing failed for @type:@uuid (@message); queued instead.', [
+        '@type' => $entity->getEntityTypeId(),
+        '@uuid' => (string) $entity->uuid(),
+        '@message' => $e->getMessage(),
+      ]);
+      $this->queueUpsert($entity);
+    }
   }
 
   /**

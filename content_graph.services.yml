@@ -274,6 +274,7 @@ services:
       - '@queue'
       - '@entity_type.manager'
       - '@datetime.time'
+      - '@logger.channel.content_graph'
 
   Drupal\content_graph\ContentGraphManagerInterface: '@content_graph.manager'
 
