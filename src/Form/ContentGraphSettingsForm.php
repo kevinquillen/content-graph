@@ -29,9 +29,13 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * dependency closures, so it is no longer carried inside their packages.
  * That is the intent for derived data and a mistake for authored content.
  *
- * Existing projection rows are left alone when a type is switched off.
- * Removing them is a `drush content-graph:rebuild` away and is destructive,
- * so it is not done silently from a settings save.
+ * Switching a type off stops it being indexed from that point on. Rows
+ * already written stay, and so do the edges pointing at them, so a closure
+ * can still walk into data that will never be refreshed again. Clearing
+ * them needs `drush content-graph:rebuild --truncate`, because a plain
+ * rebuild only clears the types it reindexes and therefore never touches an
+ * excluded one. That is destructive, so it is not done from a settings
+ * save.
  */
 final class ContentGraphSettingsForm extends ConfigFormBase {
 
@@ -160,7 +164,7 @@ final class ContentGraphSettingsForm extends ConfigFormBase {
       ->save();
 
     if ($disabledTypes !== [] || $disabledBundles !== []) {
-      $this->messenger()->addWarning($this->t('Rows already in the projection for anything you switched off are left in place. Run <code>drush content-graph:rebuild</code> to drop them.'));
+      $this->messenger()->addWarning($this->t('This stops those items being indexed from now on. Rows already in the projection stay, and so do the edges pointing at them, so a dependency closure can still walk into data that will never be refreshed again. A plain <code>drush content-graph:rebuild</code> will not remove them either, because it only clears the types it reindexes. Use <code>drush content-graph:rebuild --truncate</code> to rebuild from empty.'));
     }
 
     parent::submitForm($form, $form_state);
