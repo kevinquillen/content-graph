@@ -77,7 +77,7 @@ final readonly class GraphNormalizer {
       foreach ($entity->get($field_name) as $item) {
         $value = $item->getValue();
         unset($value['format'], $value['processed']);
-        $values[] = $value;
+        $values[] = $this->canonicalizeScalars($value);
       }
       $payload['fields'][$field_name] = [
         'type' => $type,
@@ -119,10 +119,55 @@ final readonly class GraphNormalizer {
   }
 
   /**
-   * Recursively sorts associative arrays by key.
+   * Renders scalars in one canonical form regardless of their PHP type.
+   *
+   * A field value's PHP type depends on how the entity reached memory, not
+   * on its content. An entity just saved still holds native types, so
+   * `status` is TRUE and `changed` is an int. The same entity loaded back
+   * from MySQL holds strings, so they are "1" and "1785440563". json_encode
+   * renders those differently, which means the same content hashed to two
+   * different values depending on whether it had been saved or loaded.
+   *
+   * That is fatal for a hash whose entire job is comparing content across
+   * two sites: the source hashed a freshly saved entity while the target
+   * hashed a loaded one, so identical content never matched, and every
+   * import was followed by a spurious conflict on the next push.
+   *
+   * The database representation is the canonical one, since it is what any
+   * site agrees on after a load: booleans as "1" and "0", numbers as their
+   * decimal strings. NULL is preserved, being distinct from "".
+   *
+   * @param mixed $value
+   *   A field item value, possibly nested.
+   *
+   * @return mixed
+   *   The value with every scalar leaf rendered canonically.
+   */
+  private function canonicalizeScalars(mixed $value): mixed {
+    if (is_array($value)) {
+      foreach ($value as $key => $child) {
+        $value[$key] = $this->canonicalizeScalars($child);
+      }
+      return $value;
+    }
+    if (is_bool($value)) {
+      return $value ? '1' : '0';
+    }
+    if (is_int($value) || is_float($value)) {
+      return (string) $value;
+    }
+    return $value;
+  }
+
+  /**
+   * Sorts associative arrays by key, recursively, leaving lists in order.
+   *
+   * Gives the payload a stable shape so two sites that built the same
+   * content in a different key order still hash alike. Lists keep their
+   * order because position is meaningful in field deltas.
    *
    * @param array $value
-   *   The array to sort in place.
+   *   The payload to sort in place.
    */
   private function sortRecursive(array &$value): void {
     foreach ($value as &$child) {
