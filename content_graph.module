@@ -2,65 +2,10 @@
 
 /**
  * @file
- * Entity lifecycle hooks for Content Graph.
+ * Content Graph module file.
  *
- * Procedural hooks are used (rather than the Drupal 11.1+ #[Hook] attribute
- * class) so the module remains installable on Drupal 10.2+. Each handler
- * simply queues an upsert or delete against the content graph manager; all
- * indexing work happens asynchronously in the content_graph_index queue
- * worker.
+ * Hook implementations live in \Drupal\content_graph\Hook\ContentGraphHooks
+ * using the #[Hook] attribute. Nothing procedural remains here.
  */
 
 declare(strict_types=1);
-
-use Drupal\Core\Entity\EntityInterface;
-
-/**
- * Implements hook_entity_insert().
- *
- * Indexes a newly inserted entity into the graph projection.
- */
-function content_graph_entity_insert(EntityInterface $entity): void {
-  \Drupal::service('content_graph.manager')->indexNow($entity);
-}
-
-/**
- * Implements hook_entity_update().
- *
- * Indexes an updated entity into the graph projection.
- *
- * Inline rather than queued. The projection is what the planner compares
- * to decide whether anything changed, so an index that lags its content
- * makes a push report success while shipping nothing: the package carries
- * the new values but advertises the stale hash, the destination agrees it
- * matches, and the edit is silently skipped. Indexing a Layout Builder
- * node and its six inline blocks measured 147 ms, which is noise against
- * the save itself. Bulk callers can still defer via setDeferred().
- */
-function content_graph_entity_update(EntityInterface $entity): void {
-  \Drupal::service('content_graph.manager')->indexNow($entity);
-}
-
-/**
- * Implements hook_entity_delete().
- *
- * Queues a deleted entity for graph cleanup.
- */
-function content_graph_entity_delete(EntityInterface $entity): void {
-  \Drupal::service('content_graph.manager')->queueDelete($entity);
-}
-
-/**
- * Implements hook_cron().
- *
- * Runs the async import retention pass: marks stuck-processing jobs
- * as failed (worker-crash recovery) and purges terminal jobs past the
- * configured retention window. Both deletions are best-effort against
- * the parked-zip filesystem; the DB is the source of truth.
- *
- * The work is delegated to AsyncImportRetentionService so it's unit-
- * testable independent of cron invocation.
- */
-function content_graph_cron(): void {
-  \Drupal::service('content_graph.import.async.retention')->run();
-}
