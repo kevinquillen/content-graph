@@ -69,6 +69,51 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
   }
 
   /**
+   * Collects the entity's URL aliases as portable rows.
+   *
+   * Aliases are carried as an attribute of the entity rather than as
+   * entities in their own right. A path_alias row points at the entity
+   * (`/node/6976`) rather than the reverse, so it never appears in the
+   * entity's dependency closure and would otherwise never be packaged. The
+   * result was a pushed node arriving with no pretty URL: /node/ID worked
+   * and the alias 404'd.
+   *
+   * The stored `path` is per-site, since it embeds the local entity ID, so
+   * only the alias text and language travel. The importer rebuilds the
+   * path from whatever ID the entity has on that site.
+   *
+   * @param \Drupal\Core\Entity\ContentEntityInterface $entity
+   *   The entity whose aliases to collect.
+   *
+   * @return list<array{alias: string, langcode: string}>
+   *   Alias rows, ordered for a stable payload.
+   */
+  private function aliases(ContentEntityInterface $entity): array {
+    if (!$this->entityTypeManager->hasDefinition('path_alias') || $entity->isNew()) {
+      return [];
+    }
+    try {
+      $internal = '/' . $entity->toUrl('canonical')->getInternalPath();
+    }
+    catch (\Throwable) {
+      // No canonical route, so there is nothing an alias could point at.
+      return [];
+    }
+
+    $rows = [];
+    $aliases = $this->entityTypeManager->getStorage('path_alias')
+      ->loadByProperties(['path' => $internal]);
+    foreach ($aliases as $alias) {
+      $rows[] = [
+        'alias' => (string) $alias->getAlias(),
+        'langcode' => (string) $alias->language()->getId(),
+      ];
+    }
+    usort($rows, static fn (array $a, array $b): int => [$a['langcode'], $a['alias']] <=> [$b['langcode'], $b['alias']]);
+    return $rows;
+  }
+
+  /**
    * {@inheritdoc}
    */
   public function serialize(ContentEntityInterface $entity): array {
@@ -89,6 +134,7 @@ final readonly class ContentEntitySerializer implements ContentEntitySerializerI
       'moderation_state' => $this->moderationState($entity),
       'created' => $this->timestamp($entity, 'created'),
       'changed' => $this->timestamp($entity, 'changed'),
+      'aliases' => $this->aliases($entity),
       'fields' => $fields,
       'translations' => $translations,
       'warnings' => $warnings,

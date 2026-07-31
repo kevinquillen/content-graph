@@ -9,6 +9,7 @@ use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Entity\RevisionLogInterface;
+use Drupal\Core\Language\LanguageInterface;
 
 /**
  * Default entity applier for promotion package imports.
@@ -173,6 +174,7 @@ final readonly class EntityApplier implements EntityApplierInterface {
       );
       return EntityApplierResult::success((string) $existingByUuid->id(), $warnings);
     }
+    $this->applyAliases($entity, $payload, $warnings);
     return EntityApplierResult::success((string) $entity->id(), $warnings);
   }
 
@@ -220,7 +222,76 @@ final readonly class EntityApplier implements EntityApplierInterface {
 
     $this->applyModerationState($existing, $payload);
     $existing->save();
+    $this->applyAliases($existing, $payload, $warnings);
     return EntityApplierResult::success((string) $existing->id(), $warnings);
+  }
+
+  /**
+   * Recreates the entity's URL aliases against its local ID.
+   *
+   * The packaged rows carry only the alias text and language, because a
+   * path_alias row's `path` embeds the source site's entity ID and would
+   * point at the wrong node here, or at nothing. The path is rebuilt from
+   * whatever ID this site assigned.
+   *
+   * Existing aliases for the same path and language are updated rather
+   * than duplicated, so re-importing does not accumulate rows. Aliases
+   * present here but absent from the package are left alone: the package
+   * describes what the source has, not what this site may not have.
+   *
+   * Never fatal. An alias is navigational, and losing one is not worth
+   * failing an import that has already written the content.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity that was just saved.
+   * @param array $payload
+   *   The packaged entity payload.
+   * @param array $warnings
+   *   Collected warnings, appended to in place.
+   */
+  private function applyAliases(EntityInterface $entity, array $payload, array &$warnings): void {
+    $rows = $payload['aliases'] ?? [];
+    if (!is_array($rows) || $rows === [] || !$this->entityTypeManager->hasDefinition('path_alias')) {
+      return;
+    }
+    try {
+      $internal = '/' . $entity->toUrl('canonical')->getInternalPath();
+    }
+    catch (\Throwable) {
+      return;
+    }
+
+    $storage = $this->entityTypeManager->getStorage('path_alias');
+    foreach ($rows as $row) {
+      if (!is_array($row) || ($row['alias'] ?? '') === '') {
+        continue;
+      }
+      $alias = (string) $row['alias'];
+      $langcode = (string) ($row['langcode'] ?? LanguageInterface::LANGCODE_NOT_SPECIFIED);
+      try {
+        $existing = $storage->loadByProperties([
+          'path' => $internal,
+          'langcode' => $langcode,
+        ]);
+        $record = $existing ? reset($existing) : $storage->create([
+          'path' => $internal,
+          'langcode' => $langcode,
+        ]);
+        if ($record->getAlias() === $alias) {
+          continue;
+        }
+        $record->setAlias($alias);
+        $record->save();
+      }
+      catch (\Throwable $e) {
+        $warnings[] = sprintf(
+          'Could not apply alias %s for %s: %s',
+          $alias,
+          $internal,
+          $e->getMessage(),
+        );
+      }
+    }
   }
 
   /**
