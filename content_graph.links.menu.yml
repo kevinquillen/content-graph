@@ -42,3 +42,11 @@ content_graph.inventory:
   route_name: content_graph.inventory
   parent: content_graph.admin_config
   weight: 23
+
+# Scope of the graph itself, so it sits first in the Configuration section.
+content_graph.settings:
+  title: 'Graph settings'
+  description: 'Choose which entity types and bundles are indexed into the graph.'
+  route_name: content_graph.settings
+  parent: content_graph.admin_config
+  weight: 0
