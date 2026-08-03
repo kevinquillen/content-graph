@@ -182,4 +182,73 @@ final class RichTextEmbedWalkerTest extends TestCase {
     $this->assertCount(1, $result);
   }
 
+  /**
+   * An `<img>` stamped by editor_file_reference is an embed.
+   *
+   * This is the regression the widening was for. Core's
+   * `editor_file_reference` filter adds the same attribute pair to plain
+   * `<img>` tags when a file is inserted through CKEditor rather than the
+   * media library. Keying on the tag name meant those files were missing
+   * from the closure, so a promotion package silently omitted images that
+   * were visible in the body.
+   */
+  public function testExtractsImgStampedByEditorFileReference(): void {
+    $html = '<p>Text</p><img src="/sites/default/files/inline-images/chart.png" data-entity-type="file" data-entity-uuid="ffff1111-2222-3333-4444-555555555555" alt="Chart" />';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('file', $result[0]['entity_type']);
+    $this->assertSame('ffff1111-2222-3333-4444-555555555555', $result[0]['uuid']);
+  }
+
+  /**
+   * An `<a>` linking to an uploaded file is an embed.
+   */
+  public function testExtractsAnchorStampedByEditorFileReference(): void {
+    $html = '<a href="/sites/default/files/report.pdf" data-entity-type="file" data-entity-uuid="dddd1111-2222-3333-4444-555555555555">Report</a>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('file', $result[0]['entity_type']);
+    $this->assertSame('dddd1111-2222-3333-4444-555555555555', $result[0]['uuid']);
+  }
+
+  /**
+   * Ordinary markup is still ignored now that any tag can match.
+   *
+   * Guards the widening against the obvious failure mode: an `<img>` with
+   * no entity attributes is not a dependency, and neither is the prose
+   * around an embed.
+   */
+  public function testOrdinaryMarkupIsNotTreatedAsAnEmbed(): void {
+    $html = '<p>Intro</p><img src="/themes/custom/atlas/logo.png" alt="Logo" /><a href="https://example.com">Link</a><br />';
+    $this->assertSame([], $this->walker->extractEmbeds($html));
+  }
+
+  /**
+   * Embeds are found across differing tag names and deduplicated by target.
+   *
+   * The same file referenced once as an `<img>` and once as an `<a>` is
+   * one dependency, not two.
+   */
+  public function testMixedTagNamesDeduplicateByTarget(): void {
+    $html = '<drupal-media data-entity-type="media" data-entity-uuid="aaaa1111-2222-3333-4444-555555555555"></drupal-media>'
+      . '<img src="/sites/default/files/inline-images/a.png" data-entity-type="file" data-entity-uuid="bbbb2222-2222-3333-4444-555555555555" />'
+      . '<a href="/sites/default/files/a.png" data-entity-type="file" data-entity-uuid="bbbb2222-2222-3333-4444-555555555555">Same file</a>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(2, $result);
+    $uuids = array_column($result, 'uuid');
+    $this->assertContains('aaaa1111-2222-3333-4444-555555555555', $uuids);
+    $this->assertContains('bbbb2222-2222-3333-4444-555555555555', $uuids);
+  }
+
+  /**
+   * A closing tag carrying no attributes never yields a phantom embed.
+   *
+   * Matching every tag rather than two named ones makes it worth pinning
+   * that `</a>` and friends cannot match.
+   */
+  public function testClosingTagsAreNotMatched(): void {
+    $html = '<a href="/x" data-entity-type="file" data-entity-uuid="cccc1111-2222-3333-4444-555555555555">Text</a>';
+    $this->assertCount(1, $this->walker->extractEmbeds($html));
+  }
+
 }
