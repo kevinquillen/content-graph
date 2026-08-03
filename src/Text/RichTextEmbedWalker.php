@@ -5,30 +5,42 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Text;
 
 /**
- * Regex-based walker for `<drupal-media>` and `<drupal-entity>` embeds.
+ * Regex-based walker for entity embeds in rich text.
  *
- * Embed tag shapes:
+ * An embed is any tag carrying BOTH `data-entity-type` and
+ * `data-entity-uuid`. The attribute pair is the contract, not the tag
+ * name:
  *
- *   <drupal-media
- *     data-entity-type="media"
- *     data-entity-uuid="abc-123-..."
- *     data-align="left">
- *   </drupal-media>
+ *   <drupal-media data-entity-type="media" data-entity-uuid="abc-123"
+ *     data-align="left"></drupal-media>
  *
- *   <drupal-entity
- *     data-entity-type="node"
- *     data-entity-uuid="abc-123-...">
+ *   <drupal-entity data-entity-type="node" data-entity-uuid="abc-123">
  *   </drupal-entity>
  *
- *   Self-closing variants <drupal-media .../> are also valid HTML.
+ *   <img src="/sites/default/files/inline-images/x.png"
+ *     data-entity-type="file" data-entity-uuid="abc-123" />
+ *
+ *   <a href="/sites/default/files/report.pdf"
+ *     data-entity-type="file" data-entity-uuid="abc-123">Report</a>
+ *
+ * Matching only `<drupal-media>` and `<drupal-entity>` was a real blind
+ * spot rather than a tidy scope limit. Core's `editor_file_reference`
+ * filter stamps the same attribute pair onto `<img>` and `<a>` whenever a
+ * file is inserted through CKEditor rather than the media library, and
+ * that filter is enabled in `full_html` on sites that use it. Those files
+ * were therefore absent from the closure, so a promotion package omitted
+ * images that were plainly visible in the body, and an orphan audit would
+ * have reported them as unreferenced.
+ *
+ * Self-closing variants are valid HTML and match the same way.
  *
  * Implementation choices:
  *
- * - **Regex, not DOMDocument.** The two tag names are stable, the
- *   attributes we care about are well-formed (Drupal's text filters
- *   produce them, not arbitrary editor input). Regex is faster
- *   and produces deterministic dedup. If we ever hit a case where
- *   regex misses a real embed, swap to DOMDocument.
+ * - **Regex, not DOMDocument.** The attributes we care about are
+ *   well-formed, being produced by Drupal's text filters rather than
+ *   arbitrary editor input. Regex is faster and produces deterministic
+ *   dedup. If we ever hit a case where regex misses a real embed, swap to
+ *   DOMDocument.
  * - **Attribute order doesn't matter.** Each tag's attributes are
  *   captured wholesale, then individual attributes extracted by
  *   independent regex sweeps so any attribute order works.
@@ -40,21 +52,28 @@ namespace Drupal\content_graph\Text;
 final readonly class RichTextEmbedWalker implements RichTextEmbedWalkerInterface {
 
   /**
-   * Matches the OPENING tag of an embed (self-closing or container).
+   * Matches the OPENING tag of any element (self-closing or container).
    *
-   * We only need the opening tag's attributes — the closing tag
-   * (`</drupal-media>`) doesn't carry any reference info. Matching
-   * just the opening tag is simpler and avoids PCRE quirks with
-   * backreferences inside lookaheads.
+   * We only need the opening tag's attributes. A closing tag
+   * (`</drupal-media>`) carries no reference info, and requiring a letter
+   * immediately after `<` excludes closing tags, comments and doctypes
+   * without any extra checks.
    *
    * Captures the tag name and the attribute block. Per-attribute
    * extraction runs over the attribute block in a second pass so
-   * attribute order is irrelevant.
-   *
-   * `\s` allows newlines / multiple spaces between attributes
-   * (Drupal's text filter pretty-prints sometimes).
+   * attribute order is irrelevant. The tag name capture is retained for
+   * debugging even though matching no longer keys on it.
    */
-  private const TAG_PATTERN = '/<(drupal-media|drupal-entity)\b([^>]*?)\/?>/is';
+  private const TAG_PATTERN = '/<([a-z][a-z0-9-]*)\b([^>]*?)\/?>/is';
+
+  /**
+   * Substring every embed must contain, used to skip work cheaply.
+   *
+   * Since the walker now considers every tag rather than two named ones,
+   * both the whole-string pre-filter and the per-tag skip below matter
+   * for keeping a long body cheap to scan.
+   */
+  private const EMBED_MARKER = 'data-entity-uuid';
 
   /**
    * Extracts a named attribute from an attribute block string.
@@ -69,8 +88,9 @@ final readonly class RichTextEmbedWalker implements RichTextEmbedWalkerInterface
    * {@inheritdoc}
    */
   public function extractEmbeds(string $html): array {
-    if ($html === '' || stripos($html, 'drupal-') === FALSE) {
-      // Cheap pre-filter — most rich text has no embeds at all.
+    if ($html === '' || stripos($html, self::EMBED_MARKER) === FALSE) {
+      // Cheap pre-filter, and an exact one: no tag can be an embed
+      // without this attribute, so most rich text exits here.
       return [];
     }
     $seen = [];
@@ -80,6 +100,11 @@ final readonly class RichTextEmbedWalker implements RichTextEmbedWalkerInterface
     }
     foreach ($matches as $match) {
       $attrs = $match[2] ?? '';
+      if (stripos($attrs, 'data-entity-') === FALSE) {
+        // Skips the ordinary markup surrounding an embed without paying
+        // for two attribute regexes per tag.
+        continue;
+      }
       $entityType = $this->extractAttribute($attrs, 'data-entity-type');
       $uuid = $this->extractAttribute($attrs, 'data-entity-uuid');
       if ($entityType === NULL || $uuid === NULL || $entityType === '' || $uuid === '') {
