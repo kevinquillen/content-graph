@@ -13,6 +13,7 @@ use ArangoDBClient\GraphHandler;
 use ArangoDBClient\ServerException;
 use ArangoDBClient\Statement;
 use Drupal\content_graph\GraphDatabaseInterface;
+use Drupal\Core\Language\LanguageManagerInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityRepositoryInterface;
 use Psr\Log\LoggerInterface;
@@ -49,7 +50,38 @@ class ArangoDbSync implements ArangoDbSyncInterface {
     private readonly EntityRepositoryInterface $entityRepository,
     private readonly EntityPayloadProviderInterface $payloadProvider,
     private readonly LoggerInterface $logger,
+    private readonly LanguageManagerInterface $languageManager,
   ) {
+  }
+
+  /**
+   * Picks the row whose scalars represent the entity, deterministically.
+   *
+   * The projection holds one row per language, while `_key` is
+   * "{entityType}:{uuid}" with no language in it, so the mirrored document
+   * is language-neutral. Taking the first row made its contents depend on
+   * row order, so a translated entity showed whichever language synced
+   * last. Prefers the site default language, then the lowest langcode so
+   * the result is stable even when the default is not translated.
+   *
+   * @param list<array<string, mixed>> $rows
+   *   Projection rows for one entity, one per language.
+   *
+   * @return array<string, mixed>|null
+   *   The representative row, or NULL when there are none.
+   */
+  private function representativeRow(array $rows): ?array {
+    if ($rows === []) {
+      return NULL;
+    }
+    $default = $this->languageManager->getDefaultLanguage()->getId();
+    foreach ($rows as $row) {
+      if ((string) ($row['langcode'] ?? '') === $default) {
+        return $row;
+      }
+    }
+    usort($rows, static fn (array $a, array $b): int => (string) ($a['langcode'] ?? '') <=> (string) ($b['langcode'] ?? ''));
+    return $rows[0];
   }
 
   /**
@@ -71,15 +103,25 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    */
   public function syncEntity(string $entityType, string $uuid): void {
     $this->ensureSchema();
-    $row = $this->graphDatabase->rows('content_graph_entity', [
+    $rows = $this->graphDatabase->rows('content_graph_entity', [
       'entity_type' => $entityType,
       'uuid' => $uuid,
-    ])[0] ?? NULL;
+    ]);
+    $row = $this->representativeRow($rows);
     if ($row === NULL) {
       // No SQL row, no mirror. ArangoDbSync never synthesizes documents.
       return;
     }
+    $langcodes = [];
+    foreach ($rows as $candidate) {
+      $code = (string) ($candidate['langcode'] ?? '');
+      if ($code !== '' && !in_array($code, $langcodes, TRUE)) {
+        $langcodes[] = $code;
+      }
+    }
+    sort($langcodes);
     $document = $this->buildEntityDocument($row);
+    $document['langcodes'] = $langcodes;
     $this->upsertDocument(self::COLLECTION_ENTITIES, $document['_key'], $document);
     $this->replaceOutgoingEdges($entityType, $uuid);
     if ($entityType === 'file') {
