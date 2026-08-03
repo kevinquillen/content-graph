@@ -23,4 +23,5 @@ services:
       - '@entity.repository'
       - '@content_graph_arangodb.payload_provider'
       - '@logger.channel.content_graph_arangodb'
+      - '@language_manager'
   Drupal\content_graph_arangodb\ArangoDbSyncInterface: '@content_graph_arangodb.sync'

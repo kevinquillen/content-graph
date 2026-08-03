@@ -7,6 +7,8 @@ namespace Drupal\Tests\content_graph_arangodb\Unit;
 use Drupal\Core\Entity\EntityInterface;
 use ArangoDBClient\Connection;
 use Drupal\content_graph\GraphDatabaseInterface;
+use Drupal\Core\Language\LanguageInterface;
+use Drupal\Core\Language\LanguageManagerInterface;
 use Drupal\content_graph_arangodb\ArangoDbSync;
 use Drupal\content_graph_arangodb\EntityPayloadProviderInterface;
 use Drupal\Core\Entity\EntityRepositoryInterface;
@@ -398,6 +400,32 @@ final class ArangoDbSyncTest extends TestCase {
    * Also short-circuits the schema readiness flag so ensureSchema is a
    * no-op in tests.
    */
+
+  /**
+   * Builds a language manager whose default language is English.
+   *
+   * The mirror picks the default-language projection row deterministically
+   * rather than whichever row came back first.
+   */
+  private function languageManager(): LanguageManagerInterface {
+    $language = $this->createMock(LanguageInterface::class);
+    $language->method('getId')->willReturn('en');
+    $manager = $this->createMock(LanguageManagerInterface::class);
+    $manager->method('getDefaultLanguage')->willReturn($language);
+    return $manager;
+  }
+
+  /**
+   * Builds an ArangoDbSync that captures AQL instead of executing it.
+   *
+   * @param \ArangoDBClient\Connection $client
+   *   Stub connection; never used, since execute() is overridden.
+   * @param \Psr\Log\LoggerInterface $logger
+   *   Stub logger.
+   *
+   * @return \Drupal\content_graph_arangodb\ArangoDbSync
+   *   A sync that records every statement in the test's array.
+   */
   private function buildSpyingSync(Connection $client, LoggerInterface $logger): ArangoDbSync {
     $statementsRef = &$this->statements;
     return new class(
@@ -406,6 +434,7 @@ final class ArangoDbSyncTest extends TestCase {
       $this->entityRepository,
       $this->payloadProvider,
       $logger,
+      $this->languageManager(),
       $statementsRef,
     ) extends ArangoDbSync {
       /**
@@ -419,9 +448,10 @@ final class ArangoDbSyncTest extends TestCase {
         EntityRepositoryInterface $c,
         EntityPayloadProviderInterface $d,
         LoggerInterface $e,
+        LanguageManagerInterface $f,
         array &$statementsRef,
       ) {
-        parent::__construct($a, $b, $c, $d, $e);
+        parent::__construct($a, $b, $c, $d, $e, $f);
         $this->capturedStatements = &$statementsRef;
         // Bypass real schema creation. The test isn't covering the
         // CollectionHandler / GraphHandler interactions (those are
