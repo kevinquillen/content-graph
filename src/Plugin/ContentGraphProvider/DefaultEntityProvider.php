@@ -12,9 +12,11 @@ use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Field\FieldDefinitionInterface;
+use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
 use Drupal\Core\Plugin\PluginBase;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -52,6 +54,11 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
    *   Classifies field types into their canonical reference shape. Optional
    *   for backward compatibility with out-of-tree subclasses; when NULL the
    *   provider falls back to a hardcoded field type list.
+   * @param \Drupal\Core\Path\PathValidatorInterface|null $pathValidator
+   *   Resolves the path in an `internal:` link URI to the route it names,
+   *   so a link stored as a path still yields an edge. Optional on the same
+   *   backward-compatibility grounds as the two above; when NULL only
+   *   `entity:` link URIs are followed.
    */
   public function __construct(
     array $configuration,
@@ -61,6 +68,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
     protected readonly ContentEntitySerializerInterface $packageSerializer,
     protected readonly ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
     protected readonly ?FieldTypeClassifier $fieldTypeClassifier = NULL,
+    protected readonly ?PathValidatorInterface $pathValidator = NULL,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -77,6 +85,7 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
       $container->get(ContentEntitySerializerInterface::class),
       $container->get(RichTextEmbedWalkerInterface::class),
       $container->get(FieldTypeClassifier::class),
+      $container->get('path.validator'),
     );
   }
 
@@ -387,8 +396,8 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
   /**
    * Builds edges for link fields whose URI points at an entity.
    *
-   * Link items with non-entity URIs (http://, mailto:, internal:) are ignored
-   * because they are not graph dependencies.
+   * Link items naming something outside the graph (http://, mailto:, tel:)
+   * are ignored because they are not dependencies.
    *
    * @param \Drupal\Core\Entity\ContentEntityInterface $entity
    *   The source entity.
@@ -411,22 +420,11 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
     $edges = [];
     foreach ($entity->get($field_name) as $delta => $item) {
       $uri = is_string($item->uri ?? NULL) ? $item->uri : '';
-      if (!str_starts_with($uri, 'entity:')) {
+      $resolved = $this->resolveLinkTarget($uri);
+      if ($resolved === NULL) {
         continue;
       }
-      $rest = substr($uri, strlen('entity:'));
-      $slash = strpos($rest, '/');
-      if ($slash === FALSE) {
-        continue;
-      }
-      $target_type = substr($rest, 0, $slash);
-      $target_id = strtok(substr($rest, $slash + 1), '?#');
-      if ($target_type === '' || $target_id === '' || $target_id === FALSE) {
-        continue;
-      }
-      if (!$this->entityTypeManager->hasDefinition($target_type)) {
-        continue;
-      }
+      [$target_type, $target_id] = $resolved;
       $target = $this->entityTypeManager->getStorage($target_type)->load($target_id);
       $edges[] = [
         'source_entity_type' => $entity->getEntityTypeId(),
@@ -445,6 +443,77 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
       ];
     }
     return $edges;
+  }
+
+  /**
+   * Resolves a link URI to the entity type and ID it targets.
+   *
+   * Two URI forms name a local entity unambiguously and both are treated
+   * as real dependencies.
+   *
+   * `entity:node/12` carries the type and ID directly, so it is parsed.
+   *
+   * `internal:/node/12` carries a path instead, which is why it was
+   * previously skipped. Parsing the path by hand would be wrong: the first
+   * segment is the entity type for `/node/12` and `/media/4` but not for
+   * `/taxonomy/term/5`, and it is not a type at all for an aliased path.
+   * Handing it to the router resolves all three correctly, including
+   * inbound path processing, so an alias resolves to the entity it names.
+   *
+   * A path the router cannot match, such as a link to a since-deleted
+   * node, yields no edge. That is deliberate: an unresolvable path is not
+   * a dependency anything can act on.
+   *
+   * Everything else (http, mailto, tel, route:, `<front>`) names something
+   * outside the graph and yields NULL.
+   *
+   * @param string $uri
+   *   The raw link field URI.
+   *
+   * @return array{0: string, 1: string}|null
+   *   The target entity type ID and raw entity ID, or NULL when the URI
+   *   does not name a resolvable local entity.
+   */
+  private function resolveLinkTarget(string $uri): ?array {
+    if (str_starts_with($uri, 'entity:')) {
+      $rest = substr($uri, strlen('entity:'));
+      $slash = strpos($rest, '/');
+      if ($slash === FALSE) {
+        return NULL;
+      }
+      $target_type = substr($rest, 0, $slash);
+      $target_id = strtok(substr($rest, $slash + 1), '?#');
+      if ($target_type === '' || $target_id === '' || $target_id === FALSE) {
+        return NULL;
+      }
+      return $this->entityTypeManager->hasDefinition($target_type)
+        ? [$target_type, $target_id]
+        : NULL;
+    }
+
+    if (!str_starts_with($uri, 'internal:') || $this->pathValidator === NULL) {
+      return NULL;
+    }
+    $path = substr($uri, strlen('internal:'));
+    if ($path === '' || $path === '/') {
+      return NULL;
+    }
+    $url = $this->pathValidator->getUrlIfValidWithoutAccessCheck($path);
+    if (!$url instanceof Url || !$url->isRouted()) {
+      return NULL;
+    }
+    // Entity routes name their upcast parameter after the entity type, so
+    // the first parameter matching a known type is the target. Routes with
+    // no entity parameter, `<front>` among them, fall through to NULL.
+    foreach ($url->getRouteParameters() as $name => $value) {
+      if (!is_scalar($value) || (string) $value === '') {
+        continue;
+      }
+      if ($this->entityTypeManager->hasDefinition($name)) {
+        return [$name, (string) $value];
+      }
+    }
+    return NULL;
   }
 
   /**
