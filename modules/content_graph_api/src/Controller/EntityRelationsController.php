@@ -6,10 +6,11 @@ namespace Drupal\content_graph_api\Controller;
 
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph_api\Access\GraphAccessWrapper;
+use Drupal\Core\Cache\CacheableJsonResponse;
+use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Session\AccountInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
-use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -21,6 +22,18 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * caller's view permission filters both entity rows and their edges,
  * and a `redacted_count` reports how many neighbors were dropped
  * without naming them.
+ *
+ * Unlike the closure endpoint this one is GET, so it is the only route
+ * here Dynamic Page Cache will actually store. That makes attaching
+ * correct cacheability load-bearing rather than merely tidy: a cacheable
+ * response carrying no contexts would be stored once and replayed to
+ * every subsequent caller regardless of what they are allowed to see. The
+ * metadata comes from the access decisions themselves, so the variation
+ * matches the filtering exactly.
+ *
+ * Field values are deliberately not offered here. This endpoint answers
+ * "what is next to this", and a caller wanting values has the closure
+ * endpoint's include_fields for that.
  */
 final class EntityRelationsController extends ControllerBase {
 
@@ -56,9 +69,11 @@ final class EntityRelationsController extends ControllerBase {
     }
     // Apply access on the root first; refuse to disclose neighbor
     // structure for entities the caller cannot see themselves.
+    $cacheability = new CacheableMetadata();
     $rootClosure = $this->access->filterClosure(
       ['entities' => [$entityRow], 'edges' => [], 'missing' => [], 'cycles' => []],
       $this->apiUser,
+      $cacheability,
     );
     if ($rootClosure['entities'] === []) {
       throw new NotFoundHttpException();
@@ -79,9 +94,10 @@ final class EntityRelationsController extends ControllerBase {
     $filtered = $this->access->filterClosure(
       ['entities' => $neighborEntities, 'edges' => array_merge($outgoing, $incoming), 'missing' => [], 'cycles' => []],
       $this->apiUser,
+      $cacheability,
     );
 
-    return new JsonResponse([
+    $response = new CacheableJsonResponse([
       'entity' => $rootClosure['entities'][0],
       'outgoing' => array_values(array_filter(
         $filtered['edges'],
@@ -93,6 +109,8 @@ final class EntityRelationsController extends ControllerBase {
       )),
       'redacted_count' => $filtered['redacted_count'],
     ]);
+    $response->addCacheableDependency($cacheability);
+    return $response;
   }
 
   /**
