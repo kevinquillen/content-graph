@@ -1,0 +1,7 @@
+name: 'Content Graph API test'
+type: module
+description: 'Denies a named field so field-level access filtering can be tested.'
+package: Testing
+core_version_requirement: ^11.2 || ^12
+dependencies:
+  - content_graph:content_graph_api

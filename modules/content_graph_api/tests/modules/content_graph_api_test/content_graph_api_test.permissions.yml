@@ -1,0 +1,3 @@
+view content graph secret fields:
+  title: 'View the test-only restricted fields'
+  restrict access: true

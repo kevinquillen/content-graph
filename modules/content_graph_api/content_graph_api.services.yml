@@ -3,3 +3,5 @@ services:
     class: Drupal\content_graph_api\Access\GraphAccessWrapper
     arguments:
       - '@entity_type.manager'
+      - '@content_graph.field_type_classifier'
+      - '@content_graph.sensitive_field_redactor'
