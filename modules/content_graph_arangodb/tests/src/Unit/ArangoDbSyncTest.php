@@ -165,6 +165,66 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
+   * A translated entity mirrors its default-language row, not row order.
+   *
+   * The SQL projection holds one row per language while the mirrored
+   * document is keyed on entity type and uuid with no language, so taking
+   * whichever row the database returned first made the mirrored label and
+   * contentHash depend on row order. The document stays language-neutral,
+   * but the row it is built from is now chosen deterministically.
+   */
+  public function testTranslatedEntityMirrorsTheDefaultLanguageRow(): void {
+    $this->stubRowsForLanguages([
+      ['langcode' => 'de', 'label' => 'Hallo', 'content_hash' => str_repeat('d', 64)],
+      ['langcode' => 'en', 'label' => 'Hello', 'content_hash' => str_repeat('e', 64)],
+    ]);
+
+    $this->sync->syncEntity('node', 'node-uuid');
+
+    $doc = $this->soleDocument();
+    $this->assertSame('Hello', $doc['label'], 'The default-language label must win.');
+    $this->assertSame(str_repeat('e', 64), $doc['contentHash']);
+    $this->assertSame(['de', 'en'], $doc['langcodes'], 'Every language present must be listed.');
+  }
+
+  /**
+   * Row order does not change the result.
+   *
+   * The same rows reversed must still mirror English, which is what pins
+   * the behaviour as deterministic rather than accidentally correct.
+   */
+  public function testDefaultLanguageWinsRegardlessOfRowOrder(): void {
+    $this->stubRowsForLanguages([
+      ['langcode' => 'en', 'label' => 'Hello', 'content_hash' => str_repeat('e', 64)],
+      ['langcode' => 'de', 'label' => 'Hallo', 'content_hash' => str_repeat('d', 64)],
+    ]);
+
+    $this->sync->syncEntity('node', 'node-uuid');
+
+    $this->assertSame('Hello', $this->soleDocument()['label']);
+  }
+
+  /**
+   * With no default-language row, the lowest langcode is chosen.
+   *
+   * An entity may exist only in translation. Falling back to a sorted
+   * pick keeps two sites agreeing on the same row instead of leaving the
+   * choice to the database.
+   */
+  public function testLowestLangcodeWinsWhenDefaultLanguageIsAbsent(): void {
+    $this->stubRowsForLanguages([
+      ['langcode' => 'fr', 'label' => 'Bonjour', 'content_hash' => str_repeat('f', 64)],
+      ['langcode' => 'de', 'label' => 'Hallo', 'content_hash' => str_repeat('d', 64)],
+    ]);
+
+    $this->sync->syncEntity('node', 'node-uuid');
+
+    $doc = $this->soleDocument();
+    $this->assertSame('Hallo', $doc['label'], 'de sorts below fr.');
+    $this->assertSame(['de', 'fr'], $doc['langcodes']);
+  }
+
+  /**
    * Edges with no target_uuid are skipped.
    *
    * Keeps the mirror free of phantom relationships pointing at nothing.
@@ -395,11 +455,45 @@ final class ArangoDbSyncTest extends TestCase {
   }
 
   /**
-   * Builds a sync subclass that captures every AQL statement executed.
+   * Stubs the projection to return one entity row per language.
    *
-   * Also short-circuits the schema readiness flag so ensureSchema is a
-   * no-op in tests.
+   * Each supplied row is completed with the fields every row carries, so
+   * a test only states the parts it is asserting on. No edges are
+   * returned, keeping the emitted statements to the single document.
+   *
+   * @param list<array<string, mixed>> $rows
+   *   Partial entity rows, each at minimum carrying a langcode.
    */
+  private function stubRowsForLanguages(array $rows): void {
+    $complete = array_map(static fn (array $row): array => $row + [
+      'entity_type' => 'node',
+      'uuid' => 'node-uuid',
+      'bundle' => 'article',
+      'drupal_id' => '42',
+      'deleted' => 0,
+    ], $rows);
+    $this->graphDatabase->method('rows')
+      ->willReturnCallback(static function (string $table) use ($complete): array {
+        return $table === 'content_graph_entity' ? $complete : [];
+      });
+    $this->entityRepository->method('loadEntityByUuid')->willReturn(NULL);
+    $this->payloadProvider->method('getFields')->willReturn([]);
+  }
+
+  /**
+   * Returns the single mirrored document, failing if there is not exactly one.
+   *
+   * @return array<string, mixed>
+   *   The document passed to the entity-collection UPSERT.
+   */
+  private function soleDocument(): array {
+    $upserts = array_values(array_filter(
+      $this->statements,
+      static fn (array $s): bool => ($s['params']['@collection'] ?? NULL) === ArangoDbSync::COLLECTION_ENTITIES,
+    ));
+    $this->assertCount(1, $upserts, 'Exactly one entity document was expected.');
+    return $upserts[0]['params']['doc'];
+  }
 
   /**
    * Builds a language manager whose default language is English.
