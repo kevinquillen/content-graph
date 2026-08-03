@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph_neo4j;
 
 use Drupal\content_graph\GraphDatabaseInterface;
+use Drupal\Core\Language\LanguageManagerInterface;
 use Laudis\Neo4j\Contracts\ClientInterface;
 use Psr\Log\LoggerInterface;
 
@@ -17,14 +18,32 @@ use Psr\Log\LoggerInterface;
  *
  * Cypher schema (the only "schema" this module owns in Neo4j):
  *
- *   (:Entity {entityType, uuid, drupalId?, bundle?, label?,
- *             langcode?, contentHash?, deleted})
+ *   (:Entity:<EntityType> {entityType, uuid, drupalId?, bundle?, label?,
+ *             langcode?, langcodes?, contentHash?, deleted})
  *   (:Entity)-[:REFERENCES {fieldName, edgeKind, delta,
  *                           sourceRevisionId?, targetRevisionId?}]->(:Entity)
  *   (:File   {uuid, uri?, sha256?, bytes?, mimeType?})
  *   (:Entity)-[:STORES]->(:File)
  *
  * Constraint: (entityType, uuid) unique on :Entity; uuid unique on :File.
+ *
+ * Every entity carries a second label derived from its type, so a node is
+ * both `:Entity` and `:Node`, `:Media`, `:TaxonomyTerm` and so on. Labels
+ * are Neo4j's type mechanism and what the planner and the Graph Data
+ * Science library both key on: GDS projects subgraphs by label, so a single
+ * `:Entity` label would make it impossible to project, say, only nodes and
+ * terms for a similarity or community run, which is most of the reason to
+ * mirror into Neo4j at all.
+ *
+ * `:Entity` is deliberately **language-neutral**: one node per
+ * (entityType, uuid), not per translation. The SQL projection stores one
+ * row per (entity_type, uuid, langcode), but the edge table has no target
+ * language, so relationships are language-neutral and per-language nodes
+ * could not be wired up coherently. The scalar properties therefore come
+ * from the site's default-language row when one exists, chosen
+ * deterministically rather than by whichever row happened to sync last,
+ * and `langcodes` lists every language present so a consumer can tell
+ * translations exist.
  */
 final class Neo4jSync implements Neo4jSyncInterface {
 
@@ -37,7 +56,59 @@ final class Neo4jSync implements Neo4jSyncInterface {
     private readonly ClientInterface $neo4j,
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly LoggerInterface $logger,
+    private readonly LanguageManagerInterface $languageManager,
   ) {
+  }
+
+  /**
+   * Picks the row whose scalars represent the entity, deterministically.
+   *
+   * The projection holds one row per language. Taking `$rows[0]` made the
+   * mirrored label and contentHash depend on row order, so a translated
+   * entity's node showed whichever language synced last. Prefers the
+   * site default language, then falls back to the lowest langcode so the
+   * result is stable even when the default is not translated.
+   *
+   * @param list<array<string, mixed>> $rows
+   *   Projection rows for one entity, one per language.
+   *
+   * @return array<string, mixed>|null
+   *   The representative row, or NULL when there are none.
+   */
+  private function representativeRow(array $rows): ?array {
+    if ($rows === []) {
+      return NULL;
+    }
+    $default = $this->languageManager->getDefaultLanguage()->getId();
+    foreach ($rows as $row) {
+      if ((string) ($row['langcode'] ?? '') === $default) {
+        return $row;
+      }
+    }
+    usort($rows, static fn (array $a, array $b): int => (string) ($a['langcode'] ?? '') <=> (string) ($b['langcode'] ?? ''));
+    return $rows[0];
+  }
+
+  /**
+   * Derives the type label for an entity type ID.
+   *
+   * Cypher cannot parameterise a label, so this is interpolated into the
+   * statement. Drupal entity type IDs are machine names, and anything not
+   * matching that shape is refused rather than escaped, so no caller-
+   * supplied string can reach the query.
+   *
+   * @param string $entityType
+   *   The entity type ID, for example `taxonomy_term`.
+   *
+   * @return string|null
+   *   A PascalCase label such as `TaxonomyTerm`, or NULL when the ID is
+   *   not a plain machine name.
+   */
+  private function typeLabel(string $entityType): ?string {
+    if (preg_match('/^[a-z][a-z0-9_]*$/', $entityType) !== 1) {
+      return NULL;
+    }
+    return str_replace('_', '', ucwords($entityType, '_'));
   }
 
   /**
@@ -67,14 +138,22 @@ final class Neo4jSync implements Neo4jSyncInterface {
       'entity_type' => $entityType,
       'uuid' => $uuid,
     ]);
-    $row = $rows[0] ?? NULL;
+    $row = $this->representativeRow($rows);
     if ($row === NULL) {
       // Entity isn't in the SQL projection (yet) — nothing to mirror.
       // Don't synthesize a Neo4j node from thin air; callers should
       // ensure the SQL row exists first via the live indexer.
       return;
     }
-    $this->upsertEntityNode($row);
+    $langcodes = [];
+    foreach ($rows as $candidate) {
+      $code = (string) ($candidate['langcode'] ?? '');
+      if ($code !== '' && !in_array($code, $langcodes, TRUE)) {
+        $langcodes[] = $code;
+      }
+    }
+    sort($langcodes);
+    $this->upsertEntityNode($row, $langcodes);
     $this->replaceOutgoingEdges($entityType, $uuid);
     if ($entityType === 'file') {
       $this->upsertFileAsset($uuid);
@@ -155,11 +234,18 @@ final class Neo4jSync implements Neo4jSyncInterface {
    *
    * @param array<string, mixed> $row
    *   A content_graph_entity row.
+   * @param list<string> $langcodes
+   *   Every language present for this entity, so a consumer can tell that
+   *   translations exist even though the node itself is language-neutral.
    */
-  private function upsertEntityNode(array $row): void {
+  private function upsertEntityNode(array $row, array $langcodes = []): void {
+    $label = $this->typeLabel((string) $row['entity_type']);
+    // MERGE stays on the constrained (entityType, uuid) pattern so the
+    // uniqueness index is used; the type label is added afterwards.
+    $setLabel = $label === NULL ? '' : 'n:' . $label . ', ';
     $this->neo4j->run(
       'MERGE (n:Entity {entityType: $entityType, uuid: $uuid}) '
-      . 'SET n += $props',
+      . 'SET ' . $setLabel . 'n += $props',
       [
         'entityType' => (string) $row['entity_type'],
         'uuid' => (string) $row['uuid'],
@@ -169,6 +255,7 @@ final class Neo4jSync implements Neo4jSyncInterface {
           'label' => $row['label'] ?? NULL,
           'langcode' => $row['langcode'] ?? NULL,
           'contentHash' => $row['content_hash'] ?? NULL,
+          'langcodes' => $langcodes,
           'deleted' => (bool) ($row['deleted'] ?? FALSE),
         ],
       ],
@@ -204,9 +291,14 @@ final class Neo4jSync implements Neo4jSyncInterface {
         // SQL projection still records them in `missing`.
         continue;
       }
+      $sourceLabel = $this->typeLabel((string) $edge['source_entity_type']);
+      $targetLabel = $this->typeLabel((string) $edge['target_entity_type']);
+      $labelSets = ($sourceLabel === NULL ? '' : 'SET src:' . $sourceLabel . ' ')
+        . ($targetLabel === NULL ? '' : 'SET tgt:' . $targetLabel . ' ');
       $this->neo4j->run(
         'MERGE (src:Entity {entityType: $sourceType, uuid: $sourceUuid}) '
         . 'MERGE (tgt:Entity {entityType: $targetType, uuid: $targetUuid}) '
+        . $labelSets
         . 'MERGE (src)-[r:REFERENCES {fieldName: $fieldName, delta: $delta}]->(tgt) '
         . 'SET r.edgeKind = $edgeKind, '
         . '    r.sourceRevisionId = $sourceRevisionId, '

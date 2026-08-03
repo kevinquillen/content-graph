@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Drupal\Tests\content_graph_neo4j\Unit;
 
 use Drupal\content_graph\GraphDatabaseInterface;
+use Drupal\Core\Language\LanguageInterface;
+use Drupal\Core\Language\LanguageManagerInterface;
 use Drupal\content_graph_neo4j\Neo4jSync;
 use Laudis\Neo4j\Contracts\ClientInterface;
 use Laudis\Neo4j\Databags\SummarizedResult;
@@ -63,11 +65,114 @@ final class Neo4jSyncTest extends TestCase {
       return self::emptyResult();
     });
     $this->graphDatabase = $this->createMock(GraphDatabaseInterface::class);
+    // The mirror picks the site default language's row deterministically
+    // rather than whichever row the projection returned first.
+    $language = $this->createMock(LanguageInterface::class);
+    $language->method('getId')->willReturn('en');
+    $languageManager = $this->createMock(LanguageManagerInterface::class);
+    $languageManager->method('getDefaultLanguage')->willReturn($language);
+
     $this->sync = new Neo4jSync(
       $this->client,
       $this->graphDatabase,
       $this->createMock(LoggerInterface::class),
+      $languageManager,
     );
+  }
+
+  /**
+   * The entity node carries a type label as well as :Entity.
+   *
+   * Labels are Neo4j's type mechanism, and the Graph Data Science library
+   * projects subgraphs by label. With everything under a single :Entity
+   * label there is no way to project only nodes and terms for a similarity
+   * or community run, which is most of the reason to mirror at all.
+   */
+  public function testEntityNodeGetsTypeLabel(): void {
+    $this->stubProjection('taxonomy_term', 'term-uuid', [
+      ['entity_type' => 'taxonomy_term', 'uuid' => 'term-uuid', 'langcode' => 'en', 'label' => 'Grade 12'],
+    ]);
+
+    $this->sync->syncEntity('taxonomy_term', 'term-uuid');
+
+    $merges = array_values(array_filter(
+      $this->runs,
+      static fn ($run) => str_contains($run['cypher'], 'MERGE (n:Entity'),
+    ));
+    $this->assertCount(1, $merges);
+    $this->assertStringContainsString(
+      'SET n:TaxonomyTerm,',
+      $merges[0]['cypher'],
+      'A snake_case entity type must become a PascalCase label.',
+    );
+  }
+
+  /**
+   * An entity type that is not a machine name contributes no label.
+   *
+   * Cypher cannot parameterise a label, so the label is interpolated into
+   * the statement. Anything not matching a machine name is refused rather
+   * than escaped, so nothing unexpected can reach the query.
+   */
+  public function testNonMachineNameEntityTypeGetsNoLabel(): void {
+    $this->stubProjection('bad type', 'x-uuid', [
+      ['entity_type' => 'bad type', 'uuid' => 'x-uuid', 'langcode' => 'en'],
+    ]);
+
+    $this->sync->syncEntity('bad type', 'x-uuid');
+
+    $merges = array_values(array_filter(
+      $this->runs,
+      static fn ($run) => str_contains($run['cypher'], 'MERGE (n:Entity'),
+    ));
+    $this->assertCount(1, $merges);
+    $this->assertStringNotContainsString('SET n:', $merges[0]['cypher']);
+    $this->assertStringContainsString('SET n += $props', $merges[0]['cypher']);
+  }
+
+  /**
+   * A translated entity mirrors its default-language row, deterministically.
+   *
+   * The projection holds one row per language and :Entity is
+   * language-neutral, so taking whichever row came back first made the
+   * mirrored label depend on row order.
+   */
+  public function testTranslatedEntityUsesTheDefaultLanguageRow(): void {
+    $this->stubProjection('node', 'node-uuid', [
+      ['entity_type' => 'node', 'uuid' => 'node-uuid', 'langcode' => 'fr', 'label' => 'Bonjour'],
+      ['entity_type' => 'node', 'uuid' => 'node-uuid', 'langcode' => 'en', 'label' => 'Hello'],
+    ]);
+
+    $this->sync->syncEntity('node', 'node-uuid');
+
+    $merges = array_values(array_filter(
+      $this->runs,
+      static fn ($run) => str_contains($run['cypher'], 'MERGE (n:Entity'),
+    ));
+    $this->assertSame('Hello', $merges[0]['params']['props']['label'], 'The en row wins, not row order.');
+    $this->assertSame(['en', 'fr'], $merges[0]['params']['props']['langcodes'], 'All languages are listed.');
+  }
+
+  /**
+   * Helper: stubs the projection to return fixed rows for one entity.
+   *
+   * @param string $entityType
+   *   Entity type to match.
+   * @param string $uuid
+   *   UUID to match.
+   * @param list<array<string, mixed>> $rows
+   *   Rows to return for content_graph_entity.
+   */
+  private function stubProjection(string $entityType, string $uuid, array $rows): void {
+    $this->graphDatabase->method('rows')
+      ->willReturnCallback(static function (string $table, array $conditions) use ($entityType, $uuid, $rows) {
+        if ($table === 'content_graph_entity'
+          && ($conditions['entity_type'] ?? '') === $entityType
+          && ($conditions['uuid'] ?? '') === $uuid) {
+          return $rows;
+        }
+        return [];
+      });
   }
 
   /**
