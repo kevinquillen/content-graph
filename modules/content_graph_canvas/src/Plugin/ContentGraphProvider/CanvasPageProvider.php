@@ -14,6 +14,7 @@ use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -80,6 +81,7 @@ final class CanvasPageProvider extends DefaultEntityProvider {
     private readonly LoggerChannelInterface $logger,
     ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
     ?FieldTypeClassifier $fieldTypeClassifier = NULL,
+    ?PathValidatorInterface $pathValidator = NULL,
   ) {
     parent::__construct(
       $configuration,
@@ -89,6 +91,7 @@ final class CanvasPageProvider extends DefaultEntityProvider {
       $packageSerializer,
       $richTextEmbedWalker,
       $fieldTypeClassifier,
+      $pathValidator,
     );
   }
 
@@ -106,6 +109,7 @@ final class CanvasPageProvider extends DefaultEntityProvider {
       $container->get('logger.factory')->get('content_graph_canvas'),
       $container->get(RichTextEmbedWalkerInterface::class),
       $container->get(FieldTypeClassifier::class),
+      $container->get('path.validator'),
     );
   }
 

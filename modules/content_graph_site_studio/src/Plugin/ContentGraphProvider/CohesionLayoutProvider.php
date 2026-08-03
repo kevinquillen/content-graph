@@ -14,6 +14,7 @@ use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
+use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -106,6 +107,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
     private readonly LoggerChannelInterface $logger,
     ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
     ?FieldTypeClassifier $fieldTypeClassifier = NULL,
+    ?PathValidatorInterface $pathValidator = NULL,
   ) {
     parent::__construct(
       $configuration,
@@ -115,6 +117,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
       $packageSerializer,
       $richTextEmbedWalker,
       $fieldTypeClassifier,
+      $pathValidator,
     );
   }
 
@@ -132,6 +135,7 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
       $container->get('logger.factory')->get('content_graph_site_studio'),
       $container->get(RichTextEmbedWalkerInterface::class),
       $container->get(FieldTypeClassifier::class),
+      $container->get('path.validator'),
     );
   }
 
