@@ -72,24 +72,49 @@ sharing one switch. Deletion policy gets its own config.
 This is the central hazard, and it is why deletion is harder than
 creation rather than merely more final.
 
-Drupal does not clean up references when an entity is deleted. Core's
-`taxonomy_term_delete` hook only clears `taxonomy_index`, a denormalized
-lookup table; entity reference field values keep a `target_id` pointing at
-an entity that no longer resolves. Formatters skip the missing target
-silently, so content loses a tag or a relation with no error raised
-anywhere. On the project this was written against there are 39,296 term
-references, so the blast radius of one wrong deletion is large and quiet.
+**Drupal has no referential integrity on entity references, for any
+entity type.** This is not a taxonomy quirk. Deleting a node, media item,
+file, user or block leaves every reference to it dangling exactly the
+same way: the field item keeps a `target_id` that no longer resolves, and
+the formatter skips it silently, so content loses a relation with no error
+raised anywhere.
 
-The asymmetry is what makes it dangerous. A source site deleting a term
+Core's `taxonomy_term_delete` only clears `taxonomy_index`, a
+denormalized lookup table. The modules that do implement `entity_delete`
+handle their own concerns and none of them touch incoming references:
+Layout Builder removes the inline blocks a deleted host *owned*,
+`editor` adjusts file usage, `workspaces` and `content_moderation` track
+their own state. Composite relationships cascade parent to child, which
+is the opposite direction and no help here.
+
+Measured on the reference project, incoming references by target type:
+
+| Target type | References | Distinct targets | Worst single | Average |
+| --- | --- | --- | --- | --- |
+| `node` | 43,018 | 91 | 1,702 | **473** |
+| `taxonomy_term` | 39,286 | 796 | 1,594 | 49 |
+| `file` | 10,512 | 5,257 | 4,641 | 2 |
+| `user` | 7,429 | 44 | 4,338 | 169 |
+| `media` | 3,642 | 2,240 | 77 | 2 |
+| `block_content` | 32 | 21 | 2 | 2 |
+
+Nodes are the most dangerous thing to delete, not terms. Their references
+concentrate on few targets, so an average node deletion strands roughly
+473 references and the worst strands 1,702. Terms average 49. Any
+per-entity-type intuition about "which deletions are risky" should come
+from this shape rather than from how numerous the entities are.
+
+The asymmetry is what makes it dangerous. A source site deleting anything
 can only see the references *its own* graph knows about. Production holds
 content the source has never had, and the source's projection of
 production is stale by definition. So:
 
-- Local deletes term X.
-- Local's graph shows three referencing nodes, all also being promoted.
+- Local deletes entity X.
+- Local's graph shows three referencing entities, all also being promoted.
   Every source-side check passes.
-- Production has four hundred referencing nodes the source never saw.
-- The deletion applies and four hundred nodes quietly lose the term.
+- Production has four hundred referrers the source never saw.
+- The deletion applies and four hundred pieces of content quietly lose
+  the reference.
 
 **Therefore the reference check must run on the target, at plan time, not
 on the source at package time.** The package carries a tombstone; the
@@ -150,6 +175,11 @@ separate opt-in.
 ## Log
 
 - 2026-08-04: branch opened. Existing primitives surveyed, above.
+- 2026-08-04: generalised the reference hazard beyond taxonomy after
+  being asked whether nodes and media have the same problem. They do, and
+  worse: Drupal has no referential integrity on entity references for any
+  type, and measured per-entity blast radius puts node at ~473 references
+  on average against taxonomy's 49. Table added above.
 - 2026-08-04: step 1 done. Config, enum, resolver, 7 unit tests, both
   gates flip-tested. Corrected the "direction matters" reasoning after
   working through why a term cannot simply be deleted upward: the real
