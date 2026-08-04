@@ -44,14 +44,44 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    */
   private bool $schemaReady = FALSE;
 
+
+  /**
+   * Whether the missing-configuration error has already been logged.
+   */
+  private bool $warnedUnconfigured = FALSE;
+
   public function __construct(
-    private readonly Connection $arango,
+    private readonly ?Connection $arango,
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly EntityRepositoryInterface $entityRepository,
     private readonly EntityPayloadProviderInterface $payloadProvider,
     private readonly LoggerInterface $logger,
     private readonly LanguageManagerInterface $languageManager,
   ) {
+  }
+
+  /**
+   * Whether the mirror can run, logging once when it cannot.
+   *
+   * The client is NULL when no connection is configured. That used to
+   * throw from the factory, which meant enabling this module without
+   * settings broke every request and Drush command, including ones with
+   * no interest in ArangoDB. Skipping here keeps the failure confined to
+   * the mirror while still reporting it, since silently doing nothing was
+   * the outcome the original exception existed to prevent.
+   *
+   * Logged once per instance rather than per entity, because the alternative
+   * is a watchdog entry for every save on a misconfigured site.
+   */
+  private function unavailable(): bool {
+    if ($this->arango !== NULL) {
+      return FALSE;
+    }
+    if (!$this->warnedUnconfigured) {
+      $this->warnedUnconfigured = TRUE;
+      $this->logger->error('ArangoDB mirror is enabled but not configured, so nothing is being mirrored. Set the connection details in settings.php.');
+    }
+    return TRUE;
   }
 
   /**
@@ -88,6 +118,9 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    * {@inheritdoc}
    */
   public function ensureSchema(): void {
+    if ($this->unavailable()) {
+      return;
+    }
     if ($this->schemaReady) {
       return;
     }
@@ -102,6 +135,9 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    * {@inheritdoc}
    */
   public function syncEntity(string $entityType, string $uuid): void {
+    if ($this->unavailable()) {
+      return;
+    }
     $this->ensureSchema();
     $rows = $this->graphDatabase->rows('content_graph_entity', [
       'entity_type' => $entityType,
@@ -133,6 +169,9 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    * {@inheritdoc}
    */
   public function deleteEntity(string $entityType, string $uuid): void {
+    if ($this->unavailable()) {
+      return;
+    }
     $this->ensureSchema();
     $entityKey = $this->key($entityType, $uuid);
     // Drop every edge pointing at or away from this entity, then the
@@ -160,6 +199,9 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    * {@inheritdoc}
    */
   public function bulkSync(array $entityTypes = [], ?callable $progress = NULL): array {
+    if ($this->unavailable()) {
+      return ['entities' => 0, 'edges' => 0, 'deleted' => 0];
+    }
     $this->ensureSchema();
     $conditions = ['deleted' => 0];
     if ($entityTypes !== []) {
@@ -197,6 +239,9 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    * {@inheritdoc}
    */
   public function purge(): void {
+    if ($this->unavailable()) {
+      return;
+    }
     $handler = new CollectionHandler($this->arango);
     $graphHandler = new GraphHandler($this->arango);
     // Drop the named graph first so collection drops don't fight

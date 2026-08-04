@@ -18,9 +18,29 @@ final class ArangoDbCommands extends DrushCommands {
 
   public function __construct(
     private readonly ArangoDbSyncInterface $sync,
-    private readonly Connection $client,
+    private readonly ?Connection $client,
   ) {
     parent::__construct();
+  }
+
+  /**
+   * Reports missing configuration instead of failing to construct.
+   *
+   * The client is NULL when no connection is configured. These commands
+   * are the one place a human is directly asking about ArangoDB, so
+   * saying so plainly beats an exception, and it keeps every other Drush
+   * command working on a site where the module is enabled but not yet
+   * pointed anywhere.
+   *
+   * @return bool
+   *   TRUE when there is no client, having already told the user.
+   */
+  private function notConfigured(): bool {
+    if ($this->client !== NULL) {
+      return FALSE;
+    }
+    $this->io()->error('ArangoDB is not configured. Set $settings["content_graph_arangodb"] in settings.php.');
+    return TRUE;
   }
 
   /**
@@ -28,6 +48,9 @@ final class ArangoDbCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'content-graph:arangodb-status', aliases: ['cga-st'])]
   public function status(): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     try {
       $smoke = (new Statement($this->client, [
         'query' => 'RETURN 1',
@@ -59,6 +82,9 @@ final class ArangoDbCommands extends DrushCommands {
   #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity types to reconcile. Default: all.')]
   #[CLI\Option(name: 'no-progress', description: 'Suppress the progress callback.')]
   public function bulkSync(array $options = ['entity-types' => '', 'no-progress' => FALSE]): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     $types = $this->parseEntityTypes((string) ($options['entity-types'] ?? ''));
     $showProgress = !((bool) ($options['no-progress'] ?? FALSE));
     $progress = $showProgress
@@ -81,6 +107,9 @@ final class ArangoDbCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'content-graph:arangodb-rebuild', aliases: ['cga-r'])]
   public function rebuild(): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     if (!$this->io()->confirm('This drops every cg_* collection in ArangoDB and re-syncs from SQL. Continue?', FALSE)) {
       $this->io()->writeln('Aborted.');
       return 1;
@@ -105,6 +134,9 @@ final class ArangoDbCommands extends DrushCommands {
   #[CLI\Command(name: 'content-graph:arangodb-query', aliases: ['cga-q'])]
   #[CLI\Argument(name: 'aql', description: 'AQL statement to run.')]
   public function query(string $aql): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     try {
       $statement = new Statement($this->client, [
         'query' => $aql,

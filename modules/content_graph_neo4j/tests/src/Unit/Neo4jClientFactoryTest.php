@@ -29,24 +29,31 @@ final class Neo4jClientFactoryTest extends TestCase {
   }
 
   /**
-   * Missing $settings block fails loudly at first use.
+   * Missing settings yield no client rather than an exception.
+   *
+   * This deliberately reverses the original contract. Throwing here put
+   * the failure at *container build*, because this is a factory service,
+   * so enabling the module without settings broke every request and every
+   * Drush command including ones that never touch Neo4j. `drush
+   * php:eval` could not run at all.
+   *
+   * The intent behind the exception, that misconfiguration must not
+   * silently do nothing, is preserved a layer up: the sync service logs an
+   * explicit error the first time it is asked to work without a client,
+   * and the Drush commands say so plainly. The condition stays loud
+   * without being fatal to unrelated code.
    */
-  public function testMissingSettingsThrows(): void {
-    new Settings([]);
-    $this->expectException(\RuntimeException::class);
-    $this->expectExceptionMessage('Neo4j connection not configured');
-    Neo4jClientFactory::fromSettings(new Settings([]));
+  public function testMissingSettingsYieldsNoClient(): void {
+    $this->assertNull(Neo4jClientFactory::fromSettings(new Settings([])));
   }
 
   /**
-   * Empty `uri` is treated as misconfiguration.
+   * An empty uri is treated the same as absent settings.
    */
-  public function testEmptyUriThrows(): void {
-    new Settings(['content_graph_neo4j' => ['uri' => '']]);
-    $this->expectException(\RuntimeException::class);
-    Neo4jClientFactory::fromSettings(
+  public function testEmptyUriYieldsNoClient(): void {
+    $this->assertNull(Neo4jClientFactory::fromSettings(
       new Settings(['content_graph_neo4j' => ['uri' => '']]),
-    );
+    ));
   }
 
   /**

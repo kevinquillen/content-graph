@@ -52,12 +52,42 @@ final class Neo4jSync implements Neo4jSyncInterface {
    */
   private bool $constraintsReady = FALSE;
 
+
+  /**
+   * Whether the missing-configuration error has already been logged.
+   */
+  private bool $warnedUnconfigured = FALSE;
+
   public function __construct(
-    private readonly ClientInterface $neo4j,
+    private readonly ?ClientInterface $neo4j,
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly LoggerInterface $logger,
     private readonly LanguageManagerInterface $languageManager,
   ) {
+  }
+
+  /**
+   * Whether the mirror can run, logging once when it cannot.
+   *
+   * The client is NULL when no connection is configured. That used to
+   * throw from the factory, which meant enabling this module without
+   * settings broke every request and Drush command, including ones with
+   * no interest in Neo4j. Skipping here keeps the failure confined to
+   * the mirror while still reporting it, since silently doing nothing was
+   * the outcome the original exception existed to prevent.
+   *
+   * Logged once per instance rather than per entity, because the alternative
+   * is a watchdog entry for every save on a misconfigured site.
+   */
+  private function unavailable(): bool {
+    if ($this->neo4j !== NULL) {
+      return FALSE;
+    }
+    if (!$this->warnedUnconfigured) {
+      $this->warnedUnconfigured = TRUE;
+      $this->logger->error('Neo4j mirror is enabled but not configured, so nothing is being mirrored. Set the connection details in settings.php.');
+    }
+    return TRUE;
   }
 
   /**
@@ -115,6 +145,9 @@ final class Neo4jSync implements Neo4jSyncInterface {
    * {@inheritdoc}
    */
   public function ensureConstraints(): void {
+    if ($this->unavailable()) {
+      return;
+    }
     if ($this->constraintsReady) {
       return;
     }
@@ -133,6 +166,9 @@ final class Neo4jSync implements Neo4jSyncInterface {
    * {@inheritdoc}
    */
   public function syncEntity(string $entityType, string $uuid): void {
+    if ($this->unavailable()) {
+      return;
+    }
     $this->ensureConstraints();
     $rows = $this->graphDatabase->rows('content_graph_entity', [
       'entity_type' => $entityType,
@@ -164,6 +200,9 @@ final class Neo4jSync implements Neo4jSyncInterface {
    * {@inheritdoc}
    */
   public function deleteEntity(string $entityType, string $uuid): void {
+    if ($this->unavailable()) {
+      return;
+    }
     $this->ensureConstraints();
     // DETACH DELETE drops the node AND every relationship touching it.
     $this->neo4j->run(
@@ -182,6 +221,9 @@ final class Neo4jSync implements Neo4jSyncInterface {
    * {@inheritdoc}
    */
   public function bulkSync(array $entityTypes = [], ?callable $progress = NULL): array {
+    if ($this->unavailable()) {
+      return ['entities' => 0, 'edges' => 0, 'deleted' => 0];
+    }
     $this->ensureConstraints();
     $conditions = ['deleted' => 0];
     if ($entityTypes !== []) {
@@ -222,6 +264,9 @@ final class Neo4jSync implements Neo4jSyncInterface {
    * {@inheritdoc}
    */
   public function purge(): void {
+    if ($this->unavailable()) {
+      return;
+    }
     // Scoped to labels this module owns. Other graphs in the same
     // Neo4j database are untouched.
     $this->neo4j->run('MATCH (n:Entity) DETACH DELETE n');
