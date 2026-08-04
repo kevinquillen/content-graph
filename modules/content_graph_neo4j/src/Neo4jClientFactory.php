@@ -30,19 +30,24 @@ use Laudis\Neo4j\Contracts\ClientInterface;
 final class Neo4jClientFactory {
 
   /**
-   * Builds a configured Neo4j client from $settings.
+   * Builds a Neo4j client, or NULL when no connection is configured.
    *
-   * Throws RuntimeException when the connection block is missing or
-   * incomplete so misconfiguration fails loudly at first use instead
-   * of silently no-op'ing every sync attempt.
+   * Returning NULL rather than throwing is deliberate, and a correction.
+   * Throwing here made the failure land at *container build* rather than
+   * at first use, because this is a factory service: enabling the module
+   * without settings took down every request and every Drush command,
+   * including ones that never touch Neo4j. `drush php:eval` could not run
+   * at all.
+   *
+   * The original intent, that misconfiguration should not silently
+   * no-op, is kept. Neo4jSync logs an explicit error the first time it is
+   * asked to do anything without a client, so the condition is still
+   * loud, just no longer fatal to unrelated code.
    */
-  public static function fromSettings(Settings $settings): ClientInterface {
+  public static function fromSettings(Settings $settings): ?ClientInterface {
     $config = $settings::get('content_graph_neo4j');
     if (!is_array($config) || empty($config['uri'])) {
-      throw new \RuntimeException(
-        'Neo4j connection not configured. Set $settings["content_graph_neo4j"] '
-        . 'in settings.php with at least a "uri" key (e.g. bolt://host:7687).'
-      );
+      return NULL;
     }
     $auth = Authenticate::basic(
       (string) ($config['username'] ?? ''),

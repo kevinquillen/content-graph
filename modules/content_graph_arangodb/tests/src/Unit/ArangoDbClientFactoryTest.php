@@ -29,24 +29,31 @@ final class ArangoDbClientFactoryTest extends TestCase {
   }
 
   /**
-   * Tests that unconfigured settings throw a RuntimeException.
+   * Missing settings yield no client rather than an exception.
+   *
+   * This deliberately reverses the original contract. Throwing here put
+   * the failure at *container build*, because this is a factory service,
+   * so enabling the module without settings broke every request and every
+   * Drush command including ones that never touch ArangoDB. `drush
+   * php:eval` could not run at all.
+   *
+   * The intent behind the exception, that misconfiguration must not
+   * silently do nothing, is preserved a layer up: the sync service logs an
+   * explicit error the first time it is asked to work without a client,
+   * and the Drush commands say so plainly. The condition stays loud
+   * without being fatal to unrelated code.
    */
-  public function testMissingSettingsThrows(): void {
-    new Settings([]);
-    $this->expectException(\RuntimeException::class);
-    $this->expectExceptionMessage('ArangoDB connection not configured');
-    ArangoDbClientFactory::fromSettings(new Settings([]));
+  public function testMissingSettingsYieldsNoClient(): void {
+    $this->assertNull(ArangoDbClientFactory::fromSettings(new Settings([])));
   }
 
   /**
-   * Tests that an empty endpoint throws a RuntimeException.
+   * An empty endpoint is treated the same as absent settings.
    */
-  public function testEmptyEndpointThrows(): void {
-    new Settings(['content_graph_arangodb' => ['endpoint' => '']]);
-    $this->expectException(\RuntimeException::class);
-    ArangoDbClientFactory::fromSettings(
+  public function testEmptyEndpointYieldsNoClient(): void {
+    $this->assertNull(ArangoDbClientFactory::fromSettings(
       new Settings(['content_graph_arangodb' => ['endpoint' => '']]),
-    );
+    ));
   }
 
   /**

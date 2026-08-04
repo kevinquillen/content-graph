@@ -16,9 +16,29 @@ final class Neo4jCommands extends DrushCommands {
 
   public function __construct(
     private readonly Neo4jSyncInterface $sync,
-    private readonly ClientInterface $client,
+    private readonly ?ClientInterface $client,
   ) {
     parent::__construct();
+  }
+
+  /**
+   * Reports missing configuration instead of failing to construct.
+   *
+   * The client is NULL when no connection is configured. These commands
+   * are the one place a human is directly asking about Neo4j, so
+   * saying so plainly beats an exception, and it keeps every other Drush
+   * command working on a site where the module is enabled but not yet
+   * pointed anywhere.
+   *
+   * @return bool
+   *   TRUE when there is no client, having already told the user.
+   */
+  private function notConfigured(): bool {
+    if ($this->client !== NULL) {
+      return FALSE;
+    }
+    $this->io()->error('Neo4j is not configured. Set $settings["content_graph_neo4j"] in settings.php.');
+    return TRUE;
   }
 
   /**
@@ -30,6 +50,9 @@ final class Neo4jCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'content-graph:neo4j-status', aliases: ['cgn-st'])]
   public function status(): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     try {
       $result = $this->client->run('RETURN 1 AS ok');
       $first = $result->first();
@@ -65,6 +88,9 @@ final class Neo4jCommands extends DrushCommands {
   #[CLI\Option(name: 'entity-types', description: 'Comma-separated entity types to reconcile. Default: all.')]
   #[CLI\Option(name: 'no-progress', description: 'Suppress the progress callback.')]
   public function bulkSync(array $options = ['entity-types' => '', 'no-progress' => FALSE]): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     $types = $this->parseEntityTypes((string) ($options['entity-types'] ?? ''));
     $showProgress = !((bool) ($options['no-progress'] ?? FALSE));
     $progress = $showProgress
@@ -91,6 +117,9 @@ final class Neo4jCommands extends DrushCommands {
    */
   #[CLI\Command(name: 'content-graph:neo4j-rebuild', aliases: ['cgn-r'])]
   public function rebuild(): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     if (!$this->io()->confirm('This drops every :Entity / :File node in Neo4j and re-syncs from SQL. Continue?', FALSE)) {
       $this->io()->writeln('Aborted.');
       return 1;
@@ -117,6 +146,9 @@ final class Neo4jCommands extends DrushCommands {
   #[CLI\Command(name: 'content-graph:neo4j-query', aliases: ['cgn-q'])]
   #[CLI\Argument(name: 'cypher', description: 'Cypher statement to run.')]
   public function query(string $cypher): int {
+    if ($this->notConfigured()) {
+      return self::EXIT_FAILURE;
+    }
     try {
       $result = $this->client->run($cypher);
     }
