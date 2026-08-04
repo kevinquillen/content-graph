@@ -266,6 +266,13 @@ final readonly class PackageValidator implements PackageValidatorInterface {
           );
         }
       }
+
+      // Step 7: the asset manifest itself. AssetApplier writes to the uri
+      // from this file rather than from any entity payload, so until now
+      // the single value deciding where bytes land was never validated.
+      foreach ($this->validateAssetsManifest($reader->getAssetsManifest()) as $problem) {
+        $errors[] = $problem;
+      }
     }
     catch (\JsonException $e) {
       $errors[] = sprintf('Entity payload JSON could not be decoded: %s', $e->getMessage());
@@ -322,8 +329,15 @@ final readonly class PackageValidator implements PackageValidatorInterface {
         // the target's URI under the 'uri' key. Link items also
         // use 'uri'. Cover all three.
         $candidate = NULL;
+        $storageUri = FALSE;
         if ($fieldName === 'uri' && isset($item['value']) && is_string($item['value'])) {
           $candidate = $item['value'];
+          // A File entity's `uri` names where its bytes live, so it must
+          // be a managed stream. The link-field rules below allow http,
+          // mailto and friends, which are right for a link and wrong
+          // here: a File row carrying `https://…` would validate and then
+          // produce an entity pointing at storage that does not exist.
+          $storageUri = ($payload['entity_type'] ?? NULL) === 'file';
         }
         elseif (isset($item['uri']) && is_string($item['uri'])) {
           $candidate = $item['uri'];
@@ -331,7 +345,8 @@ final readonly class PackageValidator implements PackageValidatorInterface {
         if ($candidate === NULL) {
           continue;
         }
-        if (!$this->isSafeUri($candidate)) {
+        $ok = $storageUri ? $this->isSafeStorageUri($candidate) : $this->isSafeUri($candidate);
+        if (!$ok) {
           $unsafe[] = $candidate;
         }
       }
@@ -340,12 +355,102 @@ final readonly class PackageValidator implements PackageValidatorInterface {
   }
 
   /**
+   * Checks a uri that names where bytes are stored.
+   *
+   * Stricter than isSafeUri(), which is permissive about http, mailto and
+   * internal because link fields legitimately hold those. A File entity's
+   * uri and an assets.json destination both name storage, so only the
+   * managed stream wrappers are acceptable.
+   *
+   * @param string $uri
+   *   The uri to check.
+   *
+   * @return bool
+   *   TRUE when it names a location inside managed asset storage.
+   */
+  private function isSafeStorageUri(string $uri): bool {
+    if ($uri === '' || strpos($uri, "\0") !== FALSE) {
+      return FALSE;
+    }
+    if (strpos($uri, '/..') !== FALSE || str_contains($uri, '\\..')) {
+      return FALSE;
+    }
+    foreach (self::SAFE_URI_SCHEMES as $scheme) {
+      if (str_starts_with($uri, $scheme)) {
+        // Reject a bare scheme with no target, which resolves to the
+        // wrapper root rather than to a file.
+        return strlen($uri) > strlen($scheme);
+      }
+    }
+    return FALSE;
+  }
+
+  /**
+   * Validates the rows in assets.json.
+   *
+   * These were not checked at all. Validation walked entity payloads,
+   * but AssetApplier writes to the uri from *this* manifest, so the one
+   * value that decides where bytes land was the one value never
+   * inspected. The applier refuses a bad destination at write time, so
+   * this is defence in depth rather than the only guard, but a malformed
+   * or tampered manifest should be rejected when the package is
+   * validated rather than surfacing partway through an apply.
+   *
+   * @param array|null $manifest
+   *   The decoded assets.json, or NULL when the package carries none.
+   *
+   * @return list<string>
+   *   Human-readable problems, empty when the manifest is acceptable.
+   */
+  private function validateAssetsManifest(?array $manifest): array {
+    if ($manifest === NULL) {
+      return [];
+    }
+    $rows = $manifest['assets'] ?? NULL;
+    if (!is_array($rows)) {
+      return ['assets.json is present but its "assets" key is missing or not a list.'];
+    }
+    $errors = [];
+    foreach ($rows as $index => $row) {
+      if (!is_array($row)) {
+        $errors[] = sprintf('assets.json row %s is not an object.', (string) $index);
+        continue;
+      }
+      $uri = $row['uri'] ?? NULL;
+      if (!is_string($uri) || !$this->isSafeStorageUri($uri)) {
+        $errors[] = sprintf(
+          'assets.json row %s has an unsafe or missing destination uri.',
+          (string) $index,
+        );
+      }
+      $sha = $row['sha256'] ?? NULL;
+      if (!is_string($sha) || preg_match('/^[a-f0-9]{64}$/', $sha) !== 1) {
+        $errors[] = sprintf(
+          'assets.json row %s has a missing or malformed sha256.',
+          (string) $index,
+        );
+      }
+      $uuid = $row['file_uuid'] ?? NULL;
+      if (!is_string($uuid) || $uuid === '') {
+        $errors[] = sprintf('assets.json row %s has no file_uuid.', (string) $index);
+      }
+    }
+    return $errors;
+  }
+
+  /**
    * Checks that a URI uses an allow-listed scheme without traversal.
    *
    * Permissive on entity: URIs (the serializer's portable link format)
-   * and on http(s):// URLs (Drupal link fields' normal payloads).
-   * Restrictive on file system URIs — only the three stream wrappers
-   * that map to managed Drupal asset storage are allowed.
+   * and on http(s):// URLs (Drupal link fields' normal payloads), because
+   * link fields legitimately carry them. For a uri naming storage rather
+   * than a link, isSafeStorageUri() applies instead.
+   *
+   * @param string $uri
+   *   The uri to check.
+   *
+   * @return bool
+   *   TRUE when the scheme is allow-listed and the uri has no traversal.
    */
   private function isSafeUri(string $uri): bool {
     if ($uri === '' || strpos($uri, "\0") !== FALSE) {

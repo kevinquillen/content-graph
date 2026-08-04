@@ -127,9 +127,18 @@ final readonly class ImportApplier implements ImportApplierInterface {
 
           // File entities ship bytes alongside their row. Land the bytes
           // first so the File entity's uri references existing content on
-          // save. Asset failure is not fatal to the entity apply — Drupal
-          // tolerates File rows pointing at missing bytes — but the
-          // operator needs to know.
+          // save.
+          //
+          // Failure is fatal when the package actually carries an asset
+          // row for this file. It used to be a warning, on the reasoning
+          // that Drupal tolerates a File row pointing at missing bytes.
+          // It does, but the result was an import that reported success
+          // while producing a File entity whose bytes never landed, which
+          // is a broken reference presented as a completed promotion.
+          //
+          // When there is no asset row the failure stays a warning: the
+          // package never claimed to carry those bytes, which is the
+          // ordinary case for a file the target already holds.
           if ($item->entityType === 'file' && in_array($item->status, [
             PlanItemStatus::Create,
             PlanItemStatus::CreateRevision,
@@ -137,6 +146,24 @@ final readonly class ImportApplier implements ImportApplierInterface {
             $assetResult = $this->assetApplier->apply($item->uuid, $assetsManifest, $this->reader);
             if (!$assetResult->success) {
               $warnings[] = sprintf('[file:%s] asset transfer failed: %s', $item->uuid, $assetResult->errorMessage ?? 'unknown');
+              if ($this->packageCarriesAsset($item->uuid, $assetsManifest)) {
+                $results[] = new ApplyItemResult(
+                  entityType: $item->entityType,
+                  uuid: $item->uuid,
+                  status: $item->status,
+                  success: FALSE,
+                  errorMessage: sprintf(
+                    'Asset transfer failed: %s',
+                    $assetResult->errorMessage ?? 'unknown',
+                  ),
+                );
+                $this->emitProgress($progress, $processed, $total, $item);
+                $abortReason = sprintf(
+                  'Apply aborted on file:%s — its packaged bytes could not be landed.',
+                  $item->uuid,
+                );
+                break;
+              }
             }
             elseif ($assetResult->bytesWritten && $assetResult->targetUri !== NULL) {
               $newlyWrittenAssetPaths[] = $assetResult->targetUri;
@@ -227,6 +254,31 @@ final readonly class ImportApplier implements ImportApplierInterface {
     } finally {
       $this->reader->close();
     }
+  }
+
+  /**
+   * Whether the package claims to carry bytes for this file.
+   *
+   * Distinguishes "the transfer failed" from "there was nothing to
+   * transfer". Only the former is fatal: a package with no row for a file
+   * never promised its bytes, which is normal for content the target
+   * already holds.
+   *
+   * @param string $fileUuid
+   *   The File entity uuid.
+   * @param array|null $assetsManifest
+   *   The decoded assets.json, or NULL when the package carries none.
+   *
+   * @return bool
+   *   TRUE when a row exists for this uuid.
+   */
+  private function packageCarriesAsset(string $fileUuid, ?array $assetsManifest): bool {
+    foreach ($assetsManifest['assets'] ?? [] as $row) {
+      if (is_array($row) && ($row['file_uuid'] ?? NULL) === $fileUuid) {
+        return TRUE;
+      }
+    }
+    return FALSE;
   }
 
   /**
