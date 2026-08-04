@@ -201,6 +201,7 @@ services:
       - '@content_graph.import.log'
       - '@datetime.time'
       - '@database'
+      - '@file_system'
   Drupal\content_graph\Import\ImportApplierInterface: '@content_graph.import.applier'
 
   content_graph.import.planner:
