@@ -138,6 +138,50 @@ final class PackageValidatorTest extends KernelTestBase {
   }
 
   /**
+   * A tampered assets.json destination fails through validate() itself.
+   *
+   * The rule is unit-tested directly, but that reaches the private helper
+   * by reflection and so proves only that the rule works, not that
+   * validate() ever calls it. Deleting the call would leave every unit
+   * test green. This pins the whole call path: package in, error out.
+   */
+  public function testTamperedAssetManifestUriIsRejectedByValidate(): void {
+    $path = $this->buildPackage();
+    try {
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($path) === TRUE);
+      $zip->addFromString('assets.json', json_encode([
+        'assets' => [[
+          'file_uuid' => 'aaaaaaaa-1111-4222-8333-444444444444',
+          // The destination the applier would write to.
+          'uri' => '/var/www/html/docroot/index.php',
+          'sha256' => str_repeat('a', 64),
+        ],
+        ],
+      ]));
+      $zip->close();
+
+      $reader = $this->container->get(PackageReaderInterface::class);
+      $reader->open($path);
+      try {
+        $result = $this->container->get(PackageValidatorInterface::class)->validate($reader);
+
+        $this->assertFalse($result['valid'], 'A package naming an unsafe asset destination is not valid.');
+        $this->assertNotEmpty(array_filter(
+          $result['errors'],
+          static fn (string $e): bool => str_contains($e, 'unsafe or missing destination uri'),
+        ), 'Errors were: ' . implode(' | ', $result['errors']));
+      } finally {
+        $reader->close();
+      }
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
    * An entity payload missing required fields is flagged.
    */
   public function testEntityPayloadMissingFieldFails(): void {
