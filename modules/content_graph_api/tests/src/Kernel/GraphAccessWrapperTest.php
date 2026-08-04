@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_api\Kernel;
 
+use Drupal\content_graph\SensitiveFieldRedactor;
 use Drupal\content_graph_api\Access\GraphAccessWrapper;
 use Drupal\content_graph_api_test\Hook\TestFieldAccessHooks;
 use Drupal\Core\Cache\CacheableMetadata;
@@ -78,10 +79,12 @@ final class GraphAccessWrapperTest extends KernelTestBase {
     $this->installEntitySchema('node');
     $this->installSchema('node', ['node_access']);
     $this->installConfig(['field', 'filter', 'node', 'system']);
+
     NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
 
     $this->createField('field_open', 'string');
     $this->createField(TestFieldAccessHooks::SECRET_FIELD, 'string');
+    $this->createField(TestFieldAccessHooks::OWNER_ONLY_FIELD, 'string');
     $this->createField(TestFieldAccessHooks::SECRET_REFERENCE_FIELD, 'entity_reference');
 
     // User 1 is created first so it never accidentally satisfies a test.
@@ -96,6 +99,7 @@ final class GraphAccessWrapperTest extends KernelTestBase {
       'status' => 1,
       'field_open' => 'public value',
       TestFieldAccessHooks::SECRET_FIELD => 'classified value',
+      TestFieldAccessHooks::OWNER_ONLY_FIELD => 'owner only value',
       TestFieldAccessHooks::SECRET_REFERENCE_FIELD => ['target_id' => $this->secretTarget->id()],
     ]);
     $this->node->save();
@@ -144,11 +148,11 @@ final class GraphAccessWrapperTest extends KernelTestBase {
    * The count matters: without it a consumer cannot distinguish a field
    * that is empty from one it is not allowed to see.
    *
-   * Two fields are withheld, not one. `revision_log` is restricted by
-   * core's own NodeAccessControlHandler for a caller without the revision
-   * permissions, and it being caught here is the useful part of this
-   * assertion: the filtering honours whatever Drupal says rather than only
-   * the denial this test installs.
+   * Three fields are withheld from a plain reader: the permission-gated
+   * one, the owner-gated one, and `revision_log`. That last is restricted
+   * by core's own NodeAccessControlHandler, and it being caught here is
+   * the useful part: the filtering honours whatever Drupal says rather
+   * than only the denials this test installs.
    */
   public function testInaccessibleFieldIsWithheldAndCounted(): void {
     $result = $this->wrapper->filterClosure(
@@ -161,9 +165,156 @@ final class GraphAccessWrapperTest extends KernelTestBase {
     $row = $result['entities'][0];
     $this->assertArrayHasKey('field_open', $row['fields'], 'Unrestricted fields are unaffected.');
     $this->assertArrayNotHasKey(TestFieldAccessHooks::SECRET_FIELD, $row['fields']);
+    $this->assertArrayNotHasKey(TestFieldAccessHooks::OWNER_ONLY_FIELD, $row['fields']);
     $this->assertArrayNotHasKey('revision_log', $row['fields'], "Core's own field restrictions are honoured.");
-    $this->assertSame(2, $row['redacted_field_count']);
+    $this->assertSame(3, $row['redacted_field_count']);
     $this->assertStringNotContainsString('classified value', json_encode($row));
+    $this->assertStringNotContainsString('owner only value', json_encode($row));
+  }
+
+  /**
+   * An entity the caller may not view is dropped, fields or not.
+   *
+   * Entity-level filtering predates this work, but nothing covered it, and
+   * everything else here is layered on top of it being right.
+   */
+  public function testUnviewableEntityIsDroppedEntirely(): void {
+    $unpublished = Node::create([
+      'type' => 'article',
+      'title' => 'draft',
+      'status' => 0,
+      'field_open' => 'unpublished value',
+    ]);
+    $unpublished->save();
+
+    $result = $this->wrapper->filterClosure(
+      ['entities' => [$this->row($unpublished)], 'edges' => [], 'missing' => [], 'cycles' => []],
+      $this->reader(),
+      NULL,
+      TRUE,
+    );
+
+    $this->assertSame([], $result['entities']);
+    $this->assertSame(1, $result['redacted_count']);
+    $this->assertStringNotContainsString('unpublished value', json_encode($result));
+  }
+
+  /**
+   * The bypass permission skips filtering but still varies the response.
+   *
+   * Reserved for service accounts such as index rebuilders. The response
+   * must still declare `user.permissions`, otherwise a bypassing caller's
+   * unfiltered payload could be cached and handed to everyone else.
+   */
+  public function testBypassSkipsFilteringButStillVariesOnPermissions(): void {
+    $cacheability = new CacheableMetadata();
+    $result = $this->wrapper->filterClosure(
+      $this->closureForHost(),
+      $this->createUser(['access content', 'view all content graph entities']),
+      $cacheability,
+      TRUE,
+    );
+
+    $fields = $result['entities'][0]['fields'];
+    $this->assertArrayHasKey(TestFieldAccessHooks::SECRET_FIELD, $fields);
+    $this->assertArrayHasKey(TestFieldAccessHooks::OWNER_ONLY_FIELD, $fields);
+    $this->assertSame(0, $result['entities'][0]['redacted_field_count']);
+    $this->assertContains(
+      'user.permissions',
+      $cacheability->getCacheContexts(),
+      'A bypassed response still varies on the permission that bypassed it.',
+    );
+  }
+
+  /**
+   * The sensitive-field denylist survives a caller who bypasses access.
+   *
+   * A different question from access. The denylist is a floor for values
+   * that must never leave the site for any caller, so it has to hold even
+   * for the bypass permission, which skips field access entirely and is
+   * exactly the caller who would otherwise receive a password hash.
+   *
+   * Uses the shipped default, `pass` on a user, rather than injecting a
+   * field name through config: that service is a factory reading its
+   * config once at container build, long before a kernel test can write
+   * to it, so a config-driven variant would silently test nothing.
+   */
+  public function testDenylistedFieldSurvivesAccessBypass(): void {
+    $account = User::create(['name' => 'redacted subject', 'status' => 1, 'pass' => 'sekrit-password']);
+    $account->save();
+
+    $result = $this->wrapper->filterClosure(
+      [
+        'entities' => [
+          [
+            'entity_type' => 'user',
+            'uuid' => (string) $account->uuid(),
+            'bundle' => 'user',
+            'label' => $account->label(),
+            'content_hash' => str_repeat('b', 64),
+          ],
+        ],
+        'edges' => [],
+        'missing' => [],
+        'cycles' => [],
+      ],
+      $this->createUser(['access content', 'view all content graph entities']),
+      NULL,
+      TRUE,
+    );
+
+    $fields = $result['entities'][0]['fields'];
+    $this->assertArrayHasKey('pass', $fields, 'The field is still listed, so its absence is not mistaken for emptiness.');
+    $this->assertSame(SensitiveFieldRedactor::PLACEHOLDER, $fields['pass']['values']);
+    $this->assertStringNotContainsString($account->getPassword() ?? 'sekrit', json_encode($result));
+  }
+
+  /**
+   * Owner-based field access forces the cache down to per-user.
+   *
+   * This is the shape field_permissions produces in its "private" mode,
+   * where a field is readable by the entity's author rather than by a
+   * role. The point is that nothing declares this: the `user` context
+   * appears because the access result carried it, so the caching
+   * degrades correctly on its own rather than over-sharing.
+   */
+  public function testOwnerBasedFieldAccessForcesPerUserCaching(): void {
+    $cacheability = new CacheableMetadata();
+    $this->wrapper->filterClosure($this->closureForHost(), $this->reader(), $cacheability, TRUE);
+
+    $this->assertContains(
+      'user',
+      $cacheability->getCacheContexts(),
+      'An ownership-dependent field decision must make the response vary per user.',
+    );
+  }
+
+  /**
+   * The owner does see the owner-only field.
+   *
+   * Without this the test above would pass against a field nobody can
+   * ever read, which would prove nothing about ownership.
+   */
+  public function testOwnerSeesTheirOwnRestrictedField(): void {
+    $owner = $this->createUser(['access content']);
+    $owned = Node::create([
+      'type' => 'article',
+      'title' => 'owned',
+      'status' => 1,
+      'uid' => $owner->id(),
+      TestFieldAccessHooks::OWNER_ONLY_FIELD => 'visible to owner',
+    ]);
+    $owned->save();
+
+    $result = $this->wrapper->filterClosure(
+      ['entities' => [$this->row($owned)], 'edges' => [], 'missing' => [], 'cycles' => []],
+      $owner,
+      NULL,
+      TRUE,
+    );
+
+    $fields = $result['entities'][0]['fields'];
+    $this->assertSame('visible to owner', $fields[TestFieldAccessHooks::OWNER_ONLY_FIELD]['values'][0]['value']);
   }
 
   /**

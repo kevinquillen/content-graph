@@ -51,10 +51,30 @@ use Drupal\Core\Session\AccountInterface;
 final class GraphAccessWrapper {
 
   /**
-   * Memo of access results, keyed by account then "entity_type:uuid".
+   * Most entities held in the request-scoped memo before it is dropped.
+   *
+   * The memo exists because a closure walk revisits the same entity
+   * through many edges, and that reuse is all within one request. This
+   * service is a singleton, though, so a long-running caller such as a
+   * Drush command looping over thousands of roots would otherwise pin
+   * every entity it ever touched in memory. Clearing wholesale at the
+   * limit is crude but bounded, and the reuse it protects is short-lived
+   * enough that losing it costs a reload rather than correctness.
+   */
+  private const MAX_MEMO_ENTRIES = 5000;
+
+  /**
+   * How many uuids are looked up in one query.
+   */
+  private const UUID_LOAD_CHUNK = 200;
+
+  /**
+   * Memo of access results, keyed by account then "type:uuid:langcode".
    *
    * Stores the result object rather than a boolean so its cacheability can
-   * be re-bubbled on each hit.
+   * be re-bubbled on each hit. Language is part of the key because
+   * translations are separately access-controlled once content_translation
+   * is involved.
    *
    * @var array<int, array<string, \Drupal\Core\Access\AccessResultInterface>>
    */
@@ -74,6 +94,17 @@ final class GraphAccessWrapper {
     private readonly FieldTypeClassifier $fieldTypeClassifier,
     private readonly SensitiveFieldRedactor $redactor,
   ) {
+  }
+
+  /**
+   * Drops the request-scoped memos.
+   *
+   * Call between iterations of a long-running process. A single HTTP
+   * request never needs this; the service is rebuilt per request.
+   */
+  public function reset(): void {
+    $this->accessCache = [];
+    $this->entityCache = [];
   }
 
   /**
@@ -100,6 +131,13 @@ final class GraphAccessWrapper {
    *   Off by default: the entities are loaded either way, so this costs
    *   only response size, but a large closure's field payload is not
    *   something to send unasked.
+   * @param list<string>|null $fieldNames
+   *   Restricts the payload to these field names. NULL means every
+   *   readable field, which is the over-fetching case: a caller wanting
+   *   two fields should not be sent forty. Narrowing also avoids running
+   *   an access check per unwanted field. A name that does not exist is
+   *   simply absent rather than an error, so the API never confirms which
+   *   fields a bundle has.
    *
    * @return array{
    *   entities: list<array>,
@@ -114,6 +152,7 @@ final class GraphAccessWrapper {
     AccountInterface $account,
     ?RefinableCacheableDependencyInterface $cacheability = NULL,
     bool $includeFields = FALSE,
+    ?array $fieldNames = NULL,
   ): array {
     $rows = $closure['entities'] ?? [];
     // One query per entity type rather than one per entity. Populates the
@@ -130,16 +169,16 @@ final class GraphAccessWrapper {
     $redacted = 0;
     foreach ($rows as $row) {
       $key = $this->rowKey($row);
-      $entity = $this->entityCache[$key] ?? NULL;
+      $entity = $this->translationFor($this->entityCache[$key] ?? NULL, $row);
       if ($cacheability !== NULL && $entity instanceof EntityInterface) {
         $cacheability->addCacheableDependency($entity);
       }
-      if (!$bypass && !$this->canView($row, $account, $cacheability)) {
+      if (!$bypass && !$this->canView($row, $entity, $account, $cacheability)) {
         $redacted++;
         continue;
       }
       if ($includeFields && $entity instanceof ContentEntityInterface) {
-        $row += $this->readableFields($entity, $account, $bypass, $cacheability);
+        $row += $this->readableFields($entity, $account, $bypass, $cacheability, $fieldNames);
       }
       $visible[$key] = $row;
     }
@@ -185,6 +224,9 @@ final class GraphAccessWrapper {
    *   Projection rows carrying entity_type and uuid.
    */
   private function preloadEntities(array $rows): void {
+    if (count($this->entityCache) > self::MAX_MEMO_ENTRIES) {
+      $this->reset();
+    }
     $wanted = [];
     foreach ($rows as $row) {
       $key = $this->rowKey($row);
@@ -206,12 +248,45 @@ final class GraphAccessWrapper {
       foreach ($uuids as $uuid) {
         $this->entityCache[$entityType . ':' . $uuid] = NULL;
       }
-      $matches = $this->entityTypeManager->getStorage($entityType)
-        ->loadByProperties(['uuid' => array_values($uuids)]);
-      foreach ($matches as $entity) {
-        $this->entityCache[$entityType . ':' . $entity->uuid()] = $entity;
+      $storage = $this->entityTypeManager->getStorage($entityType);
+      // Chunked because this becomes an IN clause: a closure at the API's
+      // ceiling would otherwise produce a single condition listing every
+      // uuid at once, which some databases refuse outright and none enjoy.
+      foreach (array_chunk(array_values($uuids), self::UUID_LOAD_CHUNK) as $chunk) {
+        foreach ($storage->loadByProperties(['uuid' => $chunk]) as $entity) {
+          $this->entityCache[$entityType . ':' . $entity->uuid()] = $entity;
+        }
       }
     }
+  }
+
+  /**
+   * Returns the translation the projection row names.
+   *
+   * The projection holds one row per language while an entity loads in its
+   * default translation, so reading fields straight off the loaded object
+   * returned the default language's values for every row. A row describing
+   * the German translation reported English content.
+   *
+   * Falls back to the entity as loaded when the row names no language or
+   * that translation has since been removed, which is right: the row is
+   * stale in that case and the default translation is the only truthful
+   * answer available.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface|null $entity
+   *   The loaded entity, or NULL when it no longer exists.
+   * @param array $row
+   *   The projection row, whose langcode selects the translation.
+   *
+   * @return \Drupal\Core\Entity\EntityInterface|null
+   *   The requested translation, or the entity unchanged.
+   */
+  private function translationFor(?EntityInterface $entity, array $row): ?EntityInterface {
+    $langcode = (string) ($row['langcode'] ?? '');
+    if ($langcode === '' || !$entity instanceof ContentEntityInterface) {
+      return $entity;
+    }
+    return $entity->hasTranslation($langcode) ? $entity->getTranslation($langcode) : $entity;
   }
 
   /**
@@ -220,13 +295,33 @@ final class GraphAccessWrapper {
    * Bubbles the access result's own cacheability, which is what makes a
    * response built from this vary correctly without anyone declaring the
    * contexts by hand.
+   *
+   * Checked against the resolved translation rather than the default one,
+   * because content_translation grants view access per language, so the
+   * two can genuinely differ.
+   *
+   * @param array $row
+   *   The projection row under consideration.
+   * @param \Drupal\Core\Entity\EntityInterface|null $entity
+   *   The resolved translation, or NULL when the entity is gone.
+   * @param \Drupal\Core\Session\AccountInterface $account
+   *   The account to check.
+   * @param \Drupal\Core\Cache\RefinableCacheableDependencyInterface|null $cacheability
+   *   Collects the decision's cacheability.
+   *
+   * @return bool
+   *   TRUE when the account may view it.
    */
-  private function canView(array $row, AccountInterface $account, ?RefinableCacheableDependencyInterface $cacheability): bool {
-    $key = $this->rowKey($row);
+  private function canView(
+    array $row,
+    ?EntityInterface $entity,
+    AccountInterface $account,
+    ?RefinableCacheableDependencyInterface $cacheability,
+  ): bool {
+    $key = $this->rowKey($row) . ':' . (string) ($row['langcode'] ?? '');
     $accountId = (int) $account->id();
     $result = $this->accessCache[$accountId][$key] ?? NULL;
     if ($result === NULL) {
-      $entity = $this->entityCache[$key] ?? NULL;
       $result = $entity instanceof EntityInterface
         ? $entity->access('view', $account, TRUE)
         : $this->missingEntityResult((string) ($row['entity_type'] ?? ''));
@@ -302,6 +397,20 @@ final class GraphAccessWrapper {
    * floor for values that must never leave the site for any caller, which
    * is a different question from whether this caller may read the field.
    *
+   * @param \Drupal\Core\Entity\ContentEntityInterface $entity
+   *   The already access-cleared entity to read.
+   * @param \Drupal\Core\Session\AccountInterface $account
+   *   The account each field is checked against.
+   * @param bool $bypass
+   *   TRUE when the caller holds the bypass permission, in which case
+   *   field access is skipped. The denylist below still applies.
+   * @param \Drupal\Core\Cache\RefinableCacheableDependencyInterface|null $cacheability
+   *   Collects the cacheability of each field access decision.
+   * @param list<string>|null $only
+   *   Restricts output to these field names, or NULL for all readable
+   *   ones. Applied before the access check, so narrowing saves the check
+   *   as well as the bytes.
+   *
    * @return array{fields: array<string, array{type: string, values: list<mixed>}>, redacted_field_count: int}
    *   The readable fields and how many were withheld.
    */
@@ -310,11 +419,17 @@ final class GraphAccessWrapper {
     AccountInterface $account,
     bool $bypass,
     ?RefinableCacheableDependencyInterface $cacheability,
+    ?array $only = NULL,
   ): array {
     $fields = [];
     $withheld = 0;
     foreach ($entity->getFieldDefinitions() as $fieldName => $definition) {
       if (!$entity->hasField($fieldName) || $definition->isComputed()) {
+        continue;
+      }
+      if ($only !== NULL && !in_array($fieldName, $only, TRUE)) {
+        // Not asked for, so not counted as withheld either: it was not
+        // hidden from this caller, it was simply not requested.
         continue;
       }
       if ($this->fieldTypeClassifier->isReferenceLike($definition->getType())) {

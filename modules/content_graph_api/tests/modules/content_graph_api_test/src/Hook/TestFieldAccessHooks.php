@@ -40,7 +40,19 @@ final class TestFieldAccessHooks {
   public const SECRET_REFERENCE_FIELD = 'field_secret_ref';
 
   /**
-   * Permission that lifts both denials.
+   * Machine name of the field readable only by the entity's owner.
+   *
+   * Models field_permissions' "private" mode, which grants field access by
+   * authorship rather than by role. That is the shape that forces a `user`
+   * cache context instead of `user.permissions`, so a response carrying it
+   * can only be cached per user. Worth pinning, because it is the case
+   * where the caching story degrades and it must degrade automatically
+   * rather than silently over-share.
+   */
+  public const OWNER_ONLY_FIELD = 'field_owner_only';
+
+  /**
+   * Permission that lifts both permission-gated denials.
    */
   public const PERMISSION = 'view content graph secret fields';
 
@@ -54,12 +66,23 @@ final class TestFieldAccessHooks {
     AccountInterface $account,
     ?FieldItemListInterface $items = NULL,
   ): AccessResultInterface {
-    $restricted = [self::SECRET_FIELD, self::SECRET_REFERENCE_FIELD];
-    if ($operation !== 'view' || !in_array($fieldDefinition->getName(), $restricted, TRUE)) {
+    if ($operation !== 'view') {
       return AccessResult::neutral();
     }
-    return AccessResult::forbiddenIf(!$account->hasPermission(self::PERMISSION))
-      ->cachePerPermissions();
+    $name = $fieldDefinition->getName();
+
+    if ($name === self::OWNER_ONLY_FIELD) {
+      $entity = $items?->getEntity();
+      $owner = $entity !== NULL && method_exists($entity, 'getOwnerId') ? (int) $entity->getOwnerId() : NULL;
+      return AccessResult::forbiddenIf($owner !== (int) $account->id())->cachePerUser();
+    }
+
+    if (in_array($name, [self::SECRET_FIELD, self::SECRET_REFERENCE_FIELD], TRUE)) {
+      return AccessResult::forbiddenIf(!$account->hasPermission(self::PERMISSION))
+        ->cachePerPermissions();
+    }
+
+    return AccessResult::neutral();
   }
 
 }
