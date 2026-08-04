@@ -58,11 +58,11 @@ final readonly class AssetApplier implements AssetApplierInterface {
     $packagePath = 'assets/sha256/' . (string) $row['sha256'];
     $targetUri = (string) $row['uri'];
 
-    if (!$this->schemeAvailable($targetUri)) {
+    if (!$this->destinationAllowed($targetUri)) {
       return AssetApplyResult::failure(sprintf(
-        'Target site has no stream wrapper for %s; cannot land asset.',
+        'Refusing to write asset to %s: a valid stream scheme is required.',
         $targetUri,
-      ), [sprintf('Configure the missing stream wrapper before re-running, or rewrite the packaged uri.')]);
+      ), ['Configure the missing stream wrapper before re-running, or rewrite the packaged uri.']);
     }
 
     if ($this->bytesAlreadyMatch($targetUri, (string) $row['sha256'])) {
@@ -106,14 +106,35 @@ final readonly class AssetApplier implements AssetApplierInterface {
       return AssetApplyResult::failure(sprintf('Could not resolve real-disk path for %s.', $targetUri));
     }
 
+    // Preserve whatever is already there before the rename destroys it.
+    // The write only reaches this point when the target either does not
+    // exist or holds *different* bytes, so an existing file here is
+    // content this run is about to replace. Rollback previously unlinked
+    // the new file and stopped, which left nothing where a file had been.
+    $backup = NULL;
+    if (is_file($targetReal)) {
+      $backup = $targetReal . '.cg-replaced-' . bin2hex(random_bytes(6));
+      if (!@rename($targetReal, $backup)) {
+        @unlink($tempReal);
+        return AssetApplyResult::failure(sprintf(
+          'Refusing to overwrite %s: its existing bytes could not be set aside for rollback.',
+          $targetUri,
+        ));
+      }
+    }
+
     if (!@rename($tempReal, $targetReal)) {
       @unlink($tempReal);
+      // Put the original back rather than leaving the destination empty.
+      if ($backup !== NULL) {
+        @rename($backup, $targetReal);
+      }
       return AssetApplyResult::failure(sprintf('Failed to rename asset into place at %s.', $targetUri));
     }
 
     // Newly-written bytes are reversible: track them so the orchestrator
     // can roll back on a later failure within the same apply run.
-    return AssetApplyResult::success($targetUri, bytesWritten: TRUE);
+    return AssetApplyResult::success($targetUri, bytesWritten: TRUE, replacedBackupPath: $backup);
   }
 
   /**
@@ -138,9 +159,12 @@ final readonly class AssetApplier implements AssetApplierInterface {
     $directory = $this->fileSystem->dirname($targetUri);
     $directoryReal = $this->fileSystem->realpath($directory);
     if ($directoryReal === FALSE) {
-      // The uri may already be a plain absolute path with no stream
-      // wrapper; treat it as a literal filesystem location.
-      return $targetUri;
+      // Refused, not fallen back on. This branch previously returned the
+      // uri verbatim, and it is reached precisely when the stream wrapper
+      // has *declined* to resolve the path, which for a local stream means
+      // it resolved outside the wrapper's directory. So the fallback fired
+      // exactly in the case containment had just rejected.
+      return NULL;
     }
     return rtrim($directoryReal, '/') . '/' . basename($targetUri);
   }
@@ -164,22 +188,55 @@ final readonly class AssetApplier implements AssetApplierInterface {
   }
 
   /**
-   * Returns whether the target site can resolve the uri's scheme.
+   * Returns whether a packaged uri is an acceptable place to write.
+   *
+   * The uri comes out of the package's assets.json, which arrives over
+   * HTTP from another site, so it is attacker-controlled input and has to
+   * be treated that way.
+   *
+   * A stream scheme is now required. It previously was not: a uri with no
+   * scheme was "accepted as-is" and passed through to the filesystem
+   * verbatim, so a package could name `/var/www/html/docroot/index.php`
+   * and have its own bytes written there by anyone holding the import
+   * permission. Requiring a scheme hands enforcement to core, whose
+   * LocalStream::getLocalPath() resolves and then refuses anything landing
+   * outside the wrapper's own directory, which is exactly the containment
+   * this needs and should not reimplement.
+   *
+   * Every File entity uri in Drupal carries a scheme, so nothing
+   * legitimate is refused by this.
    */
-  private function schemeAvailable(string $uri): bool {
+  private function destinationAllowed(string $uri): bool {
     $scheme = $this->streamWrapperManager->getScheme($uri);
     if ($scheme === FALSE || $scheme === '') {
-      // Non-stream-wrapped (absolute) paths are accepted as-is.
-      return TRUE;
+      return FALSE;
     }
-    return $this->streamWrapperManager->isValidScheme($scheme);
+    if (!$this->streamWrapperManager->isValidScheme($scheme)) {
+      return FALSE;
+    }
+    // Reject traversal in the target rather than relying on the wrapper to
+    // catch it. Core's LocalStream does refuse a path resolving outside its
+    // directory, but that relies on realpath() semantics, and this is a
+    // boundary on untrusted input from a remote package, so it is checked
+    // here too where it can be reasoned about and tested directly. No
+    // legitimate Drupal file uri contains a `..` segment.
+    $target = $this->streamWrapperManager::getTarget($uri);
+    if ($target === FALSE) {
+      return FALSE;
+    }
+    foreach (explode('/', str_replace('\\', '/', $target)) as $segment) {
+      if ($segment === '..') {
+        return FALSE;
+      }
+    }
+    return TRUE;
   }
 
   /**
    * {@inheritdoc}
    */
   public function holdsBytes(string $uri, string $sha256): bool {
-    if ($uri === '' || $sha256 === '' || !$this->schemeAvailable($uri)) {
+    if ($uri === '' || $sha256 === '' || !$this->destinationAllowed($uri)) {
       return FALSE;
     }
     return $this->bytesAlreadyMatch($uri, $sha256);

@@ -7,6 +7,7 @@ namespace Drupal\content_graph\Import;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\File\FileSystemInterface;
 
 /**
  * Default import applier.
@@ -49,6 +50,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
     private ImportLogInterface $importLog,
     private TimeInterface $time,
     private Connection $database,
+    private FileSystemInterface $fileSystem,
   ) {
   }
 
@@ -83,6 +85,10 @@ final readonly class ImportApplier implements ImportApplierInterface {
       $results = [];
       $warnings = [];
       $newlyWrittenAssetPaths = [];
+      // Real paths holding bytes this run displaced, keyed by the target
+      // uri that replaced them. Restored on rollback so an aborted import
+      // does not leave a hole where a file used to be.
+      $replacedAssetBackups = [];
       $total = count($orderedItems);
       $processed = 0;
       $rolledBack = FALSE;
@@ -134,6 +140,9 @@ final readonly class ImportApplier implements ImportApplierInterface {
             }
             elseif ($assetResult->bytesWritten && $assetResult->targetUri !== NULL) {
               $newlyWrittenAssetPaths[] = $assetResult->targetUri;
+              if ($assetResult->replacedBackupPath !== NULL) {
+                $replacedAssetBackups[$assetResult->targetUri] = $assetResult->replacedBackupPath;
+              }
             }
             foreach ($assetResult->warnings as $w) {
               $warnings[] = sprintf('[file:%s] %s', $item->uuid, $w);
@@ -189,7 +198,11 @@ final readonly class ImportApplier implements ImportApplierInterface {
             $transaction->rollBack();
             $rolledBack = TRUE;
           }
-          $this->cleanupAssets($newlyWrittenAssetPaths);
+          $this->cleanupAssets($newlyWrittenAssetPaths, $replacedAssetBackups);
+        }
+        else {
+          // Committed, so the displaced originals are no longer needed.
+          $this->discardAssetBackups($replacedAssetBackups);
         }
         // Success path: $transaction goes out of scope and commits.
       }
@@ -198,7 +211,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
           $transaction->rollBack();
           $rolledBack = TRUE;
         }
-        $this->cleanupAssets($newlyWrittenAssetPaths);
+        $this->cleanupAssets($newlyWrittenAssetPaths, $replacedAssetBackups);
         throw $e;
       }
 
@@ -217,24 +230,57 @@ final readonly class ImportApplier implements ImportApplierInterface {
   }
 
   /**
-   * Removes newly-written asset bytes after a rollback.
+   * Undoes this run's asset writes after a rollback.
+   *
+   * Removing the new bytes is only half of it. Where a write replaced an
+   * existing file, unlinking alone left nothing at all, which is a worse
+   * state than the one the import started from, so the displaced original
+   * is renamed back over the destination first.
+   *
+   * Everything here is best effort and silent on failure: the database
+   * rollback has already happened and this is post-failure cleanup, so
+   * throwing would replace a reported failure with an unreported one.
    *
    * @param list<string> $paths
-   *   Target URIs the AssetApplier wrote during this run. Each is best-
-   *   effort unlinked; failures are silent because the DB rollback has
-   *   already been committed and we are post-failure cleanup.
+   *   Target URIs the AssetApplier wrote during this run.
+   * @param array<string, string> $backups
+   *   Real paths of displaced originals, keyed by the target uri that
+   *   replaced them.
    */
-  private function cleanupAssets(array $paths): void {
+  private function cleanupAssets(array $paths, array $backups = []): void {
     foreach ($paths as $path) {
-      // Resolve through Drupal's filesystem service so stream-wrapped
-      // uris (public://, private://) are deleted via the right wrapper.
-      $real = @realpath($path);
-      if ($real !== FALSE && is_file($real)) {
-        @unlink($real);
-        continue;
+      // The filesystem service, not PHP's realpath(), which knows nothing
+      // about public:// or private://. The previous code claimed to
+      // resolve through Drupal and did not.
+      $real = $this->fileSystem->realpath($path);
+      $target = ($real !== FALSE && $real !== NULL) ? $real : $path;
+
+      $backup = $backups[$path] ?? NULL;
+      if ($backup !== NULL && is_file($backup)) {
+        // Restore, which also replaces the new bytes in one step.
+        if (@rename($backup, $target)) {
+          continue;
+        }
       }
-      if (is_file($path)) {
-        @unlink($path);
+      if (is_file($target)) {
+        @unlink($target);
+      }
+    }
+    // Anything left, for instance a backup whose target was never written,
+    // is dropped so the directory is not littered.
+    $this->discardAssetBackups(array_diff_key($backups, array_flip($paths)));
+  }
+
+  /**
+   * Drops displaced originals once the import has committed.
+   *
+   * @param array<string, string> $backups
+   *   Real paths of displaced originals, keyed by target uri.
+   */
+  private function discardAssetBackups(array $backups): void {
+    foreach ($backups as $backup) {
+      if (is_file($backup)) {
+        @unlink($backup);
       }
     }
   }
