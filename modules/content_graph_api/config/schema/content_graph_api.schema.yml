@@ -1,0 +1,16 @@
+content_graph_api.settings:
+  type: config_object
+  label: 'Content Graph API settings'
+  mapping:
+    max_roots:
+      type: integer
+      label: 'Maximum roots accepted in one closure request'
+    max_depth:
+      type: integer
+      label: 'Maximum traversal depth accepted in one closure request'
+    max_entities:
+      type: integer
+      label: 'Maximum entities a closure response may contain'
+    max_edges_per_direction:
+      type: integer
+      label: 'Maximum edges returned per direction by the relations endpoint'
