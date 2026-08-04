@@ -137,6 +137,17 @@ final class PackageValidatorUriRulesTest extends TestCase {
       'uppercase sha' => [['assets' => [['sha256' => str_repeat('A', 64)] + $good]], 1],
       'missing file_uuid' => [['assets' => [array_diff_key($good, ['file_uuid' => 1])]], 1],
       'several problems in one row' => [['assets' => [['uri' => '/etc/x', 'sha256' => 'bad', 'file_uuid' => '']]], 3],
+      // Ambiguous: the applier takes the first match, so which row wins
+      // would depend on manifest order.
+      'duplicate file_uuid' => [['assets' => [$good, $good]], 1],
+      'duplicate with a different destination' => [
+        ['assets' => [$good, ['uri' => 'public://elsewhere/other.jpg'] + $good]],
+        1,
+      ],
+      'two distinct files are fine' => [
+        ['assets' => [$good, ['file_uuid' => 'bbbbbbbb-2222-4333-8444-555555555555'] + $good]],
+        0,
+      ],
     ];
   }
 

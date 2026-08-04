@@ -411,6 +411,7 @@ final readonly class PackageValidator implements PackageValidatorInterface {
       return ['assets.json is present but its "assets" key is missing or not a list.'];
     }
     $errors = [];
+    $seenUuids = [];
     foreach ($rows as $index => $row) {
       if (!is_array($row)) {
         $errors[] = sprintf('assets.json row %s is not an object.', (string) $index);
@@ -433,6 +434,23 @@ final readonly class PackageValidator implements PackageValidatorInterface {
       $uuid = $row['file_uuid'] ?? NULL;
       if (!is_string($uuid) || $uuid === '') {
         $errors[] = sprintf('assets.json row %s has no file_uuid.', (string) $index);
+      }
+      elseif (isset($seenUuids[$uuid])) {
+        // Ambiguous rather than merely untidy. AssetApplier takes the
+        // first matching row, while a File entity's own uri comes from
+        // its payload and not from here, so a second row for the same
+        // uuid can land the bytes at a different destination and still
+        // report success, leaving the entity pointing at nothing. Which
+        // row wins would depend on manifest order.
+        $errors[] = sprintf(
+          'assets.json rows %s and %s both claim file_uuid %s; a file may appear once.',
+          (string) $seenUuids[$uuid],
+          (string) $index,
+          $uuid,
+        );
+      }
+      else {
+        $seenUuids[$uuid] = $index;
       }
     }
     return $errors;
