@@ -13,7 +13,7 @@ namespace Drupal\content_graph\Import;
  *   Operator-decision: conflict (target diverged since last known import)
  *   Block: missing_bundle, missing_field, field_type_mismatch,
  *          missing_module, missing_dependency, unsupported_entity_type,
- *          asset_missing, blocked
+ *          asset_missing, id_collision, blocked
  *
  * The planner returns blocking statuses so the operator sees every
  * problem at once. The applier refuses to write any item with a
@@ -39,6 +39,21 @@ enum PlanItemStatus: string {
   case MissingDependency = 'missing_dependency';
   case UnsupportedEntityType = 'unsupported_entity_type';
   case AssetMissing = 'asset_missing';
+
+  // The package carries an entity whose ID is already occupied on the
+  // target by a different entity. Serialized payloads include the ID
+  // field, so an apply would try to insert at an ID that exists, and the
+  // source ID is deliberately preserved: config that references an entity
+  // by ID, Views filters especially, breaks the moment two environments
+  // allocate IDs independently.
+  //
+  // Detected rather than left to fail, because unhandled it surfaced as a
+  // raw database integrity error partway through an apply, naming a
+  // constraint rather than the content. Blocking, and it cannot be
+  // resolved by re-running: either the target entity or the source one has
+  // to be dealt with by a human.
+  case IdCollision = 'id_collision';
+
   case Blocked = 'blocked';
 
   /**

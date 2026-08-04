@@ -146,6 +146,23 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
 
     $target = $this->matcher->match($entityType, $uuid, $payload);
     if ($target === NULL) {
+      $collision = $this->idCollision($entityType, $uuid, $payload);
+      if ($collision !== NULL) {
+        return new ImportPlanItem(
+          entityType: $entityType,
+          uuid: $uuid,
+          bundle: $bundle,
+          status: PlanItemStatus::IdCollision,
+          packagedHash: $packagedHash,
+          reason: sprintf(
+            'ID %s is already used on the target by a different %s (uuid %s). Applying would fail on insert.',
+            $collision['id'],
+            $entityType,
+            $collision['target_uuid'],
+          ),
+          detail: $collision,
+        );
+      }
       return new ImportPlanItem(
         entityType: $entityType,
         uuid: $uuid,
@@ -209,6 +226,71 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
    *
    * @return list<ImportPlanItem>
    *   Plan items flagged as missing dependencies.
+   */
+
+  /**
+   * Detects an entity ID already occupied on the target by something else.
+   *
+   * Only meaningful on the create path. If the matcher found the entity by
+   * uuid then the ID belongs to it already, and a revision is written
+   * rather than an insert.
+   *
+   * The packaged payload carries the source entity's ID, because the
+   * serializer emits every field definition and the ID is one of them, and
+   * the applier copies it. That is deliberate: config referencing an
+   * entity by ID, Views filters especially, breaks the moment two
+   * environments allocate IDs independently, so preserving the source ID
+   * is what keeps environments aligned.
+   *
+   * The cost is that an ID taken on the target by unrelated content used
+   * to surface as a database integrity error partway through the apply,
+   * naming a constraint rather than the content. Detecting it here puts it
+   * in the plan alongside every other problem, before anything is written.
+   *
+   * @param string $entityType
+   *   The entity type being planned.
+   * @param string $uuid
+   *   The packaged entity's uuid.
+   * @param array<string, mixed> $payload
+   *   The serialized payload, whose fields carry the source ID.
+   *
+   * @return array{id: string, target_uuid: string}|null
+   *   The colliding ID and the uuid already holding it, or NULL when the
+   *   payload names no ID or the ID is free.
+   */
+  private function idCollision(string $entityType, string $uuid, array $payload): ?array {
+    $definition = $this->entityTypeManager->getDefinition($entityType);
+    $idKey = $definition->getKey('id');
+    if (!is_string($idKey) || $idKey === '') {
+      return NULL;
+    }
+    $id = $payload['fields'][$idKey]['values'][0]['value'] ?? NULL;
+    if ($id === NULL || $id === '') {
+      return NULL;
+    }
+
+    $existing = $this->entityTypeManager->getStorage($entityType)->load($id);
+    if ($existing === NULL) {
+      return NULL;
+    }
+    // Same uuid means the matcher simply could not see it, which is a
+    // different problem and not this one to report.
+    if ((string) $existing->uuid() === $uuid) {
+      return NULL;
+    }
+    return ['id' => (string) $id, 'target_uuid' => (string) $existing->uuid()];
+  }
+
+  /**
+   * Builds plan items for dependencies the package does not carry.
+   *
+   * @param array<string, mixed> $graph
+   *   The package's graph manifest.
+   * @param array<string, string> $packagedHashes
+   *   Content hashes keyed by "entity_type:uuid".
+   *
+   * @return list<\Drupal\content_graph\Import\ImportPlanItem>
+   *   One blocking item per unresolvable dependency.
    */
   private function planMissingDependencies(array $graph, array $packagedHashes): array {
     $items = [];
