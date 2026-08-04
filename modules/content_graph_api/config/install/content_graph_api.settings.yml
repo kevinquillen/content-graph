@@ -1,0 +1,15 @@
+# Bounds on what one API request may ask for. The caller chooses roots,
+# depth and whether to include field values, so without these the cost of
+# a request is set by the caller rather than the server.
+#
+# Defaults are measured rather than guessed. On a real site the worst
+# closure among the 25 most-connected nodes was 52 entities, and ordinary
+# nodes averaged 22, so 100 refuses nothing that exists while leaving
+# roughly twice the observed maximum as headroom.
+#
+# Raise these deliberately if your content is heavier. Exceeding a limit
+# is an error rather than a silent truncation, so a caller is told.
+max_roots: 100
+max_depth: 20
+max_entities: 100
+max_edges_per_direction: 100

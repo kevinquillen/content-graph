@@ -37,11 +37,37 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 final class EntityRelationsController extends ControllerBase {
 
+  /**
+   * Fallback used when content_graph_api.settings is absent.
+   *
+   * Without a bound this endpoint's cost is set by how popular the anchor
+   * is, not by the caller's request, and popularity is unbounded. Measured
+   * on a real site, one file carried 4,641 incoming edges and one user
+   * 4,337; a single GET would have loaded and serialized every neighbour.
+   *
+   * Capped rather than refused, unlike the closure endpoint. There a
+   * partial result would be a broken graph, whereas a neighbour list is
+   * inherently a list, so returning the first page and saying so is
+   * useful where refusing a popular term would not be.
+   */
+  private const DEFAULT_MAX_EDGES_PER_DIRECTION = 100;
+
   public function __construct(
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly GraphAccessWrapper $access,
     private readonly AccountInterface $apiUser,
   ) {
+  }
+
+  /**
+   * Reads the configured per-direction edge cap.
+   */
+  private function maxEdgesPerDirection(): int {
+    // ControllerBase::config(), not an injected factory: the base class
+    // already declares $configFactory and redeclaring it as a promoted
+    // readonly property is a fatal error.
+    $value = $this->config('content_graph_api.settings')->get('max_edges_per_direction');
+    return max(1, is_int($value) ? $value : self::DEFAULT_MAX_EDGES_PER_DIRECTION);
   }
 
   /**
@@ -79,20 +105,32 @@ final class EntityRelationsController extends ControllerBase {
       throw new NotFoundHttpException();
     }
 
-    $outgoing = $this->graphDatabase->rows(
-      'content_graph_edge',
+    [$outgoing, $outgoingTruncated] = $this->boundedEdges(
       ['source_entity_type' => $entity_type, 'source_uuid' => $uuid],
     );
-    $incoming = $this->graphDatabase->rows(
-      'content_graph_edge',
+    [$incoming, $incomingTruncated] = $this->boundedEdges(
       ['target_entity_type' => $entity_type, 'target_uuid' => $uuid],
     );
 
     // Filter neighbors via the closure wrapper so identical disclosure
     // boundary rules apply to all paths.
+    //
+    // The anchor is passed in alongside them, using the row already
+    // cleared by $rootClosure above. It has to be: filterClosure() keeps
+    // an edge only when both of its endpoints are visible, and every edge
+    // here has the anchor at one end, so omitting it silently discarded
+    // every edge and the endpoint returned empty lists for both
+    // directions. collectNeighborEntities() excludes the anchor because
+    // it is not its own neighbour, which is right for that method and
+    // wrong as input to the filter.
     $neighborEntities = $this->collectNeighborEntities($outgoing, $incoming, $entity_type, $uuid);
     $filtered = $this->access->filterClosure(
-      ['entities' => $neighborEntities, 'edges' => array_merge($outgoing, $incoming), 'missing' => [], 'cycles' => []],
+      [
+        'entities' => array_merge([$rootClosure['entities'][0]], $neighborEntities),
+        'edges' => array_merge($outgoing, $incoming),
+        'missing' => [],
+        'cycles' => [],
+      ],
       $this->apiUser,
       $cacheability,
     );
@@ -108,9 +146,41 @@ final class EntityRelationsController extends ControllerBase {
         static fn ($edge) => ($edge['target_entity_type'] ?? '') === $entity_type && ($edge['target_uuid'] ?? '') === $uuid,
       )),
       'redacted_count' => $filtered['redacted_count'],
+      // Reported rather than applied silently: a consumer that cannot tell
+      // a complete neighbour list from a first page will treat the cap as
+      // the truth.
+      'truncated' => $outgoingTruncated || $incomingTruncated,
+      'edge_limit' => $this->maxEdgesPerDirection(),
     ]);
     $response->addCacheableDependency($cacheability);
     return $response;
+  }
+
+  /**
+   * Reads at most MAX_EDGES_PER_DIRECTION edges matching the conditions.
+   *
+   * Streams with iterate() rather than rows(), so an anchor with tens of
+   * thousands of edges never materializes them all just to discard most.
+   * One extra row is read past the cap purely to learn whether more exist,
+   * which is enough for a consumer to know to narrow without the cost of a
+   * separate count.
+   *
+   * @param array<string, mixed> $conditions
+   *   Column equality conditions identifying one direction.
+   *
+   * @return array{0: list<array>, 1: bool}
+   *   The capped edge rows, and whether more were available.
+   */
+  private function boundedEdges(array $conditions): array {
+    $max = $this->maxEdgesPerDirection();
+    $rows = [];
+    foreach ($this->graphDatabase->iterate('content_graph_edge', $conditions, ['id' => 'ASC']) as $row) {
+      $rows[] = $row;
+      if (count($rows) > $max) {
+        return [array_slice($rows, 0, $max), TRUE];
+      }
+    }
+    return [$rows, FALSE];
   }
 
   /**
