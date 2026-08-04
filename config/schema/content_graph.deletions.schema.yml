@@ -1,0 +1,19 @@
+content_graph.deletions:
+  type: config_object
+  label: 'Content Graph deletion policy'
+  mapping:
+    default_policy:
+      type: string
+      label: 'Policy applied to entity types with no explicit override'
+    policies:
+      type: sequence
+      label: 'Per-entity-type deletion policy'
+      sequence:
+        type: string
+        label: 'Policy'
+    allow_hard_delete:
+      type: sequence
+      label: 'Entity types that may be hard deleted'
+      sequence:
+        type: string
+        label: 'Entity type ID'

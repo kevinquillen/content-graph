@@ -190,6 +190,12 @@ services:
       - '@http_client'
   Drupal\content_graph\Import\RemoteImportClientInterface: '@content_graph.import.remote_client'
 
+  content_graph.import.deletion_policy:
+    class: Drupal\content_graph\Import\DeletionPolicyResolver
+    arguments:
+      - '@config.factory'
+  Drupal\content_graph\Import\DeletionPolicyResolver: '@content_graph.import.deletion_policy'
+
   content_graph.import.applier:
     class: Drupal\content_graph\Import\ImportApplier
     arguments:
