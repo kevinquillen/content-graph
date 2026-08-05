@@ -405,3 +405,17 @@ function content_graph_update_10003(): void {
     $connection->schema()->createTable('content_graph_import_job', $schema['content_graph_import_job']);
   }
 }
+
+/**
+ * Removes content_graph.deletions, which no longer has an implementation.
+ *
+ * The config described a per-entity-type policy for what a target does
+ * with an incoming deletion: ignore, unpublish, or hard delete. Deletion
+ * now promotes as Trash state on an entity that still exists, so the
+ * target's gate is trash.settings enabled_entity_types and there is
+ * nothing left for this to decide. Left in place it would be config that
+ * implies a capability nothing implements.
+ */
+function content_graph_update_10004(): void {
+  \Drupal::configFactory()->getEditable('content_graph.deletions')->delete();
+}
