@@ -413,6 +413,99 @@ final class TrashIntegrationTest extends KernelTestBase {
   }
 
   /**
+   * The projection knows a trashed entity is trashed.
+   *
+   * Without Trash this is free: delete() fires hook_entity_delete, the
+   * indexer tombstones the row, and the traversal filters it out. With
+   * Trash the same delete() is a save, so it arrives as hook_entity_update
+   * and the indexer refreshes the row as live. The graph then reports
+   * trashed content as present, which is what every downstream consumer of
+   * the projection reads.
+   *
+   * The state lands in `trashed`, not `deleted`. They answer different
+   * questions: `deleted` is a tombstone and is what the traversal and the
+   * packager filter on, so writing it here would make trashed content
+   * unpackageable — and promoting it is the entire feature.
+   */
+  public function testProjectionRecordsTrashState(): void {
+    $node = $this->createAndTrash('projection target');
+
+    $this->assertSame(
+      ['trashed' => '1', 'deleted' => '0'],
+      $this->projectionState((string) $node->uuid()),
+      'A trashed entity is in the bin, not a tombstone.',
+    );
+  }
+
+  /**
+   * Restoring puts the projection row back.
+   *
+   * The reverse of the above, and the reason the indexer cannot simply
+   * flag and forget: a restore is another ordinary save, and the row has
+   * to come back to life with it.
+   */
+  public function testProjectionRecordsRestore(): void {
+    $node = $this->createAndTrash('projection restore target');
+    $uuid = (string) $node->uuid();
+    Trash::restoreEntity($this->container->get(TrashAwareLoader::class)->loadByUuid('node', $uuid));
+
+    $this->assertSame(
+      ['trashed' => '0', 'deleted' => '0'],
+      $this->projectionState($uuid),
+      'A restored entity must be live in the projection again.',
+    );
+  }
+
+  /**
+   * A trashed entity stays reachable, because it stays promotable.
+   *
+   * The guard on the choice of column. If the trash state had gone into
+   * `deleted`, the traversal would filter the entity out and there would
+   * be nothing left to package — which is the deletion this whole feature
+   * exists to promote.
+   */
+  public function testTrashedEntityIsStillReachable(): void {
+    $node = $this->createAndTrash('reachable target');
+    $uuid = (string) $node->uuid();
+
+    $closure = $this->container->get('content_graph.traversal')
+      ->dependencyClosure([['entity_type' => 'node', 'uuid' => $uuid]]);
+
+    $entity = NULL;
+    foreach ($closure['entities'] ?? [] as $candidate) {
+      if (($candidate['uuid'] ?? NULL) === $uuid) {
+        $entity = $candidate;
+        break;
+      }
+    }
+
+    $this->assertNotNull($entity, 'A trashed entity must still be traversable.');
+    $this->assertSame(1, $entity['trashed'], 'And the closure must say it is in the bin.');
+    $this->assertSame(0, $entity['deleted']);
+  }
+
+  /**
+   * Helper: the projection's two deletion flags for one node.
+   *
+   * @return array{trashed: string, deleted: string}
+   *   The stored values, as strings so a missing row is visibly different
+   *   from a zero.
+   */
+  private function projectionState(string $uuid): array {
+    $row = $this->container->get('database')->select('content_graph_entity', 'e')
+      ->fields('e', ['trashed', 'deleted'])
+      ->condition('e.entity_type', 'node')
+      ->condition('e.uuid', $uuid)
+      ->execute()
+      ->fetchAssoc();
+
+    return [
+      'trashed' => (string) ($row['trashed'] ?? 'no row'),
+      'deleted' => (string) ($row['deleted'] ?? 'no row'),
+    ];
+  }
+
+  /**
    * Helper: the trash hooks recorded since the last reset.
    *
    * @return list<string>

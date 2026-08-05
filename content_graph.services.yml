@@ -269,6 +269,7 @@ services:
       - '@file_system'
       - '@content_graph.sensitive_field_redactor'
       - '@config.factory'
+      - '@content_graph.trash_bridge'
   Drupal\content_graph\GraphIndexerInterface: '@content_graph.indexer'
 
   content_graph.backfiller:

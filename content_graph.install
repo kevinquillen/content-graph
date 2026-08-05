@@ -80,7 +80,17 @@ function content_graph_schema(): array {
       'label' => ['type' => 'varchar', 'length' => 512],
       'content_hash' => ['type' => 'char', 'length' => 64, 'not null' => TRUE],
       'changed' => ['type' => 'int', 'unsigned' => TRUE],
+      // Hard deleted: the entity is gone. The row is kept as a tombstone
+      // so the graph can answer "this existed and no longer does", but it
+      // is not traversable and not packageable.
       'deleted' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
+      // Soft deleted: the entity is in Trash's bin and still exists. A
+      // deliberately separate state, because the two answer different
+      // questions. A tombstone means there is nothing left to promote; a
+      // trashed entity is still traversable and still packageable, and
+      // promoting it is how a deletion reaches another environment at all.
+      // Always 0 on a site without Trash, which has no soft deletion.
+      'trashed' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
       'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
       'updated_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
       // The full normalized + redacted entity payload as JSON. Lets
@@ -418,4 +428,41 @@ function content_graph_update_10003(): void {
  */
 function content_graph_update_10004(): void {
   \Drupal::configFactory()->getEditable('content_graph.deletions')->delete();
+}
+
+/**
+ * Adds the trashed column so the projection can see Trash's soft deletes.
+ *
+ * Without Trash a delete fires hook_entity_delete and the row is
+ * tombstoned. With Trash the same delete is a save, so it arrives as an
+ * update and the row was refreshed as live — the graph reported trashed
+ * content as present.
+ *
+ * It cannot reuse `deleted`, which means "gone, nothing left to promote"
+ * and is what the traversal and the packager filter on. A trashed entity
+ * still exists and must stay packageable, since promoting it is how a
+ * deletion reaches another environment at all.
+ *
+ * Run `drush content-graph:rebuild` afterwards to backfill the column for
+ * entities that have not changed since the update. Until then existing
+ * rows read as not trashed, which is what they read as today.
+ */
+function content_graph_update_10005(): void {
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+  $schemaApi = $connection->schema();
+  if ($schemaApi->tableExists('content_graph_entity') && !$schemaApi->fieldExists('content_graph_entity', 'trashed')) {
+    $schemaApi->addField('content_graph_entity', 'trashed', [
+      'type' => 'int',
+      'size' => 'tiny',
+      'not null' => TRUE,
+      'default' => 0,
+      'description' => 'Whether the entity is in Trash\'s bin. Distinct from deleted, which is a tombstone.',
+    ]);
+  }
+  \Drupal::messenger()->addStatus(t('Added the trashed column to content_graph_entity. Run <code>drush content-graph:rebuild</code> to backfill it for existing rows.'));
 }

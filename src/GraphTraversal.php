@@ -457,6 +457,10 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
       'label' => $row['label'],
       'content_hash' => $row['content_hash'],
       'deleted' => (int) $row['deleted'],
+      // Reported alongside, never instead: a trashed entity is still
+      // reachable and still packageable, so consumers that want to know it
+      // is in the bin have to be told rather than shown an absence.
+      'trashed' => (int) ($row['trashed'] ?? 0),
     ];
   }
 
