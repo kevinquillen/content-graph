@@ -301,6 +301,54 @@ A failure mid-apply automatically rolls back every entity write
 state is never persisted. Pass `--no-rollback` to keep partial state
 when debugging.
 
+### Deletions
+
+Deletions promote as state, not as an event, by depending on the
+[Trash](https://www.drupal.org/project/trash) module. Trash implements soft
+deletion as a `deleted` timestamp base field and leaves the entity in place,
+so a deleted entity is still there to be traversed, packaged and applied.
+The timestamp travels as an ordinary field value on the ordinary
+create/update path — there is no tombstone format, no deletion manifest and
+no destructive apply path.
+
+That also bounds the blast radius of every bug in this area, including the
+ones not yet found. A mistake in the packager, planner or applier leaves
+content recoverable from a UI rather than gone.
+
+Trash is a hard dependency of `content_graph_remote` and
+`content_graph_staging`, not of `content_graph` itself. The projection,
+packaging and query surfaces work fine on a site that never deletes
+anything, and forcing a contrib dependency on every consumer to serve
+promotion is the wrong trade. Requiring it on the promotion modules gets the
+property that matters: no site can install promotion and then silently
+ignore incoming deletions.
+
+Three things to know when running this:
+
+- **Both ends must enable Trash for the same entity types.**
+  `trash.settings` `enabled_entity_types` decides which types get the
+  `deleted` field. A source with nodes enabled pushing to a target without
+  produces a package carrying a field the target cannot store, and the
+  import is blocked at preflight with a `missing_field` finding naming the
+  remedy.
+- **Restoring propagates too.** A restore clears the timestamp, and the
+  applier reads its absence as a restore rather than as "leave alone",
+  handing the work to Trash so its own restore handlers run.
+- **Purging does not propagate, by design.** Emptying the trash fires a real
+  `entity_delete`, and that is the hard deletion this design exists to
+  avoid pushing between environments. Drupal has no referential integrity on
+  entity references: deleting a node, media item, file, user or block leaves
+  every reference to it dangling with no error raised anywhere, and the
+  source can only see the referrers its own graph knows about. A target
+  routinely holds content the source has never seen. So purge stays a
+  deliberate per-environment admin action, taken by someone looking at that
+  environment.
+
+The projection records the two states separately.
+`content_graph_entity.deleted` is a tombstone, meaning hard-deleted and no
+longer traversable or packageable; `trashed` means the entity is in the bin
+and still both. Closure results report both.
+
 ## Admin UI
 
 Two browser equivalents to the Drush surface, behind their own
