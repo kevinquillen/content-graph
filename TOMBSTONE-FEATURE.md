@@ -6,6 +6,124 @@ is being built, and the decisions behind it.
 The module promotes content that is present. It has never told a target
 that something is gone. This is that feature.
 
+## Picking this up cold
+
+Written for a session with no prior context. Read this section first.
+
+### Two repos, and only one of them gets commits
+
+`content_graph` is developed here and **vendored** into the Drupal site as
+tracked files, not a submodule and not a composer path repo:
+
+- `~/Projects/content_graph_module` is the module's own repo and the home
+  of its real history. **Commit here, in logical per-defect commits.**
+- `~/Projects/PTELS/docroot/modules/custom/content_graph` is the vendored
+  copy. It is where DDEV, PHPUnit and the linter run, so edit and test
+  there. **Do not commit there.** Kevin commits that side himself, in
+  periodic lumps, reusing one generic message.
+
+**Paths differ per machine, so check before trusting them.** An earlier
+session wrote `~/Projects/digitalpromise` and `~/Projects/content_graph`,
+which are that machine's names for the same two repos. `~/Projects/PTELS`
+is the site checkout whose DDEV project is still *named* `digitalpromise`,
+and `~/Projects/content_graph` here is a stale unrelated tree with no git
+history — not the module repo. Confirm with `git -C <path> log` first.
+
+So the loop is: edit and test in the site checkout, mirror changed files to
+the module repo, commit there. Always finish by confirming the trees agree:
+
+```
+diff -rq ~/Projects/PTELS/docroot/modules/custom/content_graph \
+         ~/Projects/content_graph_module | grep -v '\.git\|settings.local.json'
+```
+
+Mirroring is gated on Kevin signing off, not on an edit being finished.
+
+### Running things
+
+Everything runs through DDEV from `~/Projects/PTELS`:
+
+```
+ddev linter --fix # PHPCS + PHPStan, never truncate its output
+ddev exec 'vendor/bin/phpunit --filter SomeTest (module path)'
+```
+
+**Never run the full content_graph suite as a routine check.** It is ~14
+minutes against ~22 seconds for one class, and Kevin runs it himself.
+Filter to what changed and say so if a change plausibly reaches wider.
+
+The cost is structural: 164 unit tests run in 1.16s, 279 kernel tests take
+~832s. `KernelTestBase::setUp()` is the expense. Anything provable without
+a container belongs in a unit test.
+
+Two dead ends already investigated, do not re-propose. `paratest` needs
+PHPUnit ^13 while Drupal ships 11.x. And `#[RunTestsInSeparateProcesses]`
+is not the cost: stripping it from all 57 kernel files made the suite
+*slower*, 11:44 to 13:46, with all tests still passing.
+
+### Traps already paid for
+
+- **A service factory must never return NULL.** Drush's ReverseContainer
+  walks constructor arguments, so a NULL service breaks *every* Drush
+  command including `pm:install`. Use a null-object class. See
+  `NullNeo4jClient`.
+- **Never `private readonly` on a class extending a Drupal base** that
+  already declares the property, or that gets serialized. `FormBase` and
+  `ControllerBase` both bite. Use `protected`, never `readonly`.
+- **Taxonomy terms are authored on production** and pulled downward so IDs
+  never diverge. Do not suggest creating them locally and promoting up.
+- **The import queue is deliberately not on cron.** Draining
+  `content_graph_import` is a scheduled ops job by choice.
+
+### Environment state as of 2026-08-05
+
+Two machines are in play and their sites differ. On the machine holding
+`~/Projects/PTELS`:
+
+- Module repo branch: `feat/delete-push`. The site checkout is on
+  `test/content-graph`.
+- `trash` is **composer-installed but not enabled** on this site, so
+  `trash.manager` does not exist in the container and nothing exercises
+  the feature outside the test suite. The kernel tests enable it
+  themselves, so they run regardless.
+- `content_graph_neo4j` is enabled but **not configured**, which is
+  harmless now but was the source of the NULL-service saga.
+- `content_graph_api` is **not enabled**, so none of the read-API work is
+  exercised by a normal push.
+- The site working tree is intentionally dirty; that is Kevin's to commit.
+
+The earlier machine had trash enabled with `enabled_entity_types` set to
+`node` only.
+
+### Verifying the feature still works
+
+```
+ddev exec 'vendor/bin/phpunit --filter TrashIntegrationTest (module path)'
+```
+
+Twelve tests, and four of them carry the feature:
+
+- `testTrashStateSurvivesPackageRoundTrip` — trashes on the source,
+  packages, applies onto a live target, asserts the target ends up trashed
+  and still present.
+- `testRestoreSurvivesPackageRoundTrip` — the same in reverse, which is
+  the direction the serializer cannot express, since a restored entity
+  packages with no `deleted` key at all.
+- `testPromotedTrashFiresTrashHooks` and
+  `testPromotedRestoreFiresTrashHooks` — that promoting hands the state to
+  Trash rather than writing a field behind its back.
+
+The first three tests in the file passed while the feature was broken,
+because the packager could not load trashed entities and nothing noticed
+until a round trip existed. Treat any test here that does not fail when
+the behaviour is removed as decoration.
+
+**Container rebuilds matter in these tests.** Trash registers its
+per-entity-type handlers from a compiler pass that reads `trash.settings`
+while the container is being built, so enabling an entity type in `setUp()`
+leaves it with no handler until `rebuildContainer()` is called. A test that
+silently gets a NULL handler will pass for the wrong reason.
+
 ## What already exists
 
 More than expected, which changes where the work starts.
@@ -208,40 +326,91 @@ is absent. That is not a "without Trash" deletion mode, which does not
 exist; it is that `content_graph` alone is a legitimate installation and
 the matcher and access filter run there too.
 
-## What is left
+## What was left, and what happened to it
 
-- [ ] **Round-trip test through an actual package.** The pieces are
-      verified separately: the timestamp serializes, the matcher resolves
-      a trashed entity. Nothing yet asserts trash-on-source then
-      push-then-apply leaves the target trashed. This is the one that
-      proves the feature.
-- [ ] **Decide whether restore propagates.** Restoring clears the
-      timestamp, which is also just a field value, so it should travel the
-      same way. Worth confirming rather than assuming, since `NULL` and
-      "absent" are easy to conflate in the applier.
-- [ ] **Trash config must match on both ends.** `trash.settings`
-      `enabled_entity_types` decides which types get the `deleted` field.
-      A source with nodes enabled and a target without produces a package
-      carrying a field the target does not have. `StructuralPreflight`
-      already catches this and blocks with a `missing_field` finding,
-      which is the right outcome, but the message names the field rather
-      than saying "enable Trash for nodes on the target". Worth improving,
-      since it is the mismatch people will actually hit.
-- [ ] **Purge does not propagate, and should not.** Emptying the trash
-      fires a real `entity_delete`, which is the original problem again.
-      Purge is a deliberate per-environment admin action, which is exactly
-      where deletion belongs. Document it rather than build it.
-- [ ] **Decide the fate of `content_graph.deletions` config.** The
-      `DeletionPolicy` enum and resolver from `65fc123` predate this
-      design and now have no caller. Either delete them or repurpose them
-      to gate whether a target honours an incoming trash state at all.
-      Leaving them as-is is the worst option: config that implies a
-      capability nothing implements.
-- [ ] **Note on `setInternal(TRUE)`.** Trash marks `deleted` internal,
-      meaning not part of its public API. Propagating it is deliberate and
-      defensible, since it is the actual state, but a future Trash version
-      could change the storage without considering this use. Worth a test
-      that fails loudly if the field disappears.
+All of the 2026-08-05 list is closed. Kept with its outcome, because
+several of them turned out to be different problems than they looked.
+
+- [x] **Round-trip test through an actual package.** Already existed by the
+      time the list was written; the checkbox was stale.
+      `testTrashStateSurvivesPackageRoundTrip`.
+- [x] **Decide whether restore propagates.** It did not, and could not
+      have. The serializer skips fields that serialize to nothing
+      (`ContentEntitySerializer.php:176`), so a restored entity packages
+      with no `deleted` key at all — not a NULL, an absence. The applier
+      writes only the fields the payload carries, which is deliberate and
+      load-bearing: "absent means leave alone" is what stops an import
+      blanking everything the package does not mention. So the fix could
+      not be in the serializer. `TrashStateApplier` reads absence as a
+      restore in the one place that knows the field is Trash's and the
+      target is currently trashed, and hands the restore to Trash.
+- [x] **Trash config must match on both ends.** The preflight message now
+      names the remedy — `trash.settings enabled_entity_types` on the
+      target, or installing Trash if the site lacks it — chosen by whether
+      trash is installed. Matched on field name *and* type, so a site's own
+      field called `deleted` collects no irrelevant advice.
+- [x] **Purge does not propagate, and should not.** Documented in the
+      README under Deletions rather than built.
+- [x] **Decide the fate of `content_graph.deletions` config.** Deleted.
+      Trash is the central bus for what a deletion means; the target's real
+      gate is `trash.settings`, and a second gate would be config implying
+      a capability nothing implements. `update_10004` removes the active
+      config object.
+- [x] **Note on `setInternal(TRUE)`.**
+      `testTrashStillStoresStateInTheDeletedField` asserts the field
+      exists, is still provided by `trash`, and is still marked internal.
+      It fails loudly if a Trash release moves the storage.
+
+## What the list did not know about
+
+Three problems found while closing it. Two were real defects in the shipped
+feature.
+
+**Promoting a trash bypassed Trash entirely.** Writing `deleted` as a plain
+field value trashes the row and nothing else. A local soft delete is
+bracketed by Trash's handler and its storage hooks, which is where the
+behaviour actually lives — the default handler skips Pathauto and removes
+the path aliases and menu links core would have removed on a hard delete.
+A promoted deletion left the target with an alias still pointing at trashed
+content. The timestamp is still written directly, because Trash's own path
+stamps the request time and the source's deletion time is the value worth
+keeping, but the handler and hooks now run around that write.
+
+**The projection reported trashed content as live.** This is the one worth
+remembering, because the instinct is backwards. *Without* Trash the index is
+correct: `delete()` fires `hook_entity_delete`, the indexer tombstones the
+row. *With* Trash the same `delete()` is a save, so it arrives as
+`hook_entity_update` and `indexEntity()` refreshed the row with `deleted`
+hardcoded to 0. Installing Trash more widely would have guaranteed the
+broken case rather than the working one.
+
+The fix could not be to set `deleted` from the trash state.
+`content_graph_entity.deleted` means "tombstone: gone", and it is what
+`GraphTraversal` filters on in four places and `ContentPackageBuilder` skips
+on in three. Writing it for a trashed entity makes trashed content
+unpackageable — which is the entire feature. They are two columns because
+they are two states, and `trashed` is the new one. `update_10005` adds it;
+`drush content-graph:rebuild` backfills.
+
+**Everything that touches Trash now goes through `TrashBridge`.** Three
+callers needed the conversation and duck-typing `trash.manager` at each
+would have spread knowledge of an optional contrib module across the
+codebase.
+
+## Still open
+
+- [ ] **The per-bundle asymmetry is untested.** Trash adds the `deleted`
+      base field per *entity type*, but `TrashStorageTrait::delete()` only
+      soft-deletes when the *bundle* is enabled too. So on a type enabled
+      for some bundles only, every bundle carries the field while only the
+      listed ones soft-delete. `TrashBridge::managesDeletion()` tests the
+      field, so it answers TRUE for a bundle Trash will not actually
+      soft-delete. Reasoning says this lands correctly — the storage's
+      query alteration filters on the column for the whole type — but
+      nothing asserts it.
+- [ ] **Trash is not enabled on the PTELS site.** The feature is proven by
+      kernel tests, which enable it themselves. It has not been exercised
+      by a real push between two real environments.
 
 ## Superseded
 
@@ -275,3 +444,15 @@ Step 1 was built and is now the open question above.
   ReverseContainer walks constructor arguments, so every Drush command on
   the site failed, including `pm:install`. It surfaced as "Trash will not
   install". Fixed with null-object classes.
+- 2026-08-05, second session, different machine: closed the whole open
+  list. Deleted the deletion policy config, extracted `TrashBridge`, made
+  the applier run Trash's own delete and restore path, taught the
+  projection to record soft deletes in a new `trashed` column, and pointed
+  the preflight message at the actual remedy.
+- 2026-08-05: established what Trash can cover. The gate is the storage
+  class — anything whose storage is or extends `SqlContentEntityStorage` —
+  not the entity class, so an entity extending `ContentEntityBase` on
+  custom or external storage would not qualify. On this site that excludes
+  nothing: all 18 content entity types are supportable, core and contrib
+  alike. Supported is not enabled; `trash.settings` remains opt-in per
+  type and optionally per bundle.
