@@ -6,6 +6,7 @@ namespace Drupal\Tests\content_graph_arangodb\Unit;
 
 use ArangoDBClient\Connection;
 use Drupal\content_graph_arangodb\ArangoDbClientFactory;
+use Drupal\content_graph_arangodb\NullArangoDbClient;
 use Drupal\Core\Site\Settings;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
@@ -29,7 +30,7 @@ final class ArangoDbClientFactoryTest extends TestCase {
   }
 
   /**
-   * Missing settings yield no client rather than an exception.
+   * Missing settings yield a null object, not NULL and not an exception.
    *
    * This deliberately reverses the original contract. Throwing here put
    * the failure at *container build*, because this is a factory service,
@@ -37,21 +38,27 @@ final class ArangoDbClientFactoryTest extends TestCase {
    * Drush command including ones that never touch ArangoDB. `drush
    * php:eval` could not run at all.
    *
-   * The intent behind the exception, that misconfiguration must not
-   * silently do nothing, is preserved a layer up: the sync service logs an
-   * explicit error the first time it is asked to work without a client,
-   * and the Drush commands say so plainly. The condition stays loud
-   * without being fatal to unrelated code.
+   * Returning NULL was the first attempt and was worse: a Symfony service
+   * cannot be NULL, and Drush's ReverseContainer walks constructor
+   * arguments to map a command back to its service ID, so a NULL there
+   * broke *every* Drush command on the site, including `pm:install`. The
+   * null object keeps the container coherent.
+   *
+   * It deliberately does not implement the client interface, so nothing
+   * can run a query against it and silently receive nothing. The intent
+   * behind the original exception, that misconfiguration must not quietly
+   * do nothing, is preserved a layer up: the sync service logs and the
+   * Drush commands report.
    */
-  public function testMissingSettingsYieldsNoClient(): void {
-    $this->assertNull(ArangoDbClientFactory::fromSettings(new Settings([])));
+  public function testMissingSettingsYieldsNullObject(): void {
+    $this->assertInstanceOf(NullArangoDbClient::class, ArangoDbClientFactory::fromSettings(new Settings([])));
   }
 
   /**
    * An empty endpoint is treated the same as absent settings.
    */
-  public function testEmptyEndpointYieldsNoClient(): void {
-    $this->assertNull(ArangoDbClientFactory::fromSettings(
+  public function testEmptyEndpointYieldsNullObject(): void {
+    $this->assertInstanceOf(NullArangoDbClient::class, ArangoDbClientFactory::fromSettings(
       new Settings(['content_graph_arangodb' => ['endpoint' => '']]),
     ));
   }

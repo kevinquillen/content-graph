@@ -59,7 +59,7 @@ final class Neo4jSync implements Neo4jSyncInterface {
   private bool $warnedUnconfigured = FALSE;
 
   public function __construct(
-    private readonly ?ClientInterface $neo4j,
+    private readonly ClientInterface|NullNeo4jClient $neo4j,
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly LoggerInterface $logger,
     private readonly LanguageManagerInterface $languageManager,
@@ -80,7 +80,7 @@ final class Neo4jSync implements Neo4jSyncInterface {
    * is a watchdog entry for every save on a misconfigured site.
    */
   private function unavailable(): bool {
-    if ($this->neo4j !== NULL) {
+    if (!$this->neo4j instanceof NullNeo4jClient) {
       return FALSE;
     }
     if (!$this->warnedUnconfigured) {

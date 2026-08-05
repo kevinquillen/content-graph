@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\Tests\content_graph_neo4j\Unit;
 
 use Drupal\content_graph_neo4j\Neo4jClientFactory;
+use Drupal\content_graph_neo4j\NullNeo4jClient;
 use Drupal\Core\Site\Settings;
 use Laudis\Neo4j\Contracts\ClientInterface;
 use PHPUnit\Framework\Attributes\Group;
@@ -29,7 +30,7 @@ final class Neo4jClientFactoryTest extends TestCase {
   }
 
   /**
-   * Missing settings yield no client rather than an exception.
+   * Missing settings yield a null object, not NULL and not an exception.
    *
    * This deliberately reverses the original contract. Throwing here put
    * the failure at *container build*, because this is a factory service,
@@ -37,21 +38,27 @@ final class Neo4jClientFactoryTest extends TestCase {
    * Drush command including ones that never touch Neo4j. `drush
    * php:eval` could not run at all.
    *
-   * The intent behind the exception, that misconfiguration must not
-   * silently do nothing, is preserved a layer up: the sync service logs an
-   * explicit error the first time it is asked to work without a client,
-   * and the Drush commands say so plainly. The condition stays loud
-   * without being fatal to unrelated code.
+   * Returning NULL was the first attempt and was worse: a Symfony service
+   * cannot be NULL, and Drush's ReverseContainer walks constructor
+   * arguments to map a command back to its service ID, so a NULL there
+   * broke *every* Drush command on the site, including `pm:install`. The
+   * null object keeps the container coherent.
+   *
+   * It deliberately does not implement the client interface, so nothing
+   * can run a query against it and silently receive nothing. The intent
+   * behind the original exception, that misconfiguration must not quietly
+   * do nothing, is preserved a layer up: the sync service logs and the
+   * Drush commands report.
    */
-  public function testMissingSettingsYieldsNoClient(): void {
-    $this->assertNull(Neo4jClientFactory::fromSettings(new Settings([])));
+  public function testMissingSettingsYieldsNullObject(): void {
+    $this->assertInstanceOf(NullNeo4jClient::class, Neo4jClientFactory::fromSettings(new Settings([])));
   }
 
   /**
    * An empty uri is treated the same as absent settings.
    */
-  public function testEmptyUriYieldsNoClient(): void {
-    $this->assertNull(Neo4jClientFactory::fromSettings(
+  public function testEmptyUriYieldsNullObject(): void {
+    $this->assertInstanceOf(NullNeo4jClient::class, Neo4jClientFactory::fromSettings(
       new Settings(['content_graph_neo4j' => ['uri' => '']]),
     ));
   }

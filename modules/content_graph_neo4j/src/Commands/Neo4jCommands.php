@@ -6,6 +6,7 @@ namespace Drupal\content_graph_neo4j\Commands;
 
 use Drupal\content_graph_neo4j\Neo4jSyncInterface;
 use Drush\Attributes as CLI;
+use Drupal\content_graph_neo4j\NullNeo4jClient;
 use Drush\Commands\DrushCommands;
 use Laudis\Neo4j\Contracts\ClientInterface;
 
@@ -16,7 +17,7 @@ final class Neo4jCommands extends DrushCommands {
 
   public function __construct(
     private readonly Neo4jSyncInterface $sync,
-    private readonly ?ClientInterface $client,
+    private readonly ClientInterface|NullNeo4jClient $client,
   ) {
     parent::__construct();
   }
@@ -34,7 +35,7 @@ final class Neo4jCommands extends DrushCommands {
    *   TRUE when there is no client, having already told the user.
    */
   private function notConfigured(): bool {
-    if ($this->client !== NULL) {
+    if (!$this->client instanceof NullNeo4jClient) {
       return FALSE;
     }
     $this->io()->error('Neo4j is not configured. Set $settings["content_graph_neo4j"] in settings.php.');
