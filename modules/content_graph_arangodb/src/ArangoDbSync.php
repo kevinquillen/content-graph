@@ -51,7 +51,7 @@ class ArangoDbSync implements ArangoDbSyncInterface {
   private bool $warnedUnconfigured = FALSE;
 
   public function __construct(
-    private readonly ?Connection $arango,
+    private readonly Connection|NullArangoDbClient $arango,
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly EntityRepositoryInterface $entityRepository,
     private readonly EntityPayloadProviderInterface $payloadProvider,
@@ -74,7 +74,7 @@ class ArangoDbSync implements ArangoDbSyncInterface {
    * is a watchdog entry for every save on a misconfigured site.
    */
   private function unavailable(): bool {
-    if ($this->arango !== NULL) {
+    if (!$this->arango instanceof NullArangoDbClient) {
       return FALSE;
     }
     if (!$this->warnedUnconfigured) {

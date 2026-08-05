@@ -32,21 +32,19 @@ final class ArangoDbClientFactory {
   /**
    * Builds a configured ArangoDB Connection from $settings.
    *
-   * Returns NULL rather than throwing when unconfigured. Throwing put the
-   * failure at container build rather than first use, so enabling the
-   * module without settings broke every request, including those that
-   * never touch ArangoDB. ArangoDbSync logs instead, keeping the
-   * condition loud without being fatal to unrelated code.
+   * Returns a NullArangoDbClient rather than NULL when unconfigured.
    *
-   * Formerly: threw RuntimeException when the connection block was
-   * missing or
-   * incomplete so misconfiguration fails loudly at first use instead
-   * of silently no-op'ing every sync attempt.
+   * A Symfony service cannot be NULL. Returning it made the container
+   * inject NULL wherever this service was wired, and Drush's
+   * ReverseContainer walks constructor arguments to map a command back to
+   * its service ID, so every Drush command on the site failed. A real
+   * object that is deliberately not a Connection keeps the container happy
+   * while making misconfiguration impossible to mistake for success.
    */
-  public static function fromSettings(Settings $settings): ?Connection {
+  public static function fromSettings(Settings $settings): Connection|NullArangoDbClient {
     $config = $settings::get('content_graph_arangodb');
     if (!is_array($config) || empty($config['endpoint'])) {
-      return NULL;
+      return new NullArangoDbClient();
     }
     return new Connection([
       ConnectionOptions::OPTION_ENDPOINT => (string) $config['endpoint'],

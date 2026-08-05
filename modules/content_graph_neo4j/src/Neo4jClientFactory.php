@@ -30,7 +30,7 @@ use Laudis\Neo4j\Contracts\ClientInterface;
 final class Neo4jClientFactory {
 
   /**
-   * Builds a Neo4j client, or NULL when no connection is configured.
+   * Builds a Neo4j client, or a NullNeo4jClient when none is configured.
    *
    * Returning NULL rather than throwing is deliberate, and a correction.
    * Throwing here made the failure land at *container build* rather than
@@ -44,10 +44,10 @@ final class Neo4jClientFactory {
    * asked to do anything without a client, so the condition is still
    * loud, just no longer fatal to unrelated code.
    */
-  public static function fromSettings(Settings $settings): ?ClientInterface {
+  public static function fromSettings(Settings $settings): ClientInterface|NullNeo4jClient {
     $config = $settings::get('content_graph_neo4j');
     if (!is_array($config) || empty($config['uri'])) {
-      return NULL;
+      return new NullNeo4jClient();
     }
     $auth = Authenticate::basic(
       (string) ($config['username'] ?? ''),

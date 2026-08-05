@@ -9,6 +9,7 @@ use ArangoDBClient\Statement;
 use Drupal\content_graph_arangodb\ArangoDbSync;
 use Drupal\content_graph_arangodb\ArangoDbSyncInterface;
 use Drush\Attributes as CLI;
+use Drupal\content_graph_arangodb\NullArangoDbClient;
 use Drush\Commands\DrushCommands;
 
 /**
@@ -18,7 +19,7 @@ final class ArangoDbCommands extends DrushCommands {
 
   public function __construct(
     private readonly ArangoDbSyncInterface $sync,
-    private readonly ?Connection $client,
+    private readonly Connection|NullArangoDbClient $client,
   ) {
     parent::__construct();
   }
@@ -36,7 +37,7 @@ final class ArangoDbCommands extends DrushCommands {
    *   TRUE when there is no client, having already told the user.
    */
   private function notConfigured(): bool {
-    if ($this->client !== NULL) {
+    if (!$this->client instanceof NullArangoDbClient) {
       return FALSE;
     }
     $this->io()->error('ArangoDB is not configured. Set $settings["content_graph_arangodb"] in settings.php.');
