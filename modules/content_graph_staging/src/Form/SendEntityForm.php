@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph_staging\Form;
 
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\content_graph\TrashAwareLoader;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -27,6 +28,7 @@ final class SendEntityForm extends FormBase {
     protected StagingDispatcherInterface $dispatcher,
     protected EntityTypeManagerInterface $entityTypeManager,
     protected AccountInterface $currentUser,
+    protected TrashAwareLoader $trashAwareLoader,
   ) {
   }
 
@@ -38,6 +40,7 @@ final class SendEntityForm extends FormBase {
       $container->get(StagingDispatcherInterface::class),
       $container->get('entity_type.manager'),
       $container->get('current_user'),
+      $container->get(TrashAwareLoader::class),
     );
   }
 
@@ -298,9 +301,7 @@ final class SendEntityForm extends FormBase {
     if ($entityType === '' || $uuid === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
       throw new NotFoundHttpException();
     }
-    $storage = $this->entityTypeManager->getStorage($entityType);
-    $matches = $storage->loadByProperties(['uuid' => $uuid]);
-    $entity = $matches !== [] ? reset($matches) : NULL;
+    $entity = $this->trashAwareLoader->loadByUuid($entityType, $uuid);
     if (!$entity instanceof EntityInterface) {
       throw new NotFoundHttpException();
     }

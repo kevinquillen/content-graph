@@ -7,3 +7,4 @@ dependencies:
   - content_graph:content_graph
   - key:key
   - trash:trash
+  - views_bulk_operations:views_bulk_operations
