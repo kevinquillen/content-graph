@@ -113,12 +113,26 @@ services:
       - '@entity_field.manager'
   Drupal\content_graph\Import\StructuralPreflightInterface: '@content_graph.import.structural_preflight'
 
+  content_graph.trash_bridge:
+    class: Drupal\content_graph\TrashBridge
+    arguments:
+      - '@service_container'
+  Drupal\content_graph\TrashBridge: '@content_graph.trash_bridge'
+
   content_graph.trash_aware_loader:
     class: Drupal\content_graph\TrashAwareLoader
     arguments:
       - '@entity_type.manager'
-      - '@service_container'
+      - '@content_graph.trash_bridge'
   Drupal\content_graph\TrashAwareLoader: '@content_graph.trash_aware_loader'
+
+  content_graph.import.trash_state_applier:
+    class: Drupal\content_graph\Import\TrashStateApplier
+    arguments:
+      - '@entity_type.manager'
+      - '@module_handler'
+      - '@content_graph.trash_bridge'
+  Drupal\content_graph\Import\TrashStateApplier: '@content_graph.import.trash_state_applier'
 
   content_graph.import.entity_matcher:
     class: Drupal\content_graph\Import\UuidEntityMatcher
@@ -182,6 +196,7 @@ services:
       - '@entity_type.manager'
       - '@content_graph.import.entity_matcher'
       - '@content_graph.import.field_rehydrator_registry'
+      - '@content_graph.import.trash_state_applier'
   Drupal\content_graph\Import\EntityApplierInterface: '@content_graph.import.entity_applier'
 
   content_graph.import.asset_applier:
