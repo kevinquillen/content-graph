@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Import;
 
+use Drupal\content_graph\TrashBridge;
 use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
@@ -28,6 +29,7 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
     private ModuleHandlerInterface $moduleHandler,
     private EntityTypeBundleInfoInterface $bundleInfo,
     private EntityFieldManagerInterface $fieldManager,
+    private TrashBridge $trash,
   ) {
   }
 
@@ -107,6 +109,23 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
           'field' => $field['field'],
           'expected' => $field['type'],
           'actual' => $actualType,
+        ];
+      }
+      elseif (
+        $field['field'] === TrashBridge::DELETED_FIELD
+        && $field['type'] === 'timestamp'
+        && !$this->trash->isEnabledFor($field['entity_type'], $field['bundle'])
+      ) {
+        $findings[] = [
+          'code' => 'trash_bundle_not_enabled',
+          'message' => sprintf(
+            'Trash is not enabled for bundle "%s" of entity type "%s" on the target. Add that bundle to trash.settings enabled_entity_types before importing its deletion state.',
+            $field['bundle'],
+            $field['entity_type'],
+          ),
+          'entity_type' => $field['entity_type'],
+          'bundle' => $field['bundle'],
+          'field' => $field['field'],
         ];
       }
     }

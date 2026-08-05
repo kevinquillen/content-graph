@@ -58,9 +58,20 @@ final class TrashBridge {
     if (!$entity instanceof FieldableEntityInterface) {
       return FALSE;
     }
-    return $entity->getFieldDefinition(self::DELETED_FIELD)
+    return $this->isEnabledFor($entity->getEntityTypeId(), $entity->bundle())
+      && $entity->getFieldDefinition(self::DELETED_FIELD)
       ?->getFieldStorageDefinition()
         ->getProvider() === 'trash';
+  }
+
+  /**
+   * Whether Trash is enabled for an entity type and bundle.
+   */
+  public function isEnabledFor(string $entityTypeId, ?string $bundle = NULL): bool {
+    $manager = $this->manager();
+    return $manager !== NULL
+      && method_exists($manager, 'isEntityTypeEnabled')
+      && $manager->isEntityTypeEnabled($entityTypeId, $bundle);
   }
 
   /**

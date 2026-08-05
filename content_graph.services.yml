@@ -111,6 +111,7 @@ services:
       - '@module_handler'
       - '@entity_type.bundle.info'
       - '@entity_field.manager'
+      - '@content_graph.trash_bridge'
   Drupal\content_graph\Import\StructuralPreflightInterface: '@content_graph.import.structural_preflight'
 
   content_graph.trash_bridge:
