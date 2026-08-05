@@ -108,6 +108,14 @@ final readonly class ImportApplier implements ImportApplierInterface {
           $key = $item->entityType . ':' . $item->uuid;
           $payload = $payloads[$key] ?? NULL;
 
+          // Informational rows name an entity the package does not
+          // contain, so there is nothing to write and the payload check
+          // below would abort the whole run on them.
+          if (!$item->status->isApplicable()) {
+            $this->emitProgress($progress, $processed, $total, $item);
+            continue;
+          }
+
           if ($payload === NULL && $item->status !== PlanItemStatus::SkipIdentical) {
             $results[] = new ApplyItemResult(
               entityType: $item->entityType,

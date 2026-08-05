@@ -229,6 +229,39 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
    */
 
   /**
+   * Phrases why a dependency could not be resolved.
+   *
+   * @param array<string, mixed> $missing
+   *   The traversal's missing entry.
+   * @param bool $required
+   *   Whether the edge that reached it came from a required field.
+   *
+   * @return string
+   *   An operator-facing explanation.
+   */
+  private function missingReason(array $missing, bool $required): string {
+    $severity = $required
+      ? 'Required dependency cannot be resolved'
+      : 'Optional reference cannot be resolved, and is not blocking';
+
+    return match ((string) ($missing['reason'] ?? 'missing')) {
+      'deleted' => sprintf(
+        '%s: deleted at the source and not present on the target.',
+        $severity,
+      ),
+      'missing_revision' => sprintf(
+        '%s: the exact revision it pins is absent from both package and target.',
+        $severity,
+      ),
+      'unresolved_uuid' => sprintf(
+        '%s: the reference names no uuid, so it cannot be matched on the target.',
+        $severity,
+      ),
+      default => sprintf('%s: absent from both package and target.', $severity),
+    };
+  }
+
+  /**
    * Detects an entity ID already occupied on the target by something else.
    *
    * Only meaningful on the create path. If the matcher found the entity by
@@ -309,12 +342,29 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
       if ($this->matcher->match($entityType, $uuid) !== NULL) {
         continue;
       }
+      // An optional reference to something absent everywhere is already
+      // dangling on the source, and Drupal tolerates that: a formatter
+      // skips an unresolvable target silently. Blocking it would mean
+      // content pointing at something purged long ago could never be
+      // promoted until someone edited the dead reference out. A required
+      // field still blocks, because there the reference is part of the
+      // content's contract rather than incidental to it.
+      $required = (bool) ($missing['required'] ?? TRUE);
+
       $items[] = new ImportPlanItem(
         entityType: $entityType,
         uuid: $uuid,
         bundle: NULL,
-        status: PlanItemStatus::MissingDependency,
-        reason: 'Referenced by the closure but absent from both package and target.',
+        status: $required
+          ? PlanItemStatus::MissingDependency
+          : PlanItemStatus::MissingOptionalDependency,
+        // The traversal already distinguishes "deleted at the source"
+        // from "never seen", and that distinction was being computed and
+        // then discarded. It is the difference between an operator
+        // looking for a missing package and one looking at an intentional
+        // deletion, so it belongs in the message.
+        reason: $this->missingReason($missing, $required),
+        detail: ['reason' => (string) ($missing['reason'] ?? 'missing')],
       );
     }
     return $items;
