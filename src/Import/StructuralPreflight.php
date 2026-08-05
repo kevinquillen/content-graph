@@ -83,12 +83,7 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
       if (!isset($definitions[$field['field']])) {
         $findings[] = [
           'code' => 'missing_field',
-          'message' => sprintf(
-            'Field "%s" on %s.%s is required but does not exist on the target.',
-            $field['field'],
-            $field['entity_type'],
-            $field['bundle'],
-          ),
+          'message' => $this->missingFieldMessage($field),
           'entity_type' => $field['entity_type'],
           'bundle' => $field['bundle'],
           'field' => $field['field'],
@@ -120,6 +115,47 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
       'passed' => $findings === [],
       'findings' => $findings,
     ];
+  }
+
+  /**
+   * Explains a missing field, naming the real remedy where one is known.
+   *
+   * Trash's `deleted` field earns a special case because it is the
+   * mismatch operators actually hit. Deletion promotes as trash state, so
+   * a source with Trash enabled for an entity type packages a `deleted`
+   * value; a target without it has nowhere to put that value and blocking
+   * is the right outcome. But the generic message sends the operator
+   * looking for a field to create, and the fix is a line of trash.settings
+   * on the target — or Trash itself, if the site does not have it.
+   *
+   * Recognised by name and type together, so a site's own field called
+   * `deleted` does not collect misleading advice.
+   *
+   * @param array{entity_type: string, bundle: string, field: string, type: string} $field
+   *   The required field the target does not have.
+   */
+  private function missingFieldMessage(array $field): string {
+    $message = sprintf(
+      'Field "%s" on %s.%s is required but does not exist on the target.',
+      $field['field'],
+      $field['entity_type'],
+      $field['bundle'],
+    );
+
+    if ($field['field'] !== 'deleted' || $field['type'] !== 'timestamp') {
+      return $message;
+    }
+
+    return $message . ' ' . ($this->moduleHandler->moduleExists('trash')
+      ? sprintf(
+        'This is Trash\'s soft-deletion field. The source has Trash enabled for "%s" and this site does not, so it cannot record that content was deleted. Add "%s" to trash.settings enabled_entity_types here.',
+        $field['entity_type'],
+        $field['entity_type'],
+      )
+      : sprintf(
+        'This is Trash\'s soft-deletion field. The source promotes deletions as trash state and this site does not have Trash installed, so it cannot record that content was deleted. Install the trash module and enable it for "%s".',
+        $field['entity_type'],
+      ));
   }
 
 }

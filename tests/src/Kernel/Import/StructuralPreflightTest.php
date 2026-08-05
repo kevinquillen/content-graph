@@ -118,4 +118,76 @@ final class StructuralPreflightTest extends KernelTestBase {
     $this->assertSame('nonexistent_module_xyz', $result['findings'][0]['name']);
   }
 
+  /**
+   * A missing trash field says how to fix it, not just what is absent.
+   *
+   * This is the mismatch operators actually hit: deletion promotes as
+   * trash state, so a source with Trash enabled for an entity type
+   * packages a `deleted` value that a target without it cannot store.
+   * Blocking is right; sending the operator off to create a field called
+   * "deleted" is not, when the fix is a line of trash.settings.
+   */
+  public function testMissingTrashFieldExplainsTheRealFix(): void {
+    $result = $this->preflight->check([
+      'modules' => [],
+      'bundles' => [],
+      'fields' => [
+        ['entity_type' => 'node', 'bundle' => 'article', 'field' => 'deleted', 'type' => 'timestamp'],
+      ],
+    ]);
+
+    $this->assertFalse($result['passed']);
+    $this->assertSame('missing_field', $result['findings'][0]['code']);
+    $this->assertStringContainsString('Trash', $result['findings'][0]['message']);
+    $this->assertStringContainsString(
+      'trash module',
+      $result['findings'][0]['message'],
+      'With Trash absent, the remedy is to install it.',
+    );
+  }
+
+  /**
+   * With Trash installed, the remedy is its settings rather than itself.
+   *
+   * The likelier of the two shapes: both sites run Trash, the source has
+   * the entity type enabled and the target does not, so the field exists
+   * on one and not the other. Telling that operator to install a module
+   * they already have would send them the wrong way.
+   */
+  public function testMissingTrashFieldPointsAtSettingsWhenTrashIsInstalled(): void {
+    $this->enableModules(['trash']);
+
+    $result = $this->container->get(StructuralPreflightInterface::class)->check([
+      'modules' => [],
+      'bundles' => [],
+      'fields' => [
+        ['entity_type' => 'node', 'bundle' => 'article', 'field' => 'deleted', 'type' => 'timestamp'],
+      ],
+    ]);
+
+    $this->assertFalse($result['passed']);
+    $this->assertStringContainsString('trash.settings enabled_entity_types', $result['findings'][0]['message']);
+    $this->assertStringNotContainsString('Install the trash module', $result['findings'][0]['message']);
+  }
+
+  /**
+   * A site's own field named "deleted" gets no misleading trash advice.
+   *
+   * The special case is recognised by name and type together, because
+   * "deleted" is an ordinary enough field name that matching on it alone
+   * would hand out irrelevant instructions.
+   */
+  public function testUnrelatedDeletedFieldGetsTheGenericMessage(): void {
+    $result = $this->preflight->check([
+      'modules' => [],
+      'bundles' => [],
+      'fields' => [
+        ['entity_type' => 'node', 'bundle' => 'article', 'field' => 'deleted', 'type' => 'boolean'],
+      ],
+    ]);
+
+    $this->assertFalse($result['passed']);
+    $this->assertStringNotContainsString('Trash', $result['findings'][0]['message']);
+  }
+
 }
