@@ -54,6 +54,8 @@ final class GraphIndexer implements GraphIndexerInterface {
    *   The sensitive field redactor.
    * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   Supplies the entity type and bundle exclusions that scope the graph.
+   * @param \Drupal\content_graph\TrashBridge $trash
+   *   Answers whether the entity being indexed is in Trash's bin.
    */
   public function __construct(
     private readonly GraphDatabaseInterface $database,
@@ -64,6 +66,7 @@ final class GraphIndexer implements GraphIndexerInterface {
     private readonly FileSystemInterface $fileSystem,
     private readonly SensitiveFieldRedactor $redactor,
     private readonly ConfigFactoryInterface $configFactory,
+    private readonly TrashBridge $trash,
   ) {
   }
 
@@ -188,7 +191,13 @@ final class GraphIndexer implements GraphIndexerInterface {
             'label' => mb_substr((string) $entity->label(), 0, 512),
             'content_hash' => $content_hash,
             'changed' => $changed,
+            // Reaching the indexer at all means the entity exists, so it is
+            // not a tombstone. It may still be in the bin: with Trash a
+            // soft delete is a save, so it arrives here as an ordinary
+            // update rather than as a deletion, and the row has to carry
+            // that or the graph reports trashed content as live.
             'deleted' => 0,
+            'trashed' => $this->trash->isTrashed($entity) ? 1 : 0,
             'created_at' => $now,
             'updated_at' => $now,
             'document' => $this->buildDocumentJson($entity, $normalized, $content_hash, $langcode),
@@ -236,8 +245,15 @@ final class GraphIndexer implements GraphIndexerInterface {
    * {@inheritdoc}
    */
   public function deleteEntity(string $entity_type, string $uuid): void {
+    // Trashed goes back to 0 on the way to a tombstone. Emptying the bin
+    // is a hard delete, and something that no longer exists is not in the
+    // bin — leaving both flags set would describe a state that cannot be.
     $this->database->connection()->update('content_graph_entity')
-      ->fields(['deleted' => 1, 'updated_at' => $this->time->getRequestTime()])
+      ->fields([
+        'deleted' => 1,
+        'trashed' => 0,
+        'updated_at' => $this->time->getRequestTime(),
+      ])
       ->condition('entity_type', $entity_type)
       ->condition('uuid', $uuid)
       ->execute();
