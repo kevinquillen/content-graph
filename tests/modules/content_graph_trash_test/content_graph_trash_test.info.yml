@@ -1,0 +1,8 @@
+name: 'Content Graph trash test'
+type: module
+description: 'Test fixture — records Trash''s soft-delete and restore hooks so a promoted trash state can be shown to fire the same sequence a local one does.'
+package: Testing
+core_version_requirement: ^11.2 || ^12
+dependencies:
+  - trash:trash
+hidden: true

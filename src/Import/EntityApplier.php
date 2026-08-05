@@ -83,6 +83,7 @@ final readonly class EntityApplier implements EntityApplierInterface {
     private EntityTypeManagerInterface $entityTypeManager,
     private EntityMatcherInterface $matcher,
     private FieldRehydratorRegistry $rehydrators,
+    private TrashStateApplier $trashState,
   ) {
   }
 
@@ -152,7 +153,16 @@ final readonly class EntityApplier implements EntityApplierInterface {
       $this->applyTranslations($entity, $payload, $warnings);
     }
     try {
-      $entity->save();
+      // A create can also land trashed, when the source deleted something
+      // this target never had. Passing wasTrashed = FALSE is not a
+      // simplification: a target that does not hold the entity cannot hold
+      // it trashed, so this is always the live-to-trashed transition and
+      // Trash's handlers run, which among other things stops Pathauto
+      // generating an alias for content that arrives already deleted.
+      $warnings = array_merge(
+        $warnings,
+        $this->trashState->saveWithTrashState($entity, $payload, FALSE, static fn () => $entity->save()),
+      );
     }
     catch (\Throwable $e) {
       // Race defense: Drupal wraps the underlying DB constraint
@@ -191,6 +201,11 @@ final readonly class EntityApplier implements EntityApplierInterface {
     }
 
     $warnings = [];
+
+    // Before the field loop: applying the payload overwrites `deleted`, so
+    // after it the field describes the source rather than the target.
+    $wasTrashed = $this->trashState->isTrashed($existing);
+
     foreach ($this->fieldValuesFromPayload($payload, $warnings) as $fieldName => $value) {
       if (!$existing->hasField($fieldName)) {
         $warnings[] = sprintf('Skipped field %s: not present on target entity.', $fieldName);
@@ -221,7 +236,20 @@ final readonly class EntityApplier implements EntityApplierInterface {
     }
 
     $this->applyModerationState($existing, $payload);
-    $existing->save();
+
+    // The save goes through the trash applier rather than being called
+    // directly: promoting a deletion means writing one more field, but
+    // also running what Trash runs around a soft delete, and reading an
+    // absent timestamp as a restore. On an entity type Trash does not
+    // manage this is just $existing->save().
+    $warnings = array_merge(
+      $warnings,
+      $this->trashState->saveWithTrashState($existing, $payload, $wasTrashed, static fn () => $existing->save()),
+    );
+
+    // After the trash state, not before: the default Trash handler removes
+    // the aliases core would have removed on a hard delete, and a package
+    // built from a trashed entity carries none to put back.
     $this->applyAliases($existing, $payload, $warnings);
     return EntityApplierResult::success((string) $existing->id(), $warnings);
   }

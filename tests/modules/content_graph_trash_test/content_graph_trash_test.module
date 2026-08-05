@@ -1,0 +1,73 @@
+<?php
+
+/**
+ * @file
+ * Records Trash's soft-delete and restore hooks for assertion in tests.
+ *
+ * Trash brackets a local soft delete and a local restore with its own
+ * storage hooks, and modules hang real behaviour off them. content_graph
+ * promotes deletion as state rather than by calling delete(), so the only
+ * way those modules see a promoted deletion is if the applier invokes the
+ * same hooks in the same order. That is a contract, so it gets observed
+ * directly rather than through whatever a particular integration happens
+ * to do in response.
+ *
+ * Kept procedural: the recorder has to be dead simple, or a failure here
+ * means "the fixture is wrong" as often as it means "the applier is".
+ */
+
+declare(strict_types=1);
+
+use Drupal\Core\Entity\EntityInterface;
+
+/**
+ * Records one hook invocation against the entity that triggered it.
+ */
+function _content_graph_trash_test_record(string $hook, EntityInterface $entity): void {
+  $state = \Drupal::state();
+  $recorded = $state->get('content_graph_trash_test.hooks', []);
+  $recorded[] = $hook . ':' . $entity->uuid();
+  $state->set('content_graph_trash_test.hooks', $recorded);
+}
+
+/**
+ * Implements hook_entity_pre_trash_delete().
+ */
+function content_graph_trash_test_entity_pre_trash_delete(EntityInterface $entity): void {
+  _content_graph_trash_test_record('entity_pre_trash_delete', $entity);
+}
+
+/**
+ * Implements hook_entity_trash_delete().
+ */
+function content_graph_trash_test_entity_trash_delete(EntityInterface $entity): void {
+  _content_graph_trash_test_record('entity_trash_delete', $entity);
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_pre_trash_delete().
+ */
+function content_graph_trash_test_node_pre_trash_delete(EntityInterface $entity): void {
+  _content_graph_trash_test_record('node_pre_trash_delete', $entity);
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_trash_delete().
+ */
+function content_graph_trash_test_node_trash_delete(EntityInterface $entity): void {
+  _content_graph_trash_test_record('node_trash_delete', $entity);
+}
+
+/**
+ * Implements hook_entity_pre_trash_restore().
+ */
+function content_graph_trash_test_entity_pre_trash_restore(EntityInterface $entity): void {
+  _content_graph_trash_test_record('entity_pre_trash_restore', $entity);
+}
+
+/**
+ * Implements hook_entity_trash_restore().
+ */
+function content_graph_trash_test_entity_trash_restore(EntityInterface $entity): void {
+  _content_graph_trash_test_record('entity_trash_restore', $entity);
+}
