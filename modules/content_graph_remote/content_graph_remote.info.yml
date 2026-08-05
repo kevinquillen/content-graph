@@ -6,3 +6,4 @@ core_version_requirement: ^11.2 || ^12
 dependencies:
   - content_graph:content_graph
   - drupal:basic_auth
+  - trash:trash
