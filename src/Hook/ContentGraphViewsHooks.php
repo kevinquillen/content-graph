@@ -30,6 +30,73 @@ final class ContentGraphViewsHooks {
    */
   #[Hook('views_data')]
   public function viewsData(): array {
+    $data['content_graph_entity']['table']['group'] = $this->t('Content Graph');
+    $data['content_graph_entity']['table']['base'] = [
+      'field' => 'id',
+      'title' => $this->t('Content Graph indexed entities'),
+      'help' => $this->t('The unified content graph projection across entity types and bundles, including hard-delete and Trash state.'),
+    ];
+
+    $data['content_graph_entity']['id'] = [
+      'title' => $this->t('Projection ID'),
+      'help' => $this->t('Primary key of the indexed row.'),
+      'field' => ['id' => 'numeric'],
+      'filter' => ['id' => 'numeric'],
+      'sort' => ['id' => 'standard'],
+      'argument' => ['id' => 'numeric'],
+    ];
+
+    $projectionStrings = [
+      'entity_type' => [$this->t('Entity type'), $this->t('Drupal entity type ID, for example node or media.')],
+      'bundle' => [$this->t('Bundle'), $this->t('Entity bundle or subtype.')],
+      'uuid' => [$this->t('Entity UUID'), $this->t('Portable entity identifier used by content_graph promotion.')],
+      'drupal_id' => [$this->t('Drupal ID'), $this->t('Local entity ID on this site.')],
+      'langcode' => [$this->t('Language code'), $this->t('Language code of the indexed entity.')],
+      'label' => [$this->t('Label'), $this->t('Entity label recorded in the projection.')],
+      'content_hash' => [$this->t('Content hash'), $this->t('Canonical content hash used for promotion comparisons.')],
+    ];
+    foreach ($projectionStrings as $column => [$title, $help]) {
+      $data['content_graph_entity'][$column] = [
+        'title' => $title,
+        'help' => $help,
+        'field' => ['id' => 'standard'],
+        'filter' => ['id' => 'string'],
+        'sort' => ['id' => 'standard'],
+        'argument' => ['id' => 'string'],
+      ];
+    }
+
+    $projectionBooleans = [
+      'status' => [$this->t('Published status'), $this->t('Published status when the entity type supplies one.')],
+      'deleted' => [$this->t('Hard deleted'), $this->t('The entity no longer exists and this projection row is a tombstone.')],
+      'trashed' => [$this->t('Trashed'), $this->t('The entity still exists but is currently in Trash.')],
+    ];
+    foreach ($projectionBooleans as $column => [$title, $help]) {
+      $data['content_graph_entity'][$column] = [
+        'title' => $title,
+        'help' => $help,
+        'field' => ['id' => 'boolean'],
+        'filter' => ['id' => 'boolean'],
+        'sort' => ['id' => 'standard'],
+      ];
+    }
+
+    $projectionDates = [
+      'changed' => [$this->t('Entity changed'), $this->t('The entity-provided changed timestamp, when available.')],
+      'created_at' => [$this->t('Indexed initially'), $this->t('When this projection row was first created.')],
+      'updated_at' => [$this->t('Indexed most recently'), $this->t('When this projection row was most recently refreshed.')],
+    ];
+    foreach ($projectionDates as $column => [$title, $help]) {
+      $data['content_graph_entity'][$column] = [
+        'title' => $title,
+        'help' => $help,
+        'field' => ['id' => 'date'],
+        'filter' => ['id' => 'date'],
+        'sort' => ['id' => 'date'],
+        'argument' => ['id' => 'date'],
+      ];
+    }
+
     $data['content_graph_import_log']['table']['group'] = $this->t('Content Graph');
     $data['content_graph_import_log']['table']['base'] = [
       'field' => 'id',
