@@ -7,6 +7,8 @@ namespace Drupal\content_graph_staging\Dispatch;
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph_staging\Entity\StagingDestination;
+use Drupal\content_graph_staging\Trash\TrashChangeSet;
+use Drupal\content_graph_staging\Trash\TrashChangeTracker;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -60,6 +62,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     private DispatchLogInterface $dispatchLog,
     private ConfigFactoryInterface $configFactory,
     private LoggerChannelInterface $logger,
+    private TrashChangeTracker $trashChanges,
   ) {
   }
 
@@ -71,15 +74,8 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     string $destinationId,
     ?string $note = NULL,
     ?string $operatorUuid = NULL,
+    bool $includePendingTrash = FALSE,
   ): DispatchResult {
-    if ($roots === []) {
-      // A zero-root dispatch builds an empty package and pushes it,
-      // which is nonsensical and almost always a bug at the caller
-      // (empty selection in a form, drush --uuid= with no value, etc.).
-      // Refuse loudly so the bug surfaces immediately rather than
-      // ending up as an empty 'sent' row in the dispatch log.
-      throw new \InvalidArgumentException('At least one root is required for dispatch.');
-    }
     $destination = StagingDestination::load($destinationId);
     if ($destination === NULL) {
       throw new \InvalidArgumentException(sprintf('StagingDestination "%s" not found.', $destinationId));
@@ -97,6 +93,11 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
         'Dispatch denied: destination "%s" is protected; the "dispatch to protected destinations" permission is required.',
         $destinationId,
       ));
+    }
+
+    [$roots, $trashChangeSet] = $this->mergePendingTrash($roots, $destinationId, $includePendingTrash);
+    if ($roots === []) {
+      throw new \InvalidArgumentException('At least one root is required for dispatch (selected content or a pending Trash change).');
     }
 
     // Loud-log every dispatch to an insecure destination so operators
@@ -123,7 +124,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
 
     $operatorUuid ??= $this->currentUserUuid();
     $packagePath = $this->reserveTempPath();
-    $result = $this->runDispatch($destination, $roots, $password, $packagePath, $note, $operatorUuid);
+    $result = $this->runDispatch($destination, $roots, $password, $packagePath, $note, $operatorUuid, $trashChangeSet);
     $this->dispatchLog->record($result, (int) $this->currentUser->id(), $roots, $note);
     return $result;
   }
@@ -135,10 +136,8 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     array $roots,
     string $destinationId,
     ?string $operatorUuid = NULL,
+    bool $includePendingTrash = FALSE,
   ): array {
-    if ($roots === []) {
-      throw new \InvalidArgumentException('At least one root is required for preview.');
-    }
     $destination = StagingDestination::load($destinationId);
     if ($destination === NULL) {
       throw new \InvalidArgumentException(sprintf('StagingDestination "%s" not found.', $destinationId));
@@ -151,6 +150,10 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
         'Preview denied: destination "%s" is protected.',
         $destinationId,
       ));
+    }
+    [$roots] = $this->mergePendingTrash($roots, $destinationId, $includePendingTrash);
+    if ($roots === []) {
+      throw new \InvalidArgumentException('At least one root is required for preview (selected content or a pending Trash change).');
     }
     $password = $this->resolveKeyValue($destination->getKeyId());
     if ($password === NULL || $password === '') {
@@ -202,6 +205,8 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
    *   Optional operator note forwarded to the remote import job.
    * @param string|null $operatorUuid
    *   UUID of the operator account recorded on the package.
+   * @param \Drupal\content_graph_staging\Trash\TrashChangeSet $trashChangeSet
+   *   Pending Trash changes included in the roots.
    *
    * @return \Drupal\content_graph_staging\Dispatch\DispatchResult
    *   The outcome of the build-and-push.
@@ -213,6 +218,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     string $packagePath,
     ?string $note,
     ?string $operatorUuid,
+    TrashChangeSet $trashChangeSet,
   ): DispatchResult {
     $destinationId = (string) $destination->id();
     try {
@@ -254,6 +260,8 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
         warnings: [],
         error: 'Package build failed: ' . $this->scrubMessage($e->getMessage()),
         bytesUploaded: 0,
+        trashChangeUpperBound: $trashChangeSet->upperBound,
+        trashChangeCount: count($trashChangeSet->roots),
       );
     }
 
@@ -274,6 +282,8 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
         warnings: $warnings,
         error: sprintf('Package size %d bytes exceeds configured max_package_bytes %d. Reduce the selection or raise the cap.', $bytes, $maxBytes),
         bytesUploaded: $bytes,
+        trashChangeUpperBound: $trashChangeSet->upperBound,
+        trashChangeCount: count($trashChangeSet->roots),
       );
     }
 
@@ -303,6 +313,8 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
         warnings: $warnings,
         error: $scrubbed,
         bytesUploaded: $bytes,
+        trashChangeUpperBound: $trashChangeSet->upperBound,
+        trashChangeCount: count($trashChangeSet->roots),
       );
     }
     finally {
@@ -322,7 +334,33 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       statusToken: $statusToken !== '' ? $statusToken : NULL,
       statusUrl: $statusUrl !== '' ? $statusUrl : NULL,
       skippedCount: count($skipped),
+      trashChangeUpperBound: $trashChangeSet->upperBound,
+      trashChangeCount: count($trashChangeSet->roots),
     );
+  }
+
+  /**
+   * Merges a destination's pending Trash roots without duplicates.
+   *
+   * @return array
+   *   Merged roots and the pending change set.
+   */
+  private function mergePendingTrash(array $roots, string $destinationId, bool $include): array {
+    $changes = $include
+      ? $this->trashChanges->pending($destinationId)
+      : new TrashChangeSet([], 0, 0);
+    $merged = [];
+    foreach (array_merge($roots, $changes->roots) as $root) {
+      if (empty($root['entity_type']) || empty($root['uuid'])) {
+        continue;
+      }
+      $key = $root['entity_type'] . ':' . $root['uuid'];
+      $merged[$key] = [
+        'entity_type' => (string) $root['entity_type'],
+        'uuid' => (string) $root['uuid'],
+      ];
+    }
+    return [array_values($merged), $changes];
   }
 
   /**

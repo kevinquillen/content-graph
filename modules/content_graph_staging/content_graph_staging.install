@@ -38,6 +38,8 @@ function content_graph_staging_schema(): array {
       'roots_json' => ['type' => 'text', 'size' => 'medium'],
       'note' => ['type' => 'varchar', 'length' => 512],
       'error' => ['type' => 'text', 'size' => 'medium'],
+      'trash_change_upper_bound' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'trash_change_count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
     ],
     'primary key' => ['id'],
     'indexes' => [
@@ -45,5 +47,49 @@ function content_graph_staging_schema(): array {
       'recent' => ['dispatched_at'],
     ],
   ];
+
+  $schema['content_graph_staging_trash_change'] = [
+    'description' => 'Ordered outbox of Trash and restore transitions awaiting destination acknowledgement.',
+    'fields' => [
+      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'state' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE],
+      'changed_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
+    ],
+    'primary key' => ['id'],
+    'indexes' => [
+      'entity' => ['entity_type', 'uuid'],
+      'changed_at' => ['changed_at'],
+    ],
+  ];
+
+  $schema['content_graph_staging_trash_cursor'] = [
+    'description' => 'Last remotely completed Trash change sequence per destination.',
+    'fields' => [
+      'destination_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
+      'last_change_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'acknowledged_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['destination_id'],
+  ];
   return $schema;
+}
+
+/**
+ * Adds the pending Trash synchronization outbox and dispatch metadata.
+ */
+function content_graph_staging_update_10001(): void {
+  $schema = content_graph_staging_schema();
+  $schemaApi = \Drupal::database()->schema();
+  foreach (['content_graph_staging_trash_change', 'content_graph_staging_trash_cursor'] as $table) {
+    if (!$schemaApi->tableExists($table)) {
+      $schemaApi->createTable($table, $schema[$table]);
+    }
+  }
+  foreach (['trash_change_upper_bound', 'trash_change_count'] as $field) {
+    if (!$schemaApi->fieldExists('content_graph_staging_dispatch', $field)) {
+      $schemaApi->addField('content_graph_staging_dispatch', $field, $schema['content_graph_staging_dispatch']['fields'][$field]);
+    }
+  }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph_staging\Plugin\Action;
 
 use Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface;
+use Drupal\content_graph_staging\Trash\TrashChangeTracker;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Action\Attribute\Action;
 use Drupal\Core\Action\ConfigurableActionBase;
@@ -45,6 +46,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
     protected EntityTypeManagerInterface $entityTypeManager,
     protected AccountInterface $currentUser,
     protected MessengerInterface $messengerService,
+    protected TrashChangeTracker $trashChanges,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -61,6 +63,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
       $container->get('entity_type.manager'),
       $container->get('current_user'),
       $container->get('messenger'),
+      $container->get(TrashChangeTracker::class),
     );
   }
 
@@ -71,6 +74,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
     return [
       'destination_id' => '',
       'note' => '',
+      'include_pending_trash' => TRUE,
     ];
   }
 
@@ -102,6 +106,12 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
       '#maxlength' => 512,
       '#rows' => 2,
     ];
+    $form['include_pending_trash'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Include pending Trash changes'),
+      '#description' => $this->t('Adds content trashed or restored since the selected destination last completed a dispatch containing Trash changes.'),
+      '#default_value' => (bool) ($this->configuration['include_pending_trash'] ?? TRUE),
+    ];
     return $form;
   }
 
@@ -111,6 +121,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
   public function submitConfigurationForm(array &$form, FormStateInterface $form_state): void {
     $this->configuration['destination_id'] = (string) $form_state->getValue('destination_id', '');
     $this->configuration['note'] = (string) $form_state->getValue('note', '');
+    $this->configuration['include_pending_trash'] = (bool) $form_state->getValue('include_pending_trash', TRUE);
   }
 
   /**
@@ -158,6 +169,7 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
         $roots,
         $destinationId,
         $this->configuration['note'] !== '' ? $this->configuration['note'] : NULL,
+        includePendingTrash: (bool) ($this->configuration['include_pending_trash'] ?? TRUE),
       );
     }
     catch (\InvalidArgumentException | \RuntimeException $e) {
@@ -185,6 +197,12 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
       $this->messengerService->addWarning($this->t(
         '@count root(s) were skipped during the build and did not ship — see dblog for details.',
         ['@count' => $result->skippedCount],
+      ));
+    }
+    if ($result->trashChangeCount > 0) {
+      $this->messengerService->addStatus($this->t(
+        'Included @count pending Trash or restore change(s). They remain pending until the remote import completes.',
+        ['@count' => $result->trashChangeCount],
       ));
     }
   }
@@ -218,6 +236,10 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
         continue;
       }
       $label = (string) $destination->label();
+      $pending = $this->trashChanges->pendingCount((string) $id);
+      if ($pending > 0) {
+        $label .= sprintf(' [%d Trash change%s pending]', $pending, $pending === 1 ? '' : 's');
+      }
       if ($destination->isProtected()) {
         $label .= ' [PROTECTED]';
       }

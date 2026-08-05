@@ -39,6 +39,10 @@ final readonly class DispatchResult {
    *   Number of roots the builder skipped (missing fields, broken
    *   refs, unsupported types). Operators should be told when this
    *   is non-zero; the dispatch still went out but is partial.
+   * @param int $trashChangeUpperBound
+   *   Highest Trash outbox sequence carried by this dispatch.
+   * @param int $trashChangeCount
+   *   Number of pending Trash entity roots merged into the dispatch.
    */
   public function __construct(
     public string $destinationId,
@@ -50,6 +54,8 @@ final readonly class DispatchResult {
     public ?string $statusToken = NULL,
     public ?string $statusUrl = NULL,
     public int $skippedCount = 0,
+    public int $trashChangeUpperBound = 0,
+    public int $trashChangeCount = 0,
   ) {
   }
 

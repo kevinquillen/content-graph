@@ -49,6 +49,20 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
 }
 
 /**
+ * Implements hook_entity_trash_delete().
+ */
+function content_graph_staging_entity_trash_delete(EntityInterface $entity): void {
+  \Drupal::service('content_graph_staging.trash_changes')->record($entity, 'trashed');
+}
+
+/**
+ * Implements hook_entity_trash_restore().
+ */
+function content_graph_staging_entity_trash_restore(EntityInterface $entity): void {
+  \Drupal::service('content_graph_staging.trash_changes')->record($entity, 'live');
+}
+
+/**
  * Implements hook_cron().
  *
  * Sweeps stranded outbound packages out of private://.
@@ -57,4 +71,5 @@ function content_graph_staging_cron(): void {
   $retention = \Drupal::service('content_graph_staging.retention');
   $retention->run();
   $retention->purgeDispatchLog();
+  \Drupal::service('content_graph_staging.trash_acknowledger')->run();
 }

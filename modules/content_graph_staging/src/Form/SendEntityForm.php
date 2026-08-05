@@ -6,6 +6,7 @@ namespace Drupal\content_graph_staging\Form;
 
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\content_graph\TrashAwareLoader;
+use Drupal\content_graph_staging\Trash\TrashChangeTracker;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -29,6 +30,7 @@ final class SendEntityForm extends FormBase {
     protected EntityTypeManagerInterface $entityTypeManager,
     protected AccountInterface $currentUser,
     protected TrashAwareLoader $trashAwareLoader,
+    protected TrashChangeTracker $trashChanges,
   ) {
   }
 
@@ -41,6 +43,7 @@ final class SendEntityForm extends FormBase {
       $container->get('entity_type.manager'),
       $container->get('current_user'),
       $container->get(TrashAwareLoader::class),
+      $container->get(TrashChangeTracker::class),
     );
   }
 
@@ -90,6 +93,13 @@ final class SendEntityForm extends FormBase {
       '#description' => $this->t('Optional note shown in the remote import job listing. Max 512 chars.'),
       '#maxlength' => 512,
       '#rows' => 2,
+    ];
+
+    $form['include_pending_trash'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Include pending Trash changes'),
+      '#description' => $this->t('Adds content trashed or restored since this destination last completed a Trash-bearing dispatch.'),
+      '#default_value' => $form_state->get('preview_include_pending_trash') ?? TRUE,
     ];
 
     // Two-step preview flow: when a preview result is stashed in
@@ -161,10 +171,12 @@ final class SendEntityForm extends FormBase {
     $uuid = (string) $form_state->get('uuid');
     $destinationId = (string) $form_state->getValue('destination_id', '');
     $note = (string) $form_state->getValue('note', '');
+    $includePendingTrash = (bool) $form_state->getValue('include_pending_trash', TRUE);
     try {
       $preview = $this->dispatcher->preview(
         [['entity_type' => $entityType, 'uuid' => $uuid]],
         $destinationId,
+        includePendingTrash: $includePendingTrash,
       );
     }
     catch (\InvalidArgumentException | \RuntimeException $e) {
@@ -174,6 +186,7 @@ final class SendEntityForm extends FormBase {
     $form_state->set('preview_result', $preview);
     $form_state->set('preview_destination_id', $destinationId);
     $form_state->set('preview_note', $note);
+    $form_state->set('preview_include_pending_trash', $includePendingTrash);
     $form_state->setRebuild(TRUE);
   }
 
@@ -251,13 +264,16 @@ final class SendEntityForm extends FormBase {
     // initial Send (step 1) uses whatever's on the form right now.
     $previewDest = (string) $form_state->get('preview_destination_id', '');
     $previewNote = (string) $form_state->get('preview_note', '');
+    $previewIncludePendingTrash = $form_state->get('preview_include_pending_trash');
     if ($previewDest !== '') {
       $destinationId = $previewDest;
       $note = $previewNote;
+      $includePendingTrash = (bool) $previewIncludePendingTrash;
     }
     else {
       $destinationId = (string) $form_state->getValue('destination_id', '');
       $note = (string) $form_state->getValue('note', '');
+      $includePendingTrash = (bool) $form_state->getValue('include_pending_trash', TRUE);
     }
 
     try {
@@ -265,6 +281,7 @@ final class SendEntityForm extends FormBase {
         [['entity_type' => $entityType, 'uuid' => $uuid]],
         $destinationId,
         $note !== '' ? $note : NULL,
+        includePendingTrash: $includePendingTrash,
       );
     }
     catch (\InvalidArgumentException | \RuntimeException $e) {
@@ -288,6 +305,12 @@ final class SendEntityForm extends FormBase {
         $this->messenger()->addWarning($this->t(
           '@count root(s) were skipped during the build — see dblog for details.',
           ['@count' => $result->skippedCount],
+        ));
+      }
+      if ($result->trashChangeCount > 0) {
+        $this->messenger()->addStatus($this->t(
+          'Included @count pending Trash or restore change(s). They remain pending until the remote import completes.',
+          ['@count' => $result->trashChangeCount],
         ));
       }
     }
@@ -324,6 +347,10 @@ final class SendEntityForm extends FormBase {
         continue;
       }
       $label = (string) $destination->label();
+      $pending = $this->trashChanges->pendingCount((string) $id);
+      if ($pending > 0) {
+        $label .= sprintf(' [%d Trash change%s pending]', $pending, $pending === 1 ? '' : 's');
+      }
       if ($destination->isProtected()) {
         $label .= ' [PROTECTED]';
       }
