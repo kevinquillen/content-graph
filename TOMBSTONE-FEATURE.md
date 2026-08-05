@@ -399,15 +399,15 @@ codebase.
 
 ## Still open
 
-- [ ] **The per-bundle asymmetry is untested.** Trash adds the `deleted`
+- [x] **The per-bundle asymmetry is covered.** Trash adds the `deleted`
       base field per *entity type*, but `TrashStorageTrait::delete()` only
       soft-deletes when the *bundle* is enabled too. So on a type enabled
       for some bundles only, every bundle carries the field while only the
-      listed ones soft-delete. `TrashBridge::managesDeletion()` tests the
-      field, so it answers TRUE for a bundle Trash will not actually
-      soft-delete. Reasoning says this lands correctly — the storage's
-      query alteration filters on the column for the whole type — but
-      nothing asserts it.
+      listed ones soft-delete. `TrashBridge::managesDeletion()` now checks
+      both the field ownership and Trash's entity-type/bundle setting, and
+      structural preflight blocks a packaged deletion when that bundle is
+      not enabled on the target. `testTrashManagementRespectsBundleConfiguration`
+      covers both decisions.
 - [ ] **Trash is not enabled on the PTELS site.** The feature is proven by
       kernel tests, which enable it themselves. It has not been exercised
       by a real push between two real environments.
