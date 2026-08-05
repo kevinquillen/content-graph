@@ -6,6 +6,7 @@ namespace Drupal\content_graph_api\Access;
 
 use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\content_graph\SensitiveFieldRedactor;
+use Drupal\content_graph\TrashAwareLoader;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Access\AccessResultInterface;
 use Drupal\Core\Cache\RefinableCacheableDependencyInterface;
@@ -93,6 +94,7 @@ final class GraphAccessWrapper {
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly FieldTypeClassifier $fieldTypeClassifier,
     private readonly SensitiveFieldRedactor $redactor,
+    private readonly TrashAwareLoader $loader,
   ) {
   }
 
@@ -248,13 +250,17 @@ final class GraphAccessWrapper {
       foreach ($uuids as $uuid) {
         $this->entityCache[$entityType . ':' . $uuid] = NULL;
       }
-      $storage = $this->entityTypeManager->getStorage($entityType);
       // Chunked because this becomes an IN clause: a closure at the API's
       // ceiling would otherwise produce a single condition listing every
       // uuid at once, which some databases refuse outright and none enjoy.
+      //
+      // Via the trash-aware loader, so a soft-deleted entity resolves
+      // rather than being reported as redacted. It exists, and whether the
+      // caller may see it is an access question this class already answers
+      // separately.
       foreach (array_chunk(array_values($uuids), self::UUID_LOAD_CHUNK) as $chunk) {
-        foreach ($storage->loadByProperties(['uuid' => $chunk]) as $entity) {
-          $this->entityCache[$entityType . ':' . $entity->uuid()] = $entity;
+        foreach ($this->loader->loadByUuids($entityType, $chunk) as $uuid => $entity) {
+          $this->entityCache[$entityType . ':' . $uuid] = $entity;
         }
       }
     }

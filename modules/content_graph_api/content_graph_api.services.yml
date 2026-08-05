@@ -5,3 +5,4 @@ services:
       - '@entity_type.manager'
       - '@content_graph.field_type_classifier'
       - '@content_graph.sensitive_field_redactor'
+      - '@content_graph.trash_aware_loader'
