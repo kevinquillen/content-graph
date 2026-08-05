@@ -402,6 +402,41 @@ final class TrashIntegrationTest extends KernelTestBase {
   }
 
   /**
+   * Trash's entity-type field does not opt every bundle into deletion.
+   */
+  public function testTrashManagementRespectsBundleConfiguration(): void {
+    NodeType::create(['type' => 'page', 'name' => 'Page'])->save();
+    $this->config('trash.settings')
+      ->set('enabled_entity_types', ['node' => ['article']])
+      ->save();
+    $this->container->get('kernel')->rebuildContainer();
+    $this->container = \Drupal::getContainer();
+
+    $article = Node::create(['type' => 'article', 'title' => 'managed']);
+    $page = Node::create(['type' => 'page', 'title' => 'not managed']);
+    $trash = $this->container->get(TrashBridge::class);
+
+    $this->assertTrue($trash->managesDeletion($article));
+    $this->assertFalse(
+      $trash->managesDeletion($page),
+      'The base field exists for the whole entity type, but an excluded bundle is not Trash-managed.',
+    );
+
+    $result = $this->container->get(\Drupal\content_graph\Import\StructuralPreflightInterface::class)->check([
+      'modules' => [],
+      'bundles' => [],
+      'fields' => [[
+        'entity_type' => 'node',
+        'bundle' => 'page',
+        'field' => 'deleted',
+        'type' => 'timestamp',
+      ]],
+    ]);
+    $this->assertFalse($result['passed']);
+    $this->assertSame('trash_bundle_not_enabled', $result['findings'][0]['code']);
+  }
+
+  /**
    * Helper: creates a node and puts it in the trash.
    */
   private function createAndTrash(string $title): Node {
