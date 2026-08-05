@@ -113,10 +113,18 @@ services:
       - '@entity_field.manager'
   Drupal\content_graph\Import\StructuralPreflightInterface: '@content_graph.import.structural_preflight'
 
+  content_graph.trash_aware_loader:
+    class: Drupal\content_graph\TrashAwareLoader
+    arguments:
+      - '@entity_type.manager'
+      - '@service_container'
+  Drupal\content_graph\TrashAwareLoader: '@content_graph.trash_aware_loader'
+
   content_graph.import.entity_matcher:
     class: Drupal\content_graph\Import\UuidEntityMatcher
     arguments:
       - '@entity_type.manager'
+      - '@content_graph.trash_aware_loader'
   Drupal\content_graph\Import\EntityMatcherInterface: '@content_graph.import.entity_matcher'
 
   content_graph.import.log:
@@ -238,6 +246,7 @@ services:
       - '@uuid'
       - '@content_graph.database'
       - '@entity.repository'
+      - '@content_graph.trash_aware_loader'
   Drupal\content_graph\Package\ContentPackageBuilderInterface: '@content_graph.package.builder'
 
   content_graph.indexer:

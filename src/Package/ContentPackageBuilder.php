@@ -8,6 +8,7 @@ use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Component\Uuid\UuidInterface;
 use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
+use Drupal\content_graph\TrashAwareLoader;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
@@ -61,6 +62,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     private readonly UuidInterface $uuidGenerator,
     private readonly GraphDatabaseInterface $graphDatabase,
     private readonly EntityRepositoryInterface $entityRepository,
+    private readonly TrashAwareLoader $trashAwareLoader,
   ) {
   }
 
@@ -814,7 +816,10 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     }
     if ($uuidKey !== FALSE && $uuidKey !== '') {
       try {
-        $loaded = $storage->loadByProperties([$uuidKey => $uuids]);
+        // Via the trash-aware loader: Trash hides soft-deleted entities
+        // from ordinary loads, and a trashed entity is exactly what a
+        // deletion push needs to package.
+        $loaded = $this->trashAwareLoader->loadByUuids($entityType, $uuids);
         $byUuid = [];
         foreach ($loaded as $entity) {
           if ($entity instanceof EntityInterface) {
@@ -829,7 +834,7 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
     }
     $byUuid = [];
     foreach ($uuids as $uuid) {
-      $entity = $this->entityRepository->loadEntityByUuid($entityType, $uuid);
+      $entity = $this->trashAwareLoader->loadByUuid($entityType, $uuid);
       if ($entity instanceof EntityInterface) {
         $byUuid[(string) $entity->uuid()] = $entity;
       }
@@ -1000,15 +1005,13 @@ final class ContentPackageBuilder implements ContentPackageBuilderInterface {
 
   /**
    * Loads an entity by UUID, returning NULL when not present.
+   *
+   * Trash-aware, so a soft-deleted entity is packageable. That is the
+   * whole basis of deletion promotion: the entity still exists, and its
+   * `deleted` timestamp travels as an ordinary field value.
    */
   private function loadEntityByUuid(string $entityType, string $uuid): ?EntityInterface {
-    if (!$this->entityTypeManager->hasDefinition($entityType)) {
-      return NULL;
-    }
-    $storage = $this->entityTypeManager->getStorage($entityType);
-    $entities = $storage->loadByProperties(['uuid' => $uuid]);
-    $entity = reset($entities);
-    return $entity instanceof EntityInterface ? $entity : NULL;
+    return $this->trashAwareLoader->loadByUuid($entityType, $uuid);
   }
 
   /**

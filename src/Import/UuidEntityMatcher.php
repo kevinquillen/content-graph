@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Import;
 
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\content_graph\TrashAwareLoader;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 
 /**
@@ -20,6 +21,7 @@ final readonly class UuidEntityMatcher implements EntityMatcherInterface {
 
   public function __construct(
     private EntityTypeManagerInterface $entityTypeManager,
+    private TrashAwareLoader $loader,
   ) {
   }
 
@@ -30,10 +32,10 @@ final readonly class UuidEntityMatcher implements EntityMatcherInterface {
     if ($uuid === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
       return NULL;
     }
-    $storage = $this->entityTypeManager->getStorage($entityType);
-    $matches = $storage->loadByProperties(['uuid' => $uuid]);
-    $entity = reset($matches);
-    return $entity instanceof EntityInterface ? $entity : NULL;
+    // Trashed entities count as present. They still hold their ID, so
+    // reporting "not found" would make the planner plan a Create that
+    // then collides with the row sitting in the trash.
+    return $this->loader->loadByUuid($entityType, $uuid);
   }
 
 }
