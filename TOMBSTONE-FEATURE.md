@@ -147,43 +147,131 @@ become an operational problem in the hundreds. Deletion makes that worse,
 not better, so bulk plus deletes should stay behind an explicit and
 separate opt-in.
 
-## Plan
+## The design changed: Trash replaces most of this
 
-- [x] **1. Deletion policy config.** Per entity type: `ignore` (default),
-      `unpublish`, `delete`. Own config object (`content_graph.deletions`),
-      own schema. `DeletionPolicy` enum plus `DeletionPolicyResolver`.
-      Hard delete is gated twice: the policy must say `delete` *and* the
-      type must be in `allow_hard_delete`, which ships empty. Asking for
-      `delete` without the allowlist downgrades to `unpublish` rather than
-      refusing, since the safe half of the operator's intent can still be
-      honoured. An unrecognised policy name resolves to `ignore`, so a
-      typo leaves a target inert instead of destructive.
-- [ ] **2. Tombstone query.** Read `deleted = 1` rows from the projection,
-      with their last known hash and deletion time.
-- [ ] **3. Tombstone manifest.** A `deletions.json` in the package,
-      written only under `--include-deletes`, carrying entity type, uuid,
-      prior hash, deletion time and source package uuid.
-- [ ] **4. Manifest validation**, alongside the `assets.json` rules.
-- [ ] **5. Plan statuses.** Delete, and blocking variants for the two
-      refusals: target diverged since last import, and target content
-      still references it.
-- [ ] **6. Apply.** Honour the per-type policy. Unpublish is a field
-      write; hard delete needs the file-restore treatment for rollback.
-- [ ] **7. Audit.** Record label, uuid, local ID, prior hash, operator,
-      source site and package uuid for every deletion applied.
+On 2026-08-05 the approach changed from building a tombstone format to
+depending on the Trash contrib module. Almost everything below the line
+was made unnecessary by that, and the parts that remain are smaller.
+
+### Why
+
+Trash implements soft deletion as a `deleted` timestamp base field and
+leaves the entity in place. That single fact dissolves the central
+problem, which was that a deleted entity is gone and therefore cannot be
+packaged. With Trash it is still there:
+
+- Still in the projection, so still traversable and packageable.
+- Still serializable, and the `deleted` timestamp travels as an ordinary
+  field value. Verified: the serializer emits
+  `"deleted": [{"value": "1785936028"}]`.
+- Applies on the target through the normal create/update path.
+
+So deletion stops being an event needing its own format, manifest,
+validation, plan statuses, applier and audit trail, and becomes state that
+the existing machinery already carries.
+
+It also changes the blast radius of every bug in this feature, including
+the ones not yet found. With hard delete, a mistake in the packager,
+planner or applier destroys content. With Trash the same mistake is
+recoverable from a UI. That is a better property than any guardrail that
+could be written for it.
+
+### What was built
+
+- `TrashAwareLoader`, wired into `UuidEntityMatcher` and
+  `GraphAccessWrapper::preloadEntities()`.
+- Trash as a hard dependency of `content_graph_remote` and
+  `content_graph_staging`.
+- `TrashIntegrationTest`, three kernel tests, flip-tested.
+
+The loader exists because of the one real obstacle. Trash's storage
+handler adds `WHERE deleted IS NULL` to every query, so a trashed entity
+is invisible to `loadByProperties()`. Correct for a site, wrong for the
+matcher: it asks "does the target already have this uuid", and answering
+"no" for something merely trashed makes the planner plan a Create that
+then collides with the ID the trashed row still holds. Trash's own
+`executeInTrashContext('ignore', ...)` is the supported way to see them,
+so nothing here reimplements or defeats its query alteration.
+
+### Where the dependency sits, and why not on content_graph
+
+Required by the two promotion modules, not by `content_graph` itself. The
+projection, packaging and query surfaces work fine on a site that never
+deletes anything, and forcing a contrib dependency on every consumer to
+serve promotion is the wrong trade. Requiring it on the promotion modules
+gets the property that matters: no site can install promotion and then
+silently ignore deletions, because the target always understands a soft
+delete.
+
+`TrashAwareLoader` therefore still degrades to a pass-through when Trash
+is absent. That is not a "without Trash" deletion mode, which does not
+exist; it is that `content_graph` alone is a legitimate installation and
+the matcher and access filter run there too.
+
+## What is left
+
+- [ ] **Round-trip test through an actual package.** The pieces are
+      verified separately: the timestamp serializes, the matcher resolves
+      a trashed entity. Nothing yet asserts trash-on-source then
+      push-then-apply leaves the target trashed. This is the one that
+      proves the feature.
+- [ ] **Decide whether restore propagates.** Restoring clears the
+      timestamp, which is also just a field value, so it should travel the
+      same way. Worth confirming rather than assuming, since `NULL` and
+      "absent" are easy to conflate in the applier.
+- [ ] **Trash config must match on both ends.** `trash.settings`
+      `enabled_entity_types` decides which types get the `deleted` field.
+      A source with nodes enabled and a target without produces a package
+      carrying a field the target does not have. `StructuralPreflight`
+      already catches this and blocks with a `missing_field` finding,
+      which is the right outcome, but the message names the field rather
+      than saying "enable Trash for nodes on the target". Worth improving,
+      since it is the mismatch people will actually hit.
+- [ ] **Purge does not propagate, and should not.** Emptying the trash
+      fires a real `entity_delete`, which is the original problem again.
+      Purge is a deliberate per-environment admin action, which is exactly
+      where deletion belongs. Document it rather than build it.
+- [ ] **Decide the fate of `content_graph.deletions` config.** The
+      `DeletionPolicy` enum and resolver from `65fc123` predate this
+      design and now have no caller. Either delete them or repurpose them
+      to gate whether a target honours an incoming trash state at all.
+      Leaving them as-is is the worst option: config that implies a
+      capability nothing implements.
+- [ ] **Note on `setInternal(TRUE)`.** Trash marks `deleted` internal,
+      meaning not part of its public API. Propagating it is deliberate and
+      defensible, since it is the actual state, but a future Trash version
+      could change the storage without considering this use. Worth a test
+      that fails loudly if the field disappears.
+
+## Superseded
+
+The plan below was written before the Trash decision and is kept for the
+reasoning, not as work to do. Steps 2 through 7 are replaced by Trash.
+Step 1 was built and is now the open question above.
+
+- ~~2. Tombstone query~~ Trash keeps the entity; nothing to query.
+- ~~3. Tombstone manifest~~ The timestamp is a field value.
+- ~~4. Manifest validation~~ No manifest.
+- ~~5. Plan statuses~~ Ordinary create/update.
+- ~~6. Apply~~ Ordinary field write.
+- ~~7. Audit~~ The import log already records it.
 
 ## Log
 
-- 2026-08-04: branch opened. Existing primitives surveyed, above.
-- 2026-08-04: generalised the reference hazard beyond taxonomy after
-  being asked whether nodes and media have the same problem. They do, and
-  worse: Drupal has no referential integrity on entity references for any
-  type, and measured per-entity blast radius puts node at ~473 references
-  on average against taxonomy's 49. Table added above.
-- 2026-08-04: step 1 done. Config, enum, resolver, 7 unit tests, both
-  gates flip-tested. Corrected the "direction matters" reasoning after
-  working through why a term cannot simply be deleted upward: the real
-  hazard is that the source cannot see the target's references, not ID
-  divergence, which is what forces the reference check onto the target at
-  plan time. Measured 39,296 term references on the reference project.
-  Next: step 2, the tombstone query.
+- 2026-08-04: branch opened. Existing primitives surveyed.
+- 2026-08-04: generalised the reference hazard beyond taxonomy. Drupal has
+  no referential integrity on entity references for any type, and measured
+  blast radius puts node at ~473 references on average against taxonomy's
+  49.
+- 2026-08-04: step 1 done. Deletion policy config, enum, resolver.
+- 2026-08-05: pivoted to Trash. Spiked it: the projection row survives a
+  trash, the `deleted` timestamp serializes, and `loadByProperties()`
+  hides trashed entities while `executeInTrashContext('ignore')` does not.
+  Built the loader, wired both call sites, made Trash a hard dependency of
+  the promotion modules.
+- 2026-08-05: found and fixed an unrelated regression on the way. The
+  Neo4j and ArangoDB client factories had been changed to return NULL when
+  unconfigured, and a Symfony service cannot be NULL: Drush's
+  ReverseContainer walks constructor arguments, so every Drush command on
+  the site failed, including `pm:install`. It surfaced as "Trash will not
+  install". Fixed with null-object classes.
