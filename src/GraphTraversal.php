@@ -264,6 +264,12 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
    *   Accumulated missing dependency rows.
    * @param array $cycles
    *   Accumulated cycle rows.
+   * @param bool $required
+   *   Whether the edge that reached this node came from a required field.
+   *   Roots are required by definition. Carried so the planner can block
+   *   on a required dependency it cannot resolve while merely reporting an
+   *   optional one, since an optional reference to something absent
+   *   everywhere is already dangling on the source and Drupal tolerates it.
    */
   private function walk(
     string $entity_type,
@@ -279,6 +285,7 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
     array &$edges,
     array &$missing,
     array &$cycles,
+    bool $required = TRUE,
   ): void {
     $revision = $this->resolveRevision($entity_type, $uuid, $revision_id, $langcode);
     $resolved_revision_id = $revision['revision_id'] ?? $revision_id;
@@ -301,6 +308,12 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
         'langcode' => $resolved_langcode,
         'path' => [...$path, $key],
         'reason' => $row ? 'deleted' : 'missing',
+        // Whether the edge that reached here came from a required field.
+        // The planner blocks on a required dependency and only reports an
+        // optional one, because an optional reference to something absent
+        // everywhere is already dangling on the source and Drupal
+        // tolerates it.
+        'required' => $required,
       ];
       return;
     }
@@ -312,6 +325,7 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
         'langcode' => $langcode,
         'path' => [...$path, $key],
         'reason' => 'missing_revision',
+        'required' => $required,
       ];
       return;
     }
@@ -355,7 +369,8 @@ final readonly class GraphTraversal implements GraphTraversalInterface {
         $entities,
         $edges,
         $missing,
-        $cycles
+        $cycles,
+        (bool) ($edge['required'] ?? TRUE)
       );
     }
 

@@ -11,6 +11,7 @@ namespace Drupal\content_graph\Import;
  *
  *   Apply-safe: create, create_revision, skip_identical
  *   Operator-decision: conflict (target diverged since last known import)
+ *   Informational: missing_optional_dependency
  *   Block: missing_bundle, missing_field, field_type_mismatch,
  *          missing_module, missing_dependency, unsupported_entity_type,
  *          asset_missing, id_collision, blocked
@@ -37,6 +38,20 @@ enum PlanItemStatus: string {
   case FieldTypeMismatch = 'field_type_mismatch';
   case MissingModule = 'missing_module';
   case MissingDependency = 'missing_dependency';
+
+  // Referenced by the closure, absent from both package and target, but
+  // through a field that is not required.
+  //
+  // Reported rather than blocked. The reference is already dangling on
+  // the source, since the entity is gone there too, and Drupal tolerates
+  // that: a formatter skips an unresolvable target silently. Blocking
+  // would mean content could never be promoted until someone edited it to
+  // strip a dead reference, which is a real obstruction for content
+  // pointing at something purged from every environment long ago.
+  //
+  // A required field still blocks, because there the reference is part of
+  // the content's contract rather than incidental to it.
+  case MissingOptionalDependency = 'missing_optional_dependency';
   case UnsupportedEntityType = 'unsupported_entity_type';
   case AssetMissing = 'asset_missing';
 
@@ -72,8 +87,21 @@ enum PlanItemStatus: string {
   public function isBlocking(): bool {
     return match ($this) {
       self::Create, self::CreateRevision, self::SkipIdentical => FALSE,
+      self::MissingOptionalDependency => FALSE,
       default => TRUE,
     };
+  }
+
+  /**
+   * Whether the applier has anything to do for this item.
+   *
+   * MissingOptionalDependency names an entity the package does not
+   * contain, so there is no payload and nothing to write. Without this
+   * the applier's "package has no payload for this plan item" check
+   * would abort the whole run on a purely informational row.
+   */
+  public function isApplicable(): bool {
+    return $this !== self::MissingOptionalDependency;
   }
 
 }
