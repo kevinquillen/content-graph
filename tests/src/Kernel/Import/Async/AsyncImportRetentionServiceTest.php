@@ -131,6 +131,45 @@ final class AsyncImportRetentionServiceTest extends KernelTestBase {
   }
 
   /**
+   * Retention 0 keeps the row permanently and still sweeps the package.
+   *
+   * The import history is an audit trail — what arrived, when, from whom,
+   * and why it failed — and answering "why did that fail last quarter"
+   * needs the row, not the package. So 0 means never delete the row while
+   * the zip keeps its own expiry.
+   *
+   * Read without `?:` for exactly this reason: 0 is a meaningful value,
+   * and treating it as absent silently reinstated the 30-day default, so
+   * "keep forever" could not be expressed at all.
+   */
+  public function testRetentionZeroKeepsRowsButStillSweepsPackages(): void {
+    $this->config('content_graph.async')->set('job_retention_seconds', 0)->save();
+
+    $job = $this->makeQueuedJobWithZip();
+    $this->store->markProcessing($job->jobUuid);
+    $this->store->markComplete($job->jobUuid, ['counts' => ['created' => 1]]);
+    $this->assertFileExists($job->packageUri, 'Precondition: the package is still on disk.');
+
+    $this->container->get('content_graph.database')->connection()
+      ->update('content_graph_import_job')
+      ->fields(['completed_at' => 100])
+      ->condition('job_uuid', $job->jobUuid)
+      ->execute();
+
+    $stats = $this->retention->run();
+
+    $this->assertSame(0, $stats['purged'], 'Nothing is purged when history is kept.');
+    $this->assertNotNull(
+      $this->store->load($job->jobUuid),
+      'The audit trail has to survive, which is the whole point of 0.',
+    );
+    $this->assertFileDoesNotExist(
+      $job->packageUri,
+      'The package is still swept: it is the bulk on disk and not what a failure reason needs.',
+    );
+  }
+
+  /**
    * Active queued/processing jobs are untouched in a normal pass.
    */
   public function testRetentionLeavesActiveJobsAlone(): void {

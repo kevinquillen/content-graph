@@ -206,6 +206,21 @@ interface ImportJobStoreInterface {
   public function purgeOlderThan(int $retentionSeconds): array;
 
   /**
+   * Lists terminal jobs older than a window, without deleting anything.
+   *
+   * The read-only half of ::purgeOlderThan(), for sites that keep their
+   * job history permanently but still want the packages swept off disk.
+   * The audit trail is cheap to keep; the zips are not.
+   *
+   * @param int $olderThanSeconds
+   *   How long a job must have been terminal to be listed.
+   *
+   * @return list<ImportJob>
+   *   Matching jobs. Empty when nothing is eligible.
+   */
+  public function terminalOlderThan(int $olderThanSeconds): array;
+
+  /**
    * Marks "processing" jobs as failed when stuck longer than the cap.
    *
    * Worker crashes leave rows orphaned in `processing` forever; this

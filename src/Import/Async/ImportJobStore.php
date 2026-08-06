@@ -343,6 +343,24 @@ final readonly class ImportJobStore implements ImportJobStoreInterface {
   /**
    * {@inheritdoc}
    */
+  public function terminalOlderThan(int $olderThanSeconds): array {
+    $cutoff = $this->time->getCurrentTime() - $olderThanSeconds;
+    $rows = $this->database->connection()->select(self::TABLE, 'j')
+      ->fields('j')
+      ->condition('status', [
+        ImportJobStatus::Completed->value,
+        ImportJobStatus::Failed->value,
+      ], 'IN')
+      ->condition('completed_at', $cutoff, '<')
+      ->execute()
+      ->fetchAll(FetchAs::Associative);
+
+    return array_map(fn (array $row): ImportJob => $this->hydrate($row), $rows);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function markStaleProcessingAsFailed(int $staleSeconds): array {
     $cutoff = $this->time->getCurrentTime() - $staleSeconds;
     $now = $this->time->getCurrentTime();
