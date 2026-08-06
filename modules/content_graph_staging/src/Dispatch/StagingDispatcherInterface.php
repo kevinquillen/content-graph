@@ -31,24 +31,12 @@ interface StagingDispatcherInterface {
    * @param string|null $operatorUuid
    *   UUID of the user invoking the dispatch (for log + manifest
    *   attribution). NULL falls back to the current user.
-   * @param bool $includePendingTrash
-   *   Whether to merge unacknowledged Trash and restore transitions for the
-   *   selected destination into the package roots.
-   *
-   * @throws \InvalidArgumentException
-   *   When the destination does not exist or is misconfigured.
-   * @throws \RuntimeException
-   *   When key lookup fails — the operator must fix Key configuration.
-   *   Transport-level push failures DO NOT throw; they return a
-   *   DispatchResult with `error` set so callers can persist the
-   *   attempt in the dispatch log.
    */
   public function dispatch(
     array $roots,
     string $destinationId,
     ?string $note = NULL,
     ?string $operatorUuid = NULL,
-    bool $includePendingTrash = FALSE,
   ): DispatchResult;
 
   /**
@@ -73,7 +61,6 @@ interface StagingDispatcherInterface {
     array $roots,
     string $destinationId,
     ?string $operatorUuid = NULL,
-    bool $includePendingTrash = FALSE,
   ): array;
 
 }

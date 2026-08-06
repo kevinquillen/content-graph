@@ -8,7 +8,6 @@ use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph_staging\Dispatch\DispatchLogInterface;
 use Drupal\content_graph_staging\Entity\StagingDestination;
 use Drupal\content_graph_staging\Form\DispatchFilterForm;
-use Drupal\content_graph_staging\Trash\TrashDispatchAcknowledger;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\Query\PagerSelectExtender;
@@ -34,7 +33,6 @@ final class DispatchLogController extends ControllerBase {
     private readonly AsyncRemoteImportClientInterface $remoteClient,
     private readonly Connection $database,
     private readonly RequestStack $requestStack,
-    private readonly TrashDispatchAcknowledger $trashAcknowledger,
   ) {
   }
 
@@ -48,7 +46,6 @@ final class DispatchLogController extends ControllerBase {
       $container->get(AsyncRemoteImportClientInterface::class),
       $container->get('database'),
       $container->get('request_stack'),
-      $container->get('content_graph_staging.trash_acknowledger'),
     );
   }
 
@@ -185,7 +182,6 @@ final class DispatchLogController extends ControllerBase {
         $remoteJobUuid,
         $statusToken,
       );
-      $this->trashAcknowledger->observe($row, $payload);
     }
     catch (\Throwable $e) {
       return [

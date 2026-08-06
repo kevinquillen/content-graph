@@ -43,8 +43,6 @@ final readonly class DispatchLog implements DispatchLogInterface {
         'roots_json' => json_encode(array_values($roots), JSON_UNESCAPED_SLASHES),
         'note' => $note !== NULL ? mb_substr($note, 0, 512) : NULL,
         'error' => $result->error,
-        'trash_change_upper_bound' => $result->trashChangeUpperBound,
-        'trash_change_count' => $result->trashChangeCount,
       ])
       ->execute();
   }

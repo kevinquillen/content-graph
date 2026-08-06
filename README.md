@@ -323,7 +323,29 @@ promotion is the wrong trade. Requiring it on the promotion modules gets the
 property that matters: no site can install promotion and then silently
 ignore incoming deletions.
 
-Three things to know when running this:
+#### Sending a deletion
+
+Deleted content vanishes from the lists an editor normally selects from, so
+it is dispatched from the trash listing at `/admin/content/trash`. Tick the
+rows, choose a destination from the bulk operations dropdown, and it ships
+as an ordinary package.
+
+Each remote destination contributes its own entry to that dropdown, because
+the trash listing uses core's bulk form rather than Views Bulk Operations,
+and core's bulk form executes an action immediately with no configuration
+step in which to ask where to send. Those entries are generated when a
+destination is saved and removed when it is deleted; nothing needs to be
+configured by hand.
+
+They appear in the order the destinations are listed on
+`/admin/config/services/content-graph/destinations`, which is drag-sortable.
+Worth ordering deliberately: the first entry in a bulk dropdown is the one
+chosen by accident, and this one dispatches deletions.
+
+Nothing is dispatched automatically. A deletion reaches another environment
+because somebody selected it, the same as every other promotion.
+
+Four things to know when running this:
 
 - **Both ends must enable Trash for the same entity types.**
   `trash.settings` `enabled_entity_types` decides which types get the
@@ -334,6 +356,11 @@ Three things to know when running this:
 - **Restoring propagates too.** A restore clears the timestamp, and the
   applier reads its absence as a restore rather than as "leave alone",
   handing the work to Trash so its own restore handlers run.
+- **A deletion for content the target never had does nothing.** It is
+  reported as `skip_absent_deletion` rather than applied. The alternative is
+  creating the entity in order to delete it, which leaves the target holding
+  something it never had, in a bin nobody filled, restorable into existence
+  on a site where it never existed.
 - **Purging does not propagate, by design.** Emptying the trash fires a real
   `entity_delete`, and that is the hard deletion this design exists to
   avoid pushing between environments. Drupal has no referential integrity on

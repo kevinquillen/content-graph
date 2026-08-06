@@ -38,8 +38,6 @@ function content_graph_staging_schema(): array {
       'roots_json' => ['type' => 'text', 'size' => 'medium'],
       'note' => ['type' => 'varchar', 'length' => 512],
       'error' => ['type' => 'text', 'size' => 'medium'],
-      'trash_change_upper_bound' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
-      'trash_change_count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
     ],
     'primary key' => ['id'],
     'indexes' => [
@@ -47,67 +45,46 @@ function content_graph_staging_schema(): array {
       'recent' => ['dispatched_at'],
     ],
   ];
-
-  $schema['content_graph_staging_trash_change'] = [
-    'description' => 'Ordered outbox of Trash and restore transitions awaiting destination acknowledgement.',
-    'fields' => [
-      'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
-      'entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
-      'uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
-      // No column for which direction the transition went. The dispatch
-      // packages the entity as it stands when it runs, so what travels is
-      // the current state; storing the direction would be a second answer
-      // that could disagree with the entity itself.
-      'changed_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-    ],
-    'primary key' => ['id'],
-    'indexes' => [
-      'entity' => ['entity_type', 'uuid'],
-      'changed_at' => ['changed_at'],
-    ],
-  ];
-
-  $schema['content_graph_staging_trash_cursor'] = [
-    'description' => 'Last remotely completed Trash change sequence per destination.',
-    'fields' => [
-      'destination_id' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
-      'last_change_id' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
-      'acknowledged_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
-    ],
-    'primary key' => ['destination_id'],
-  ];
   return $schema;
 }
 
 /**
- * Adds the pending Trash synchronization outbox and dispatch metadata.
+ * Removes the Trash outbox, which selection on the trash listing replaces.
+ *
+ * The outbox recorded every trash and restore and appended whatever had
+ * accumulated to the next dispatch, with a cursor per destination and a
+ * cron job to acknowledge them once the remote import finished. It existed
+ * to solve one real problem: a trashed entity disappears from the lists an
+ * editor selects from, so there was no way to pick one.
+ *
+ * Selecting them on the trash listing solves that problem directly, and
+ * without deciding on the operator's behalf what rides along with a push
+ * they did not ask for. The tables, the cursors and the cron poller all go
+ * with it — as does the loop where a target recorded an imported deletion
+ * as its own and dispatched it straight back out.
  */
-function content_graph_staging_update_10001(): void {
-  $schema = content_graph_staging_schema();
+function content_graph_staging_update_10003(): void {
   $schemaApi = \Drupal::database()->schema();
   foreach (['content_graph_staging_trash_change', 'content_graph_staging_trash_cursor'] as $table) {
-    if (!$schemaApi->tableExists($table)) {
-      $schemaApi->createTable($table, $schema[$table]);
+    if ($schemaApi->tableExists($table)) {
+      $schemaApi->dropTable($table);
     }
   }
   foreach (['trash_change_upper_bound', 'trash_change_count'] as $field) {
-    if (!$schemaApi->fieldExists('content_graph_staging_dispatch', $field)) {
-      $schemaApi->addField('content_graph_staging_dispatch', $field, $schema['content_graph_staging_dispatch']['fields'][$field]);
+    if ($schemaApi->fieldExists('content_graph_staging_dispatch', $field)) {
+      $schemaApi->dropField('content_graph_staging_dispatch', $field);
     }
   }
 }
 
 /**
- * Drops the outbox's unused state column.
+ * Creates the bulk actions for destinations that predate them.
  *
- * It recorded whether a transition was a trash or a restore, and nothing
- * ever read it: the dispatch packages the entity as it stands when it runs,
- * so the current state is what travels. A stored direction is a second
- * answer to that question that can disagree with the entity itself.
+ * The actions are generated when a destination is saved, so destinations
+ * configured before this existed have none and cannot be dispatched to
+ * from the trash listing. Nothing prompts an operator to re-save them, and
+ * the absence looks like the feature not working.
  */
-function content_graph_staging_update_10002(): void {
-  $schemaApi = \Drupal::database()->schema();
-  if ($schemaApi->fieldExists('content_graph_staging_trash_change', 'state')) {
-    $schemaApi->dropField('content_graph_staging_trash_change', 'state');
-  }
+function content_graph_staging_update_10004(): void {
+  \Drupal::service('content_graph_staging.destination_actions')->syncAll();
 }
