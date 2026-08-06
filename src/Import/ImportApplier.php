@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Import;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\File\FileSystemInterface;
@@ -51,6 +52,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
     private TimeInterface $time,
     private Connection $database,
     private FileSystemInterface $fileSystem,
+    private GraphDatabaseInterface $graphDatabase,
   ) {
   }
 
@@ -210,13 +212,28 @@ final readonly class ImportApplier implements ImportApplierInterface {
             break;
           }
 
-          // Record success against the import log so future plans detect
-          // divergence accurately.
-          if ($item->packagedHash !== NULL) {
+          // Record what THIS site now holds, not what the package said.
+          //
+          // The log exists for one question: has the target been edited
+          // since we last imported it. Conflict detection answers it by
+          // comparing this value against the target's current projection
+          // hash, so both sides of that comparison have to be computed
+          // here. Recording the packaged hash compared a source-computed
+          // hash against a target-computed one, and those agree only if
+          // every site derives byte-identical hashes for identical
+          // content — which stops being true the moment the two sites
+          // differ in installed fields, Trash's `deleted` among them.
+          //
+          // The symptom was every entity conflicting on its *second*
+          // import, blocking the whole package, and reporting that the
+          // target had been edited when nobody had touched it.
+          $appliedHash = $this->localHashFor($item->entityType, $item->uuid)
+            ?? $item->packagedHash;
+          if ($appliedHash !== NULL) {
             $this->importLog->record(
               entityType: $item->entityType,
               uuid: $item->uuid,
-              importedHash: $item->packagedHash,
+              importedHash: $appliedHash,
               packageUuid: $plan->packageUuid,
               operatorUuid: $operatorUuid,
               status: $item->status->value,
@@ -434,6 +451,31 @@ final readonly class ImportApplier implements ImportApplierInterface {
       }
     }
     return $ordered;
+  }
+
+  /**
+   * This site's own projection hash for an entity, if it has one.
+   *
+   * Read after the save, so it reflects what the apply produced. Indexing
+   * runs inline on entity save and the projection shares the applier's
+   * database connection, so the value is current inside the transaction.
+   *
+   * NULL when the projection has no row — an entity type outside the
+   * graph's configured scope, which is legitimate. The caller then falls
+   * back to the packaged hash, keeping the previous behaviour for exactly
+   * the cases where there is no local hash to prefer.
+   */
+  private function localHashFor(string $entityType, string $uuid): ?string {
+    $rows = $this->graphDatabase->rows('content_graph_entity', [
+      'entity_type' => $entityType,
+      'uuid' => $uuid,
+    ]);
+    $row = reset($rows);
+    if ($row === FALSE || !isset($row['content_hash'])) {
+      return NULL;
+    }
+    $hash = (string) $row['content_hash'];
+    return $hash === '' ? NULL : $hash;
   }
 
   /**
