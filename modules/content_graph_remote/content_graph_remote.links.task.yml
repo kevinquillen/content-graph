@@ -1,0 +1,43 @@
+# Status tabs on the import log.
+#
+# Static rather than derived: the statuses are a closed enum on
+# ImportJobStatus, so a deriver would add indirection without adding
+# anything. Trash derives its tabs because its set comes from config and
+# changes at runtime; this set changes only when the enum does.
+content_graph_remote.import_log:
+  title: 'All'
+  route_name: content_graph_remote.import_jobs_admin
+  base_route: content_graph_remote.import_jobs_admin
+  weight: -10
+
+content_graph_remote.import_log.queued:
+  title: 'Queued'
+  route_name: content_graph_remote.import_jobs_admin_status
+  route_parameters:
+    status: queued
+  base_route: content_graph_remote.import_jobs_admin
+  weight: 0
+
+content_graph_remote.import_log.processing:
+  title: 'Processing'
+  route_name: content_graph_remote.import_jobs_admin_status
+  route_parameters:
+    status: processing
+  base_route: content_graph_remote.import_jobs_admin
+  weight: 10
+
+content_graph_remote.import_log.completed:
+  title: 'Completed'
+  route_name: content_graph_remote.import_jobs_admin_status
+  route_parameters:
+    status: completed
+  base_route: content_graph_remote.import_jobs_admin
+  weight: 20
+
+content_graph_remote.import_log.failed:
+  title: 'Failed'
+  route_name: content_graph_remote.import_jobs_admin_status
+  route_parameters:
+    status: failed
+  base_route: content_graph_remote.import_jobs_admin
+  weight: 30

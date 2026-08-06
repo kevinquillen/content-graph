@@ -1,6 +1,6 @@
 content_graph_remote.import_jobs_admin:
-  title: 'Async import jobs'
-  description: 'List and inspect inbound async content_graph import jobs.'
+  title: 'Import log'
+  description: 'Every content package this site has imported, and why any of them failed.'
   route_name: content_graph_remote.import_jobs_admin
   parent: system.admin_content
   weight: 50
