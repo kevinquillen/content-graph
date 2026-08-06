@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Import;
 
-use Drupal\content_graph\TrashBridge;
 use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
@@ -29,7 +28,6 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
     private ModuleHandlerInterface $moduleHandler,
     private EntityTypeBundleInfoInterface $bundleInfo,
     private EntityFieldManagerInterface $fieldManager,
-    private TrashBridge $trash,
   ) {
   }
 
@@ -111,23 +109,6 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
           'actual' => $actualType,
         ];
       }
-      elseif (
-        $field['field'] === TrashBridge::DELETED_FIELD
-        && $field['type'] === 'timestamp'
-        && !$this->trash->isEnabledFor($field['entity_type'], $field['bundle'])
-      ) {
-        $findings[] = [
-          'code' => 'trash_bundle_not_enabled',
-          'message' => sprintf(
-            'Trash is not enabled for bundle "%s" of entity type "%s" on the target. Add that bundle to trash.settings enabled_entity_types before importing its deletion state.',
-            $field['bundle'],
-            $field['entity_type'],
-          ),
-          'entity_type' => $field['entity_type'],
-          'bundle' => $field['bundle'],
-          'field' => $field['field'],
-        ];
-      }
     }
 
     return [
@@ -147,8 +128,18 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
    * looking for a field to create, and the fix is a line of trash.settings
    * on the target — or Trash itself, if the site does not have it.
    *
-   * Recognised by name and type together, so a site's own field called
-   * `deleted` does not collect misleading advice.
+   * Recognised by name and type together, and worded as a conditional,
+   * because a site is free to have its own field called `deleted`. The two
+   * cannot be told apart from here — the field is missing, so there is no
+   * definition to ask who provides it — so the advice says "if this is
+   * Trash's field" rather than asserting it.
+   *
+   * There is deliberately no matching check for a bundle that the target's
+   * `trash.settings` omits. Trash adds `deleted` per entity type, so the
+   * field is present for every bundle of an enabled type and an incoming
+   * deletion lands and restores correctly whatever the bundle list says.
+   * The list governs whether a *local* delete soft-deletes; blocking an
+   * import on it would refuse a package that would have applied fine.
    *
    * @param array{entity_type: string, bundle: string, field: string, type: string} $field
    *   The required field the target does not have.
@@ -167,12 +158,12 @@ final readonly class StructuralPreflight implements StructuralPreflightInterface
 
     return $message . ' ' . ($this->moduleHandler->moduleExists('trash')
       ? sprintf(
-        'This is Trash\'s soft-deletion field. The source has Trash enabled for "%s" and this site does not, so it cannot record that content was deleted. Add "%s" to trash.settings enabled_entity_types here.',
+        'If this is Trash\'s soft-deletion field, the source has Trash enabled for "%s" and this site does not, so it cannot record that content was deleted: add "%s" to trash.settings enabled_entity_types here.',
         $field['entity_type'],
         $field['entity_type'],
       )
       : sprintf(
-        'This is Trash\'s soft-deletion field. The source promotes deletions as trash state and this site does not have Trash installed, so it cannot record that content was deleted. Install the trash module and enable it for "%s".',
+        'If this is Trash\'s soft-deletion field, the source promotes deletions as trash state and this site does not have Trash installed, so it cannot record that content was deleted: install the trash module and enable it for "%s".',
         $field['entity_type'],
       ));
   }
