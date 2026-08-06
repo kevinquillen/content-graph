@@ -588,6 +588,81 @@ final class TrashIntegrationTest extends KernelTestBase {
   }
 
   /**
+   * On a mixed-config type, each bundle takes its own deletion path.
+   *
+   * This is the case the entity-type/bundle split actually produces on a
+   * live site, and the one the projection has to get right. With Trash
+   * enabled for `node` but narrowed to `article`, the `deleted` field
+   * exists on both bundles — it is added per entity type — while
+   * `TrashStorageTrait::delete()` honours the bundle list. So deleting an
+   * article soft-deletes and deleting a page really deletes, on the same
+   * entity type, in the same request.
+   *
+   * The projection has to record those as the two different states they
+   * are: `trashed` for the one still there, `deleted` for the tombstone.
+   * Collapsing them either makes trashed content unpackageable or makes
+   * the graph claim a destroyed entity is still promotable.
+   */
+  public function testMixedBundleConfigurationTakesBothDeletionPaths(): void {
+    NodeType::create(['type' => 'page', 'name' => 'Page'])->save();
+    $this->config('trash.settings')->set('enabled_entity_types', ['node' => ['article']])->save();
+    $this->container->get('entity_type.manager')->clearCachedDefinitions();
+    $this->container->get('kernel')->rebuildContainer();
+    $this->container = \Drupal::getContainer();
+
+    $article = Node::create(['type' => 'article', 'title' => 'listed bundle']);
+    $article->save();
+    $articleUuid = (string) $article->uuid();
+
+    $page = Node::create(['type' => 'page', 'title' => 'unlisted bundle']);
+    $page->save();
+    $pageUuid = (string) $page->uuid();
+
+    $article->delete();
+    $page->delete();
+
+    // A soft delete is a save and indexes inline; a real delete is queued,
+    // because by the time the hook runs the entity is already gone and
+    // there is nothing left to read late. So the tombstone only lands once
+    // the queue is drained, which on a site is an ops job by choice.
+    $this->processIndexQueue();
+
+    $loader = $this->container->get(TrashAwareLoader::class);
+
+    $this->assertNotNull(
+      $loader->loadByUuid('node', $articleUuid),
+      'A listed bundle soft-deletes, so the entity survives.',
+    );
+    $this->assertSame(
+      ['trashed' => '1', 'deleted' => '0'],
+      $this->projectionState($articleUuid),
+      'And the projection records it as in the bin, not as a tombstone.',
+    );
+
+    $this->assertNull(
+      $loader->loadByUuid('node', $pageUuid),
+      'An unlisted bundle is really deleted, even though the field exists on it.',
+    );
+    $this->assertSame(
+      ['trashed' => '0', 'deleted' => '1'],
+      $this->projectionState($pageUuid),
+      'And that is a tombstone, which the traversal and the packager skip.',
+    );
+  }
+
+  /**
+   * Helper: drains the index queue, where real deletions are recorded.
+   */
+  private function processIndexQueue(): void {
+    $queue = $this->container->get('queue')->get('content_graph_index');
+    $worker = $this->container->get('plugin.manager.queue_worker')->createInstance('content_graph_index');
+    while ($item = $queue->claimItem()) {
+      $worker->processItem($item->data);
+      $queue->deleteItem($item);
+    }
+  }
+
+  /**
    * Helper: creates a node and puts it in the trash.
    */
   private function createAndTrash(string $title): Node {
