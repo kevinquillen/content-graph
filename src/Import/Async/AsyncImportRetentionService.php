@@ -69,9 +69,11 @@ final readonly class AsyncImportRetentionService {
    *   the worker — investigate.
    */
   public function run(): array {
-    $retentionSeconds = (int) $this->configFactory
-      ->get('content_graph.async')
-      ->get('job_retention_seconds') ?: self::DEFAULT_RETENTION_SECONDS;
+    // Read without `?:`, because 0 is a meaningful value here and not an
+    // absent one: it means never delete a job row. A NULL config value
+    // still falls back, so an unconfigured site keeps the old default.
+    $configured = $this->configFactory->get('content_graph.async')->get('job_retention_seconds');
+    $retentionSeconds = $configured === NULL ? self::DEFAULT_RETENTION_SECONDS : (int) $configured;
     $staleSeconds = (int) $this->configFactory
       ->get('content_graph.async')
       ->get('processing_stale_seconds') ?: self::DEFAULT_STALE_SECONDS;
@@ -92,12 +94,23 @@ final readonly class AsyncImportRetentionService {
       );
     }
 
-    // 2. Purge terminal rows past retention. Sweep their zips too
-    // — normally worker already deleted them, but a crash path
-    // could have left one behind.
-    $purged = $this->jobStore->purgeOlderThan($retentionSeconds);
-    foreach ($purged as $job) {
-      $stats['purged']++;
+    // 2. Purge terminal rows past retention, and sweep their zips —
+    // normally the worker already deleted those, but a crash path could
+    // have left one behind.
+    //
+    // Retention 0 keeps the rows permanently, which is the point: the
+    // record of what was imported, when, by whom and why it failed is an
+    // audit trail, and it is cheap. The packages are not, so they are
+    // still swept on the default window. A month-old zip is rarely what
+    // anyone wants when reading a failure reason.
+    $terminal = $retentionSeconds > 0
+      ? $this->jobStore->purgeOlderThan($retentionSeconds)
+      : $this->jobStore->terminalOlderThan(self::DEFAULT_RETENTION_SECONDS);
+
+    foreach ($terminal as $job) {
+      if ($retentionSeconds > 0) {
+        $stats['purged']++;
+      }
       // Best-effort: terminal jobs usually have no zip on disk
       // anymore. Don't count failures here as zip_cleanup_failures
       // because absence is expected; only log if a delete throws.

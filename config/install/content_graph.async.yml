@@ -8,6 +8,12 @@
 # Terminal jobs (completed/failed) are deleted from the content_graph_import_job
 # table after this many seconds. The parked zip was already removed by the
 # worker; this only frees the row. 30 days = 30 * 86400 seconds.
+#
+# Set to 0 to keep job rows permanently. The import history is an audit
+# trail — what arrived, when, from whom, and why it failed — and it is
+# cheap to keep. Package zips are still swept on the 30-day window either
+# way, because those are the bulk on disk and a month-old package is
+# rarely what anyone wants when reading a failure reason.
 job_retention_seconds: 2592000
 
 # Jobs stuck in `processing` longer than this are flipped to failed
