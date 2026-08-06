@@ -41,6 +41,8 @@ final class StagingDispatcherTest extends KernelTestBase {
     'filter',
     'node',
     'key',
+    'trash',
+    'views_bulk_operations',
     'content_graph',
     'content_graph_staging',
   ];
@@ -73,7 +75,8 @@ final class StagingDispatcherTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->installSchema('content_graph_staging', ['content_graph_staging_dispatch']);
-    $this->installConfig(['key', 'content_graph_staging', 'filter', 'node']);
+    $this->installConfig(['key', 'content_graph_staging', 'filter', 'node', 'trash']);
+    $this->installSchema('node', ['node_access']);
     $this->installEntitySchema('user');
     $this->installEntitySchema('node');
     $this->installEntitySchema('node_type');
@@ -118,12 +121,66 @@ final class StagingDispatcherTest extends KernelTestBase {
     // Swap in stub remote client + stub builder. The dispatcher's
     // service-def references the underlying service ids, so we set
     // both those AND the interface aliases for safety.
+    $this->installStubs();
+  }
+
+  /**
+   * Swaps in the stub remote client and package builder.
+   *
+   * Separate from setUp() because a container rebuild discards them, and
+   * any test that changes trash.settings needs one.
+   */
+  private function installStubs(): void {
     $stubClient = new StubAsyncRemoteImportClient();
     $stubBuilder = new StubPackageBuilder();
     $this->container->set('content_graph.import.async.remote_client', $stubClient);
     $this->container->set(AsyncRemoteImportClientInterface::class, $stubClient);
     $this->container->set('content_graph.package.builder', $stubBuilder);
     $this->container->set(ContentPackageBuilderInterface::class, $stubBuilder);
+  }
+
+  /**
+   * A trashed node dispatches, which is how a deletion is promoted.
+   *
+   * The root access check loads every declared root to verify the operator
+   * may view it. An ordinary load cannot see a trashed entity, because
+   * Trash's storage handler filters the column for the whole entity type —
+   * so every deletion sent from the trash listing failed here with "Root
+   * not found" for content the operator had just ticked.
+   */
+  public function testTrashedRootDispatches(): void {
+    $this->config('trash.settings')->set('enabled_entity_types', ['node' => []])->save();
+    $this->container->get('entity_type.manager')->clearCachedDefinitions();
+    $this->container->get('kernel')->rebuildContainer();
+    $this->container = \Drupal::getContainer();
+    // The rebuild drops the stubs installed in setUp().
+    $this->installStubs();
+
+    $node = Node::create(['type' => 'page', 'title' => 'to be deleted']);
+    $node->save();
+    $uuid = (string) $node->uuid();
+    $node->delete();
+
+    $this->assertSame(
+      [],
+      $this->container->get('entity_type.manager')->getStorage('node')->loadByProperties(['uuid' => $uuid]),
+      'Precondition: an ordinary load cannot see it, which is the whole trap.',
+    );
+
+    $this->stubRemoteClient()->setNextResponse([
+      'job_uuid' => 'job-trash',
+      'status_token' => 'tok-trash',
+      'status_url' => 'https://staging.example.com/content-graph/import-job/job-trash',
+    ]);
+
+    $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $uuid]],
+      'staging_a',
+      'promoting a deletion',
+    );
+
+    $this->assertTrue($result->isSuccess(), $result->error ?? 'dispatch should succeed');
+    $this->assertSame('job-trash', $result->remoteJobUuid);
   }
 
   /**

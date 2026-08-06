@@ -27,6 +27,7 @@ final class StagingRetentionServiceTest extends KernelTestBase {
     'system',
     'user',
     'key',
+    'views_bulk_operations',
     'content_graph',
     'content_graph_staging',
   ];

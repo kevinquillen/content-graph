@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Drupal\content_graph_staging\Plugin\Action;
 
 use Drupal\content_graph_staging\SelectionStore;
+use Drupal\views_bulk_operations\Action\ViewsBulkOperationsActionBase;
 use Drupal\Core\Access\AccessResult;
-use Drupal\Core\Action\ActionBase;
 use Drupal\Core\Action\Attribute\Action;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
@@ -39,6 +39,14 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * redirects to the same form with the selection in its own tempstore. Both
  * surfaces therefore end up in one place, which is why this no longer
  * offers a configuration form of its own.
+ *
+ * It extends VBO's action base rather than core's for one specific
+ * reason: VBO *removes* any action declaring `confirm_form_route_name`
+ * unless it implements ViewsBulkOperationsActionInterface, on the grounds
+ * that core sometimes abuses that key to bolt a configuration form onto an
+ * action. Extending core's base made this plugin vanish from VBO
+ * altogether — from the View UI's action list, and from any view already
+ * referencing it, which then failed to load the plugin at all.
  */
 #[Action(
   id: 'content_graph_staging_send',
@@ -47,7 +55,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
   confirm_form_route_name: 'content_graph_staging.send_selection',
   deriver: \Drupal\content_graph_staging\Plugin\Action\Derivative\SendToStagingDeriver::class,
 )]
-final class SendToStagingAction extends ActionBase implements ContainerFactoryPluginInterface {
+final class SendToStagingAction extends ViewsBulkOperationsActionBase implements ContainerFactoryPluginInterface {
 
   public function __construct(
     array $configuration,
