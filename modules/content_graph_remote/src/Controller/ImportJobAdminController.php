@@ -14,16 +14,19 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * Admin listing page for async import jobs.
+ * The import log: what this site has imported, and what happened to it.
  *
- * Surfaces the same data three other places do (status endpoint,
- * Drush, log lines) — central truth is the
- * content_graph_import_job table; everything here is a read.
+ * The receiving end's counterpart to the dispatch log. A dispatch log
+ * answers "what did we send"; this answers "what arrived and how did it
+ * go", which is the question behind every report that a promotion did not
+ * show up. Central truth is the content_graph_import_job table and
+ * everything here is a read.
  *
- * Not a Views integration in v1; a Views handler set is in the
- * "if we get demand for filter UX" pile. Plain controller +
- * render-array table covers the operator use case: scan recent
- * jobs, click into a specific one for details.
+ * Status is a route parameter rather than a query string so the filters
+ * can be local tasks — tabs an operator can see and click, instead of a
+ * URL convention they have to be told about. Not a Views integration:
+ * the job table is not an entity type, so every row would need a load to
+ * become a Views row for no gain over a render-array table.
  */
 final class ImportJobAdminController implements ContainerInjectionInterface {
 
@@ -56,33 +59,35 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
   }
 
   /**
-   * List page: recent jobs across all operators.
+   * List page: recent jobs, optionally narrowed to one status.
    *
-   * Optional query filters:
-   * - ?operator=UUID — restrict to one operator
-   * - ?status=queued|processing|completed|failed — restrict to one state.
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   Carries the optional ?operator={uuid} filter.
+   * @param string|null $status
+   *   Route parameter from the status tabs. NULL on the unfiltered tab.
    */
-  public function listJobs(Request $request): array {
+  public function listJobs(Request $request, ?string $status = NULL): array {
     $operatorFilter = $request->query->get('operator');
-    $statusFilter = $request->query->get('status');
 
     $jobs = $operatorFilter !== NULL && $operatorFilter !== ''
       ? $this->jobStore->listForOperator((string) $operatorFilter, self::PAGE_SIZE)
-      : $this->jobStore->listAll(self::PAGE_SIZE);
-    if ($statusFilter !== NULL && $statusFilter !== '') {
+      : $this->jobStore->listAll($status === NULL ? self::PAGE_SIZE : self::PAGE_SIZE * 4);
+    if ($status !== NULL) {
+      // Filtered here rather than in SQL because the store's listing API
+      // is status-agnostic. The wider fetch above keeps a filtered tab
+      // from looking empty just because the newest 50 rows were all one
+      // status; it is then trimmed back to a page.
       $jobs = array_values(array_filter(
         $jobs,
-        static fn (ImportJob $j): bool => $j->status->value === $statusFilter,
+        static fn (ImportJob $j): bool => $j->status->value === $status,
       ));
+      $jobs = array_slice($jobs, 0, self::PAGE_SIZE);
     }
 
     $rows = array_map(fn (ImportJob $j): array => $this->formatRow($j), $jobs);
 
     return [
       '#type' => 'container',
-      'header' => [
-        '#markup' => '<p>' . $this->t('Recent async import jobs. Filter via ?status=queued|processing|completed|failed or ?operator={uuid} in the URL.') . '</p>',
-      ],
       'table' => [
         '#type' => 'table',
         '#header' => [
@@ -95,7 +100,9 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
           $this->t('Outcome'),
         ],
         '#rows' => $rows,
-        '#empty' => $this->t('No async import jobs on this site.'),
+        '#empty' => $status === NULL
+          ? $this->t('No content packages have been imported into this site.')
+          : $this->t('No imports with that status.'),
       ],
       '#attached' => [
         'library' => ['system/admin'],
@@ -119,13 +126,6 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
       $end = $job->completedAt ?? $this->time->getCurrentTime();
       $duration = $this->humanDuration($end - $job->startedAt);
     }
-    $outcome = $job->status->value;
-    if ($job->failureKind !== NULL) {
-      $outcome .= ' / ' . $job->failureKind;
-    }
-    if ($job->status === ImportJobStatus::Processing) {
-      $outcome .= sprintf(' (%d/%d)', $job->progressCurrent, $job->progressTotal);
-    }
     return [
       'data' => [
         ['data' => $job->jobUuid, 'class' => ['cg-job-uuid']],
@@ -134,9 +134,64 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
         $sizeKB,
         $age,
         $duration,
-        $outcome,
+        ['data' => $this->outcome($job)],
       ],
     ];
+  }
+
+  /**
+   * What happened to a job, in as much detail as it recorded.
+   *
+   * A failure kind alone ("preflight_failed") says which stage refused
+   * and nothing about why, which leaves the operator back on the command
+   * line. The applier already writes a reason into the report; surfacing
+   * it here is what makes this a log worth keeping rather than a list of
+   * red rows.
+   *
+   * @return array
+   *   A render array, so the reason can be escaped and de-emphasised
+   *   without the caller building markup.
+   */
+  private function outcome(ImportJob $job): array {
+    if ($job->status === ImportJobStatus::Processing) {
+      return [
+        '#markup' => sprintf('processing (%d/%d)', $job->progressCurrent, $job->progressTotal),
+      ];
+    }
+
+    if ($job->status === ImportJobStatus::Failed) {
+      $reason = '';
+      foreach (['abort_reason', 'error', 'message'] as $key) {
+        if (isset($job->report[$key]) && is_string($job->report[$key]) && $job->report[$key] !== '') {
+          $reason = $job->report[$key];
+          break;
+        }
+      }
+      return [
+        '#type' => 'inline_template',
+        '#template' => '<strong>{{ kind }}</strong>{% if reason %}<br><small>{{ reason }}</small>{% endif %}',
+        '#context' => [
+          'kind' => $job->failureKind ?? 'unknown',
+          'reason' => $reason,
+        ],
+      ];
+    }
+
+    // Completed: what it actually wrote is more use than the word
+    // "completed", which the status column already says.
+    $counts = $job->report['counts'] ?? NULL;
+    if (is_array($counts) && $counts !== []) {
+      $parts = [];
+      foreach ($counts as $key => $value) {
+        if (is_scalar($value) && (int) $value !== 0) {
+          $parts[] = $key . ': ' . $value;
+        }
+      }
+      if ($parts !== []) {
+        return ['#markup' => '<small>' . htmlspecialchars(implode(', ', $parts), ENT_QUOTES) . '</small>'];
+      }
+    }
+    return ['#markup' => $job->status->value];
   }
 
   /**

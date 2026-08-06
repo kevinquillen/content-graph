@@ -81,9 +81,24 @@ content_graph_remote.import_job_cancel:
     _auth: [basic_auth, cookie]
 
 content_graph_remote.import_jobs_admin:
-  path: '/admin/content/content-graph/import-jobs'
+  path: '/admin/content/content-graph/import-log'
   defaults:
     _controller: 'Drupal\content_graph_remote\Controller\ImportJobAdminController::listJobs'
-    _title: 'Async import jobs'
+    _title: 'Import log'
   requirements:
     _permission: 'apply content graph imports'
+
+# The status-filtered variants, one per tab. A separate route rather than
+# an optional parameter on the one above, so the unfiltered listing stays
+# the default local task and the tabs are ordinary siblings — the same
+# shape Trash uses for its per-entity-type tabs.
+content_graph_remote.import_jobs_admin_status:
+  path: '/admin/content/content-graph/import-log/{status}'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\ImportJobAdminController::listJobs'
+    _title: 'Import log'
+  requirements:
+    _permission: 'apply content graph imports'
+    # Constrained so a bad status 404s instead of rendering an empty table
+    # that looks like "no imports have ever happened".
+    status: 'queued|processing|completed|failed'
