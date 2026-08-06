@@ -117,6 +117,15 @@ Views Bulk Operations honours `confirm_form_route_name` too, so
 `/admin/content` lands on the same form. Both surfaces are identical,
 and the action no longer carries a configuration form of its own.
 
+The action extends `ViewsBulkOperationsActionBase` rather than core's
+`ActionBase`, because VBO **removes** any action declaring
+`confirm_form_route_name` unless it implements
+`ViewsBulkOperationsActionInterface` — core sometimes abuses that key to
+bolt a configuration form onto an action, and VBO filters those out
+wholesale. Extending core's base made the plugin vanish from VBO
+entirely: from the View UI's action list, and from the saved view already
+referencing it, which then failed to load the plugin at all.
+
 ### Correction, recorded rather than rewritten
 
 The first implementation of this decision generated **one action per
@@ -160,6 +169,13 @@ one of not looking rather than of judgement between known options.
 - Depends on Trash continuing to invoke `hook_trash_views_build()`
   after adding its fields. If that ordering changed, the actions would
   stop appearing — visibly, not silently.
+- **Couples this module to Views Bulk Operations at the class level**,
+  not merely as an `info.yml` dependency. The plugin now fatals on
+  discovery if VBO is removed, rather than degrading. Accepted
+  deliberately: VBO is critical to this project's editorial workflow, so
+  the coupling costs nothing it was not already paying, and the
+  alternative is the per-destination multiplication this decision exists
+  to remove.
 
 ### Neutral
 
@@ -185,6 +201,16 @@ one of not looking rather than of judgement between known options.
 
 ## Implementation Notes
 
+- The dispatcher's root access check loads through `TrashAwareLoader`.
+  It verifies the operator may view each root, and an ordinary load
+  cannot see a trashed entity, so every promoted deletion failed there
+  with "Root not found" for content the operator had just selected. The
+  package builder already loaded this way; only the access check had
+  been missed.
+- Kernel tests must enable `views_bulk_operations` explicitly. They name
+  their modules and do not inherit `info.yml` dependencies, so the
+  plugin does not autoload without it — the same trap that makes
+  `trash.manager` an optional service reference.
 - `SendActionSynchronizer` reconciles the actions against the two config
   objects that decide them, driven by a config-save subscriber, because
   the set is derived rather than stored and nothing else would notice a
