@@ -9,9 +9,12 @@ use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+use Drupal\Core\Link;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * The import log: what this site has imported, and what happened to it.
@@ -116,6 +119,141 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
   }
 
   /**
+   * One job in full, including the per-entity outcome of the apply.
+   *
+   * The listing can only summarise, and for this feature the summary is
+   * routinely not enough: an import completes cleanly having skipped
+   * every root it carried, which from the outside is indistinguishable
+   * from an import that did nothing at all. The per-item table is where
+   * the difference shows — a `skip_absent_deletion` row says the deletion
+   * arrived for content this site has never held, which is a correct
+   * outcome and a confusing one to hit without being told.
+   */
+  public function viewJob(string $job_uuid): array {
+    $job = $this->jobStore->load($job_uuid);
+    if ($job === NULL) {
+      throw new NotFoundHttpException();
+    }
+
+    $build['#attached']['library'][] = 'system/admin';
+    // Job state changes under the reader while a job is processing.
+    $build['#cache']['max-age'] = 0;
+
+    $build['summary'] = [
+      '#type' => 'table',
+      '#header' => [$this->t('Field'), $this->t('Value')],
+      '#rows' => $this->summaryRows($job),
+    ];
+
+    $items = is_array($job->report['items'] ?? NULL) ? $job->report['items'] : [];
+    if ($items !== []) {
+      $build['items_heading'] = [
+        '#markup' => '<h3>' . $this->t('Per-entity outcome (@count)', ['@count' => count($items)]) . '</h3>',
+      ];
+      $build['items'] = [
+        '#type' => 'table',
+        '#header' => [
+          $this->t('Entity type'),
+          $this->t('UUID'),
+          $this->t('Plan status'),
+          $this->t('Applied'),
+          $this->t('Local ID'),
+          $this->t('Detail'),
+        ],
+        '#rows' => array_map(fn (array $item): array => $this->itemRow($item), $items),
+        '#empty' => $this->t('The package carried no entities.'),
+      ];
+    }
+
+    $warnings = is_array($job->report['warnings'] ?? NULL) ? $job->report['warnings'] : [];
+    if ($warnings !== []) {
+      $build['warnings_heading'] = [
+        '#markup' => '<h3>' . $this->t('Warnings (@count)', ['@count' => count($warnings)]) . '</h3>',
+      ];
+      $build['warnings'] = [
+        '#theme' => 'item_list',
+        '#items' => array_map(static fn ($w): string => (string) $w, $warnings),
+      ];
+    }
+
+    $build['back'] = [
+      '#type' => 'link',
+      '#title' => $this->t('‹ Back to the import log'),
+      '#url' => Url::fromRoute('content_graph_remote.import_jobs_admin'),
+      '#attributes' => ['class' => ['button']],
+    ];
+
+    return $build;
+  }
+
+  /**
+   * The job's own metadata, as label/value rows.
+   */
+  private function summaryRows(ImportJob $job): array {
+    $rows = [
+      [$this->t('Job UUID'), $job->jobUuid],
+      [$this->t('Status'), $job->status->value],
+      [$this->t('Package'), $job->report['package_uuid'] ?? '—'],
+      [$this->t('Size'), number_format($job->packageSize / 1024, 1) . ' KB'],
+      [$this->t('Operator'), $job->operatorUuid ?? '—'],
+      [$this->t('Note'), $job->note ?? '—'],
+      [$this->t('Received'), date('Y-m-d H:i:s', $job->receivedAt)],
+      [
+        $this->t('Duration'),
+        $job->startedAt !== NULL
+          ? $this->humanDuration(($job->completedAt ?? $this->time->getCurrentTime()) - $job->startedAt)
+          : '—',
+      ],
+      [$this->t('Attempts'), (string) $job->attemptCount],
+    ];
+
+    if ($job->failureKind !== NULL) {
+      $rows[] = [$this->t('Failure kind'), $job->failureKind];
+    }
+    if (isset($job->report['abort_reason']) && is_string($job->report['abort_reason']) && $job->report['abort_reason'] !== '') {
+      $rows[] = [$this->t('Abort reason'), $job->report['abort_reason']];
+    }
+    // Whether a failure took its writes with it decides whether anything
+    // needs undoing by hand, so it is worth stating rather than implying.
+    if (!empty($job->report['rolled_back'])) {
+      $rows[] = [$this->t('Rolled back'), $this->t('Yes — no content from this package was kept.')];
+    }
+
+    return $rows;
+  }
+
+  /**
+   * One per-entity row from the apply report.
+   *
+   * @param array<string, mixed> $item
+   *   An ApplyItemResult as it was serialised into the report.
+   */
+  private function itemRow(array $item): array {
+    $status = (string) ($item['status'] ?? '');
+    $detail = (string) ($item['error'] ?? '');
+    if ($detail === '') {
+      $warnings = is_array($item['warnings'] ?? NULL) ? $item['warnings'] : [];
+      $detail = implode(' · ', array_map(static fn ($w): string => (string) $w, $warnings));
+    }
+    // A status the applier deliberately declined to act on reads as a
+    // silent no-op otherwise, which is the case people report as a bug.
+    if ($detail === '' && str_starts_with($status, 'skip')) {
+      $detail = (string) $this->t('Nothing to do for this entity.');
+    }
+
+    return [
+      'data' => [
+        (string) ($item['entity_type'] ?? '—'),
+        ['data' => (string) ($item['uuid'] ?? '—'), 'class' => ['cg-job-uuid']],
+        $status,
+        empty($item['success']) ? $this->t('no') : $this->t('yes'),
+        (string) ($item['entity_id'] ?? '—'),
+        $detail !== '' ? ['data' => ['#markup' => '<small>' . htmlspecialchars($detail, ENT_QUOTES) . '</small>']] : '—',
+      ],
+    ];
+  }
+
+  /**
    * Formats one job row for the admin table.
    */
   private function formatRow(ImportJob $job): array {
@@ -128,7 +266,13 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
     }
     return [
       'data' => [
-        ['data' => $job->jobUuid, 'class' => ['cg-job-uuid']],
+        [
+          'data' => Link::fromTextAndUrl(
+            $job->jobUuid,
+            Url::fromRoute('content_graph_remote.import_job_detail', ['job_uuid' => $job->jobUuid]),
+          )->toRenderable(),
+          'class' => ['cg-job-uuid'],
+        ],
         $job->status->value,
         $job->operatorUuid ?? '—',
         $sizeKB,

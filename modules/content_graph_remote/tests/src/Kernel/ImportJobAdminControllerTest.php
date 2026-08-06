@@ -11,6 +11,7 @@ use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Covers the import log listing.
@@ -128,6 +129,83 @@ final class ImportJobAdminControllerTest extends KernelTestBase {
       $this->renderListing('failed'),
       'An empty tab says only that tab is empty.',
     );
+  }
+
+  /**
+   * A job that skipped everything explains itself.
+   *
+   * This is the case the listing cannot answer and the one people report
+   * as a bug: the import completed, nothing appeared, and from the outside
+   * that is indistinguishable from an import that did nothing. The
+   * per-entity table is where the difference lives.
+   */
+  public function testDetailPageExplainsSkippedEntities(): void {
+    $uuid = $this->seedQueued();
+    $this->store->markProcessing($uuid);
+    $this->store->markComplete($uuid, [
+      'counts' => ['skipped' => 1],
+      'items' => [
+        [
+          'entity_type' => 'node',
+          'uuid' => '11111111-1111-1111-1111-111111111111',
+          'status' => 'skip_absent_deletion',
+          'success' => TRUE,
+          'entity_id' => NULL,
+          'error' => 'Deleted at the source and never present on this target, so there is nothing to delete.',
+          'warnings' => [],
+        ],
+      ],
+    ]);
+
+    $html = $this->renderDetail($uuid);
+
+    $this->assertStringContainsString('Per-entity outcome', $html);
+    $this->assertStringContainsString('skip_absent_deletion', $html);
+    $this->assertStringContainsString(
+      'never present on this target',
+      $html,
+      'The reason has to be on the page, or the operator is back on the CLI.',
+    );
+  }
+
+  /**
+   * A failed job shows its abort reason and whether it rolled back.
+   *
+   * Whether the writes were kept decides if anything needs undoing by
+   * hand, so it is stated rather than implied.
+   */
+  public function testDetailPageShowsAbortReasonAndRollback(): void {
+    $uuid = $this->seedQueued();
+    $this->store->markProcessing($uuid);
+    $this->store->markFailed(
+      $uuid,
+      ImportJobFailureKind::ApplyError,
+      ['abort_reason' => 'Missing payload aborted apply.', 'rolled_back' => TRUE],
+      'apply error',
+    );
+
+    $html = $this->renderDetail($uuid);
+
+    $this->assertStringContainsString('Missing payload aborted apply.', $html);
+    $this->assertStringContainsString('apply_error', $html);
+    $this->assertStringContainsString('no content from this package was kept', strtolower($html));
+  }
+
+  /**
+   * An unknown job uuid is a 404, not an empty page.
+   */
+  public function testUnknownJobIsNotFound(): void {
+    $this->expectException(NotFoundHttpException::class);
+    $this->controller->viewJob('99999999-9999-9999-9999-999999999999');
+  }
+
+  /**
+   * Helper: renders one job's detail page.
+   */
+  private function renderDetail(string $jobUuid): string {
+    // Assigned first: renderInIsolation() takes its build by reference.
+    $build = $this->controller->viewJob($jobUuid);
+    return (string) $this->container->get('renderer')->renderInIsolation($build);
   }
 
   /**

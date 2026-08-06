@@ -1,6 +1,10 @@
+# Sits in the Content Graph section beside the import form it reports on.
+# The two were split before — the form under Configuration, its log under
+# Content — so the page that answers "did that import work" was nowhere
+# near the page that started the import.
 content_graph_remote.import_jobs_admin:
   title: 'Import log'
   description: 'Every content package this site has imported, and why any of them failed.'
   route_name: content_graph_remote.import_jobs_admin
-  parent: system.admin_content
-  weight: 50
+  parent: content_graph.admin_config
+  weight: 22
