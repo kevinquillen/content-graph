@@ -397,20 +397,66 @@ callers needed the conversation and duck-typing `trash.manager` at each
 would have spread knowledge of an optional contrib module across the
 codebase.
 
+## The design settled, and moved to ADRs
+
+The reasoning now lives in `docs/decisions/`, which is where it belongs
+once it stops changing weekly:
+
+- **ADR 0005** — deletion promotes as Trash state rather than as
+  tombstones. Carries the rejected alternatives and the measured
+  reference blast radius.
+- **ADR 0006** — deletions are selected on the trash listing rather than
+  accumulated in an outbox. Carries the outbox as a rejected option, with
+  the feedback loop it created.
+
+Everything above this line is the working history that got there. Treat
+the ADRs as current and this document as the trail.
+
+### A correction worth keeping
+
+An intermediate version of this section recorded the per-bundle asymmetry
+as *closed*, by having `TrashBridge::managesDeletion()` check Trash's
+entity-type/bundle setting as well as the field, and by blocking an
+import at preflight when the target had not listed the bundle.
+
+**Both were reverted, and the doc was wrong for a while.** The bundle list
+decides only whether a *local* delete soft-deletes; it does not decide
+whether an entity is in the bin. Narrowing the read by bundle made a
+still-trashed entity report as live once its bundle was dropped from
+`trash.settings`, which made the projection lie and left an incoming
+restore unhonoured. Trash draws the line the same way:
+`Trash::restoreEntity()` checks the entity type alone. The preflight
+finding blocked packages that would have applied correctly, because the
+field exists for every bundle of an enabled type.
+
+Recorded because the mistake is an attractive one — it looks like a
+tightening — and because a document asserting a capability the code does
+not have is the same failure as config that implies one.
+
 ## Still open
 
-- [x] **The per-bundle asymmetry is covered.** Trash adds the `deleted`
-      base field per *entity type*, but `TrashStorageTrait::delete()` only
-      soft-deletes when the *bundle* is enabled too. So on a type enabled
-      for some bundles only, every bundle carries the field while only the
-      listed ones soft-delete. `TrashBridge::managesDeletion()` now checks
-      both the field ownership and Trash's entity-type/bundle setting, and
-      structural preflight blocks a packaged deletion when that bundle is
-      not enabled on the target. `testTrashManagementRespectsBundleConfiguration`
-      covers both decisions.
+- [ ] **The per-bundle asymmetry is reasoned about, not fully tested.**
+      Trash adds the field per entity type while `TrashStorageTrait::delete()`
+      honours the bundle list, so a type enabled for some bundles carries
+      the field everywhere and soft-deletes only where listed.
+      `testTrashStateIsReadPerEntityTypeNotPerBundle` covers the case that
+      broke; the wider matrix does not have coverage.
 - [ ] **Trash is not enabled on the PTELS site.** The feature is proven by
       kernel tests, which enable it themselves. It has not been exercised
-      by a real push between two real environments.
+      by a real push between two real environments. This is the largest
+      remaining unknown.
+- [ ] **Whether explicit selection is practical.** Nothing dispatches a
+      deletion automatically, so an operator who forgets leaves the target
+      stale. Deliberate, and the decision most worth revisiting after real
+      use. See ADR 0006.
+- [ ] **No deletion-specific permission.** The send actions reuse
+      `send content graph to staging`. Separating "may promote content"
+      from "may promote deletions" was deferred because it is a live-site
+      migration step: nobody can send a deletion until it is granted.
+- [ ] **No target-side reference check.** "What still points at this" is
+      one query against the edge table, and is the guardrail stock Drupal
+      cannot offer. Soft deletion reduced its urgency, since nothing is
+      destroyed, but it is the check with the most value left unbuilt.
 
 ## Superseded
 
