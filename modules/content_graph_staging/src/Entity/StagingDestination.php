@@ -26,6 +26,11 @@ use Drupal\Core\StringTranslation\TranslatableMarkup;
     'id' => 'id',
     'label' => 'label',
     'uuid' => 'uuid',
+    // Required for the draggable collection page, not decoration.
+    // DraggableListBuilder reads weightKey from this key alone, and
+    // without it silently degrades to a plain non-form table: no drag
+    // handles, no weight element, and no reordering.
+    'weight' => 'weight',
   ],
   config_export: [
     'id',
