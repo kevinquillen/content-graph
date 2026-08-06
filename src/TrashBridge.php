@@ -47,31 +47,55 @@ final class TrashBridge {
   }
 
   /**
-   * Whether Trash manages deletion for this entity.
+   * Whether Trash manages deletion state for this entity.
    *
-   * Tests the field rather than `trash.settings`, because the field is
-   * what actually decides where a packaged timestamp can land. An entity
-   * type dropped from the settings after the fact still carries the field
-   * until the base field definition is removed.
+   * Tests the field, which is scoped to the entity type: Trash adds
+   * `deleted` from `hook_entity_base_field_info()`, so every bundle of an
+   * enabled type carries it, and its storage handler filters on the column
+   * for the whole type regardless of bundle.
+   *
+   * Deliberately **not** narrowed by bundle, even though `trash.settings`
+   * can list bundles and `TrashStorageTrait::delete()` honours that list.
+   * The bundle list decides whether a *local* delete soft-deletes or hard
+   * deletes. It does not decide whether an entity is currently in the bin,
+   * and conflating the two breaks the case it looks like it fixes: an
+   * entity trashed while its bundle was enabled stays trashed after the
+   * bundle is dropped from the settings, and reporting it as live then
+   * makes the projection lie and leaves an incoming restore unhonoured.
+   *
+   * Trash draws the same line. `Trash::restoreEntity()` checks the entity
+   * type only, with the comment "so restore still works after a bundle is
+   * dropped from trash.settings".
    */
   public function managesDeletion(EntityInterface $entity): bool {
     if (!$entity instanceof FieldableEntityInterface) {
       return FALSE;
     }
-    return $this->isEnabledFor($entity->getEntityTypeId(), $entity->bundle())
-      && $entity->getFieldDefinition(self::DELETED_FIELD)
+    return $entity->getFieldDefinition(self::DELETED_FIELD)
       ?->getFieldStorageDefinition()
         ->getProvider() === 'trash';
   }
 
   /**
-   * Whether Trash is enabled for an entity type and bundle.
+   * Reads the deletion timestamp a package carries, if it carries one.
+   *
+   * Works off the serialized payload rather than an entity, because both
+   * the planner and the applier have to answer "was this deleted at the
+   * source" before there is anything on this site to ask.
+   *
+   * @param array<string, mixed> $payload
+   *   The serialized entity payload.
+   *
+   * @return int|null
+   *   The source site's deletion time, or NULL when the packaged entity
+   *   was not in the trash.
    */
-  public function isEnabledFor(string $entityTypeId, ?string $bundle = NULL): bool {
-    $manager = $this->manager();
-    return $manager !== NULL
-      && method_exists($manager, 'isEntityTypeEnabled')
-      && $manager->isEntityTypeEnabled($entityTypeId, $bundle);
+  public function packagedDeletionTime(array $payload): ?int {
+    $value = $payload['fields'][self::DELETED_FIELD]['values'][0]['value'] ?? NULL;
+    if (!is_int($value) && !is_string($value)) {
+      return NULL;
+    }
+    return (int) $value > 0 ? (int) $value : NULL;
   }
 
   /**

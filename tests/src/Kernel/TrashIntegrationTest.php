@@ -6,6 +6,8 @@ namespace Drupal\Tests\content_graph\Kernel;
 
 use Drupal\content_graph\Import\EntityMatcherInterface;
 use Drupal\content_graph\Import\ImportApplierInterface;
+use Drupal\content_graph\Import\ImportPlannerInterface;
+use Drupal\content_graph\Import\StructuralPreflightInterface;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph\TrashAwareLoader;
@@ -402,38 +404,187 @@ final class TrashIntegrationTest extends KernelTestBase {
   }
 
   /**
-   * Trash's entity-type field does not opt every bundle into deletion.
+   * Trash state is read per entity type, not per bundle.
+   *
+   * `trash.settings` can narrow an entity type to certain bundles, and
+   * that list decides one thing only: whether a *local* delete soft-deletes
+   * or hard-deletes. It does not decide whether an entity is in the bin.
+   *
+   * Narrowing them together looks like a tightening and is a regression.
+   * An entity trashed while its bundle was enabled stays trashed after the
+   * bundle is dropped — Trash's storage filters the column for the whole
+   * entity type, and `Trash::restoreEntity()` deliberately checks the type
+   * only "so restore still works after a bundle is dropped from
+   * trash.settings". Reading the state per bundle would report that entity
+   * as live, which makes the projection lie and leaves an incoming restore
+   * unhonoured.
    */
-  public function testTrashManagementRespectsBundleConfiguration(): void {
+  public function testTrashStateIsReadPerEntityTypeNotPerBundle(): void {
     NodeType::create(['type' => 'page', 'name' => 'Page'])->save();
-    $this->config('trash.settings')
-      ->set('enabled_entity_types', ['node' => ['article']])
-      ->save();
+
+    $page = Node::create(['type' => 'page', 'title' => 'dropped bundle']);
+    $page->save();
+    $uuid = (string) $page->uuid();
+    $page->delete();
+
+    $loader = $this->container->get(TrashAwareLoader::class);
+    $this->assertTrue(
+      Trash::entityIsDeleted($loader->loadByUuid('node', $uuid)),
+      'Precondition: the page is in the bin while its bundle is enabled.',
+    );
+
+    // Now narrow the entity type to articles, stranding the trashed page.
+    $this->config('trash.settings')->set('enabled_entity_types', ['node' => ['article']])->save();
+    $this->container->get('entity_type.manager')->clearCachedDefinitions();
     $this->container->get('kernel')->rebuildContainer();
     $this->container = \Drupal::getContainer();
 
-    $article = Node::create(['type' => 'article', 'title' => 'managed']);
-    $page = Node::create(['type' => 'page', 'title' => 'not managed']);
-    $trash = $this->container->get(TrashBridge::class);
+    $stranded = $this->container->get(TrashAwareLoader::class)->loadByUuid('node', $uuid);
+    $bridge = $this->container->get(TrashBridge::class);
 
-    $this->assertTrue($trash->managesDeletion($article));
-    $this->assertFalse(
-      $trash->managesDeletion($page),
-      'The base field exists for the whole entity type, but an excluded bundle is not Trash-managed.',
+    $this->assertTrue(
+      Trash::entityIsDeleted($stranded),
+      'Trash still considers it deleted, so we must too.',
     );
+    $this->assertTrue($bridge->managesDeletion($stranded));
+    $this->assertTrue(
+      $bridge->isTrashed($stranded),
+      'Dropping the bundle must not make a trashed entity read as live.',
+    );
+  }
 
-    $result = $this->container->get(\Drupal\content_graph\Import\StructuralPreflightInterface::class)->check([
-      'modules' => [],
-      'bundles' => [],
-      'fields' => [[
-        'entity_type' => 'node',
-        'bundle' => 'page',
-        'field' => 'deleted',
-        'type' => 'timestamp',
-      ]],
-    ]);
-    $this->assertFalse($result['passed']);
-    $this->assertSame('trash_bundle_not_enabled', $result['findings'][0]['code']);
+  /**
+   * A package for a bundle the target has not listed still applies.
+   *
+   * The field is added per entity type, so it exists for every bundle of an
+   * enabled type and the timestamp lands wherever it is sent. Refusing the
+   * import on the bundle list would block a package that applies correctly.
+   */
+  public function testTrashAppliesToAnUnlistedBundle(): void {
+    NodeType::create(['type' => 'page', 'name' => 'Page'])->save();
+
+    $page = Node::create(['type' => 'page', 'title' => 'unlisted bundle']);
+    $page->save();
+    $uuid = (string) $page->uuid();
+    $page->delete();
+
+    $loader = $this->container->get(TrashAwareLoader::class);
+    $package = $this->buildPackage($uuid);
+    try {
+      Trash::restoreEntity($loader->loadByUuid('node', $uuid));
+
+      // The target lists articles only, which is the mismatch under test.
+      $this->config('trash.settings')->set('enabled_entity_types', ['node' => ['article']])->save();
+      $this->container->get('entity_type.manager')->clearCachedDefinitions();
+      $this->container->get('kernel')->rebuildContainer();
+      $this->container = \Drupal::getContainer();
+
+      $preflight = $this->container->get(StructuralPreflightInterface::class)->check([
+        'modules' => [],
+        'bundles' => [],
+        'fields' => [
+          ['entity_type' => 'node', 'bundle' => 'page', 'field' => 'deleted', 'type' => 'timestamp'],
+        ],
+      ]);
+      $this->assertTrue(
+        $preflight['passed'],
+        'The field exists for every bundle of an enabled type, so nothing is missing.',
+      );
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($package);
+      $this->assertTrue($report->completed, $report->abortReason ?? 'apply should complete');
+      $this->assertTrue(
+        Trash::entityIsDeleted($this->container->get(TrashAwareLoader::class)->loadByUuid('node', $uuid)),
+        'The deletion must apply even though the target has not listed this bundle.',
+      );
+    }
+    finally {
+      if (file_exists($package)) {
+        unlink($package);
+      }
+    }
+  }
+
+  /**
+   * A deletion for content the target never had creates nothing.
+   *
+   * Planned as a Create, this promotes a deletion by first making the
+   * thing it deletes: the target gains an entity it never held, holding a
+   * local ID, sitting in a bin nobody put it in, and restorable into
+   * existence on a site where it never existed.
+   *
+   * Not a corner case. Content authored on one environment and deleted
+   * before it was ever pushed reaches here, as does content two sites
+   * created independently and therefore hold under different uuids — the
+   * deletion arrives for a uuid the target has genuinely never seen.
+   */
+  public function testDeletionForAnAbsentTargetCreatesNothing(): void {
+    $node = $this->createAndTrash('never synced');
+    $uuid = (string) $node->uuid();
+    $loader = $this->container->get(TrashAwareLoader::class);
+
+    $package = $this->buildPackage($uuid);
+    try {
+      // Purge locally, so this site now stands in for a target that has
+      // never held the entity at all.
+      $this->container->get(TrashBridge::class)->executeIgnoringTrash(
+        fn () => $loader->loadByUuid('node', $uuid)->delete(),
+      );
+      $this->assertNull($loader->loadByUuid('node', $uuid), 'Precondition: the target does not have it.');
+
+      $plan = $this->container->get(ImportPlannerInterface::class)->plan($package);
+      $statuses = array_map(static fn ($item) => $item->status->value, $plan->items);
+      $this->assertSame(['skip_absent_deletion'], $statuses, 'A deletion with nothing to delete is a skip.');
+      $this->assertTrue($plan->canApply(), 'And it does not block the rest of the package.');
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($package);
+      $this->assertTrue($report->completed, $report->abortReason ?? 'apply should complete');
+      $this->assertNull(
+        $loader->loadByUuid('node', $uuid),
+        'Promoting a deletion must never be the thing that creates the entity.',
+      );
+    }
+    finally {
+      if (file_exists($package)) {
+        unlink($package);
+      }
+    }
+  }
+
+  /**
+   * A live entity absent from the target is still created.
+   *
+   * The guard on the guard: the skip is scoped to deletions, and ordinary
+   * promotion of new content must be untouched by it.
+   */
+  public function testLiveEntityAbsentFromTargetIsStillCreated(): void {
+    $node = Node::create(['type' => 'article', 'title' => 'brand new', 'status' => 1]);
+    $node->save();
+    $uuid = (string) $node->uuid();
+    $loader = $this->container->get(TrashAwareLoader::class);
+
+    $package = $this->buildPackage($uuid);
+    try {
+      $this->container->get(TrashBridge::class)->executeIgnoringTrash(
+        fn () => $loader->loadByUuid('node', $uuid)->delete(),
+      );
+      $this->assertNull($loader->loadByUuid('node', $uuid));
+
+      $plan = $this->container->get(ImportPlannerInterface::class)->plan($package);
+      $this->assertSame(
+        ['create'],
+        array_map(static fn ($item) => $item->status->value, $plan->items),
+      );
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($package);
+      $this->assertTrue($report->completed, $report->abortReason ?? 'apply should complete');
+      $this->assertNotNull($loader->loadByUuid('node', $uuid), 'Live content still lands.');
+    }
+    finally {
+      if (file_exists($package)) {
+        unlink($package);
+      }
+    }
   }
 
   /**

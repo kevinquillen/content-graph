@@ -67,10 +67,20 @@ final class ContentGraphViewsHooks {
     }
 
     $projectionBooleans = [
-      'status' => [$this->t('Published status'), $this->t('Published status when the entity type supplies one.')],
-      'deleted' => [$this->t('Hard deleted'), $this->t('The entity no longer exists and this projection row is a tombstone.')],
-      'trashed' => [$this->t('Trashed'), $this->t('The entity still exists but is currently in Trash.')],
+      'status' => [
+        $this->t('Published status'),
+        $this->t('Published status when the entity type supplies one.'),
+      ],
+      'deleted' => [
+        $this->t('Hard deleted'),
+        $this->t('The entity no longer exists and this projection row is a tombstone.'),
+      ],
+      'trashed' => [
+        $this->t('Trashed'),
+        $this->t('The entity still exists but is currently in Trash.'),
+      ],
     ];
+
     foreach ($projectionBooleans as $column => [$title, $help]) {
       $data['content_graph_entity'][$column] = [
         'title' => $title,
@@ -82,10 +92,20 @@ final class ContentGraphViewsHooks {
     }
 
     $projectionDates = [
-      'changed' => [$this->t('Entity changed'), $this->t('The entity-provided changed timestamp, when available.')],
-      'created_at' => [$this->t('Indexed initially'), $this->t('When this projection row was first created.')],
-      'updated_at' => [$this->t('Indexed most recently'), $this->t('When this projection row was most recently refreshed.')],
+      'changed' => [
+        $this->t('Entity changed'),
+        $this->t('The entity-provided changed timestamp, when available.'),
+      ],
+      'created_at' => [
+        $this->t('Indexed initially'),
+        $this->t('When this projection row was first created.'),
+      ],
+      'updated_at' => [
+        $this->t('Indexed most recently'),
+        $this->t('When this projection row was most recently refreshed.'),
+      ],
     ];
+
     foreach ($projectionDates as $column => [$title, $help]) {
       $data['content_graph_entity'][$column] = [
         'title' => $title,
