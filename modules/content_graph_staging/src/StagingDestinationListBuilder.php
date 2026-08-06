@@ -63,13 +63,20 @@ final class StagingDestinationListBuilder extends DraggableListBuilder {
         '#markup' => '<span style="background:#005a8c;color:#fff;padding:2px 6px;border-radius:3px;font-weight:bold;font-size:0.85em">PROTECTED</span>',
       ];
     }
-    return [
-      'label' => ['#markup' => $entity->label()],
-      'id' => ['#markup' => $entity->id()],
-      'base_url' => ['#markup' => $entity->getBaseUrl()],
-      'key_id' => ['#markup' => $entity->getKeyId()],
-      'flags' => ['data' => $flags],
-    ] + parent::buildRow($entity);
+    // `label` stays a plain string: DraggableListBuilderTrait::buildForm()
+    // wraps it in #plain_text itself, and pre-wrapping it renders nothing.
+    // Every other cell has to be a render array, because a draggable list
+    // is a form table whose cells are elements — the `['data' => …]` shape
+    // belongs to #rows tables and is read as cell attributes here, which
+    // is why the text disappears rather than erroring.
+    $row = [];
+    $row['label'] = $entity->label();
+    $row['id']['#plain_text'] = $entity->id();
+    $row['base_url']['#plain_text'] = $entity->getBaseUrl();
+    $row['key_id']['#plain_text'] = $entity->getKeyId();
+    $row['flags'] = $flags;
+
+    return $row + parent::buildRow($entity);
   }
 
   /**
