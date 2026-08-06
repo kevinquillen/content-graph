@@ -59,17 +59,22 @@ final class SelectionStore {
    *
    * @param string|null $viewId
    *   The view the form was reached from, used to locate VBO's tempstore.
+   * @param string|null $displayId
+   *   The display of that view. Required alongside $viewId, because VBO
+   *   keys its tempstore by both.
    *
    * @return list<array{entity_type: string, uuid: string}>
    *   The selected entities as package roots. Empty when nothing is
    *   pending, which is what a directly-visited form looks like.
    */
-  public function get(?string $viewId = NULL): array {
+  public function get(?string $viewId = NULL, ?string $displayId = NULL): array {
     $own = $this->privateTempStoreFactory->get(self::COLLECTION)->get($this->key());
     if (is_array($own) && $own !== []) {
       return $own;
     }
-    return $viewId === NULL ? [] : $this->fromViewsBulkOperations($viewId);
+    return $viewId === NULL || $displayId === NULL
+      ? []
+      : $this->fromViewsBulkOperations($viewId, $displayId);
   }
 
   /**
@@ -82,17 +87,22 @@ final class SelectionStore {
   /**
    * Reads a selection out of Views Bulk Operations' tempstore.
    *
-   * VBO stores entries as delimited bulk-form keys rather than as uuids,
-   * so only the entity type and ID are available here. The uuid is what
-   * the packager works in, so it is resolved from storage.
+   * Keyed `views_bulk_operations_{view_id}_{display_id}` — both halves, per
+   * ViewsBulkOperationsTempstoreTrait. Omitting the display simply finds
+   * nothing, silently, which is why the form has to be reached on a route
+   * that carries both.
+   *
+   * VBO stores each entry as the decoded bulk-form key: a JSON array of
+   * [entity_id, langcode, entity_type_id]. Only the local ID is there, and
+   * the packager works in uuids, so they are resolved from storage.
    *
    * @return list<array{entity_type: string, uuid: string}>
    *   The selected entities as package roots.
    */
-  private function fromViewsBulkOperations(string $viewId): array {
+  private function fromViewsBulkOperations(string $viewId, string $displayId): array {
     $data = $this->sharedTempStoreFactory
-      ->get('views_bulk_operations_' . $viewId)
-      ->get($this->currentUser->id());
+      ->get('views_bulk_operations_' . $viewId . '_' . $displayId)
+      ->get((string) $this->currentUser->id());
 
     $list = is_array($data) && isset($data['list']) && is_array($data['list']) ? $data['list'] : [];
     if ($list === []) {
@@ -101,7 +111,9 @@ final class SelectionStore {
 
     $byType = [];
     foreach ($list as $item) {
-      // [id, langcode, entity_type_id, ...] is VBO's shape.
+      // [entity_id, langcode, entity_type_id] is VBO's shape. Tolerated as
+      // an object too, since it arrives from json_decode without assoc.
+      $item = is_object($item) ? array_values((array) $item) : $item;
       if (!is_array($item) || !isset($item[0], $item[2])) {
         continue;
       }
