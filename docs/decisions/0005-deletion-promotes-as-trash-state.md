@@ -65,7 +65,8 @@ an absence, and every stage of it can be wrong in a way that destroys
 content. It also requires a target-side policy to decide what a
 tombstone *means* (ignore / unpublish / delete), which is more config
 implying more capability. Most of it was designed and partially built
-before being abandoned; see `TOMBSTONE-FEATURE.md`.
+before being abandoned; the working document that tracked it was
+removed once this ADR superseded it, and is recoverable from history.
 
 ### B. Unpublish only (rejected as the whole answer)
 
@@ -141,10 +142,21 @@ and then silently ignore incoming deletions.
 
 ### Future Work
 
-- A target-side reference check at plan time — "what still points at
-  this" is one query against the edge table, and is the guardrail stock
-  Drupal cannot offer. Not built; the soft-delete model reduced its
-  urgency because nothing is destroyed.
+- A target-side reference check at plan time was designed as the
+  headline guardrail and is **not built, and probably not needed**. It
+  answered a hazard specific to hard deletion: a `target_id` left
+  pointing at nothing, permanently, with no error raised. Soft deletion
+  does not produce that. The entity still exists, the row is still
+  there, and the reference resolves to something Trash's storage
+  filters out of the load — so the referring content stops rendering
+  the relation and starts again when the entity is restored.
+
+  That is the same shape as unpublishing a node twenty others
+  reference, which sites do routinely without a preflight check. The
+  measured blast radius above justified rejecting hard delete; it does
+  not carry over to the design that shipped. If the check is ever
+  built, it should be for a *purge* workflow, where the hazard is real
+  again — and purge is deliberately per-environment.
 
 ## Implementation Notes
 
@@ -184,6 +196,16 @@ Trash supports any entity type whose storage is or extends
 `SqlContentEntityStorage` — on the reference project that is all 18
 content entity types, core and contrib alike.
 
+A mixed-config entity type is the case that exercises all of this at
+once: with Trash enabled for `node` but narrowed to `article`, deleting
+an article soft-deletes while deleting a page really deletes, on the
+same entity type in the same request. The projection records those as
+the two states they are — `trashed` for the survivor, `deleted` for the
+tombstone. They differ in timing too, which is easy to trip over in a
+test: a soft delete is a save and indexes inline, while a real delete
+is queued, because by the time `hook_entity_delete` runs there is
+nothing left to read.
+
 ## Validation
 
 `TrashIntegrationTest`, 16 kernel tests. The four that carry the
@@ -197,6 +219,10 @@ feature:
   `testPromotedRestoreFiresTrashHooks` — that promoting hands the state
   to Trash rather than writing a field behind its back.
 
+`testMixedBundleConfigurationTakesBothDeletionPaths` covers the
+entity-type/bundle split end to end: both deletion paths on one entity
+type, and the two projection states they produce.
+
 Flip-tested: disabling the reconciliation fails exactly the three
 behavioural tests and nothing else. Treat any test here that does not
 fail when the behaviour is removed as decoration — the first three
@@ -208,17 +234,15 @@ loudly if a Trash release moves the storage.
 
 ## Open Questions
 
-- The per-bundle asymmetry is reasoned about but only partly tested:
-  Trash adds `deleted` per entity type while `TrashStorageTrait::delete()`
-  honours the bundle list, so a type enabled for some bundles carries
-  the field everywhere and soft-deletes only where listed.
 - The feature is proven by kernel tests. It has not been exercised by a
-  real push between two real environments.
+  real push between two real environments. This is the only substantial
+  unknown left.
 
 ## References
 
-- `TOMBSTONE-FEATURE.md` — the working document, including the
-  superseded tombstone plan kept for its reasoning.
+- `docs/working-on-this.md` — operational notes for picking this module
+  up cold: the two-repo mirroring loop, test timing, and the traps
+  already paid for.
 - ADR 0003 — remote dispatch design (the send side generally).
 - ADR 0006 — how a deletion gets selected for dispatch.
 - Trash module: https://www.drupal.org/project/trash
