@@ -43,3 +43,22 @@ content_graph_staging.destination.*:
     protected:
       type: boolean
       label: 'Requires protected-destinations permission'
+    weight:
+      type: integer
+      label: 'Ordering weight'
+
+# Configuration for the Send to a remote destination bulk action.
+#
+# One schema for every derivative, because the deriver produces a plugin
+# per entity type and the ID carries that suffix. The values are the same
+# whichever entity type is being sent.
+action.configuration.content_graph_staging_send:*:
+  type: mapping
+  label: 'Send to a remote destination'
+  mapping:
+    destination_id:
+      type: string
+      label: 'Destination machine name'
+    note:
+      type: label
+      label: 'Operator note forwarded to the remote import job'

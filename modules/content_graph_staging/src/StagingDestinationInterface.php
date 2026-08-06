@@ -68,4 +68,25 @@ interface StagingDestinationInterface extends ConfigEntityInterface {
    */
   public function isProtected(): bool;
 
+  /**
+   * Ordering weight, set by dragging rows on the collection page.
+   *
+   * Decides the sequence destinations appear in wherever one is picked,
+   * including the bulk-form dropdown on the Trash listing. Ordering that
+   * dropdown is a safety affordance rather than a cosmetic one: the first
+   * entry is the one selected by accident.
+   */
+  public function getWeight(): int;
+
+  /**
+   * Sets the ordering weight.
+   *
+   * @param int $weight
+   *   The new weight.
+   *
+   * @return static
+   *   The destination, for chaining.
+   */
+  public function setWeight(int $weight): static;
+
 }

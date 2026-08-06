@@ -4,14 +4,33 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging;
 
-use Drupal\Core\Config\Entity\ConfigEntityListBuilder;
+use Drupal\Core\Config\Entity\DraggableListBuilder;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 
 /**
  * Builds the table listing staging destinations.
+ *
+ * Draggable, because the order is not decoration. Destinations appear in
+ * this sequence wherever an operator picks one, including the bulk-form
+ * dropdown on the Trash listing, which is where deletions get dispatched.
+ * The first entry in a dropdown is the one chosen by accident, so being
+ * able to put production last is a governance affordance.
  */
-final class StagingDestinationListBuilder extends ConfigEntityListBuilder {
+final class StagingDestinationListBuilder extends DraggableListBuilder {
+
+  /**
+   * {@inheritdoc}
+   */
+  protected $entitiesKey = 'destinations';
+
+  /**
+   * {@inheritdoc}
+   */
+  public function getFormId(): string {
+    return 'content_graph_staging_destination_order';
+  }
 
   /**
    * {@inheritdoc}
@@ -45,12 +64,23 @@ final class StagingDestinationListBuilder extends ConfigEntityListBuilder {
       ];
     }
     return [
-      'label' => $entity->label(),
-      'id' => $entity->id(),
-      'base_url' => $entity->getBaseUrl(),
-      'key_id' => $entity->getKeyId(),
+      'label' => ['#markup' => $entity->label()],
+      'id' => ['#markup' => $entity->id()],
+      'base_url' => ['#markup' => $entity->getBaseUrl()],
+      'key_id' => ['#markup' => $entity->getKeyId()],
       'flags' => ['data' => $flags],
     ] + parent::buildRow($entity);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function buildForm(array $form, FormStateInterface $form_state): array {
+    $form = parent::buildForm($form, $form_state);
+    $form['#prefix'] = '<p>' . $this->t(
+      'Destinations appear in this order wherever one is chosen, including the bulk operations on the trash listing. Order them so the least destructive is first.',
+    ) . '</p>';
+    return $form;
   }
 
 }
