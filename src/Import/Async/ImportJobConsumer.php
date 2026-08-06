@@ -135,6 +135,41 @@ final readonly class ImportJobConsumer implements ImportJobConsumerInterface {
         rollbackOnFailure: $claimed->rollbackOnFailure,
       );
       $reportArray = method_exists($report, 'toArray') ? $report->toArray() : (array) $report;
+
+      // A report that says it did not complete is a failure, and has to be
+      // recorded as one. The applier returns rather than throws when it
+      // refuses — a plan carrying a blocking status, a preflight finding —
+      // so the only signal is the report itself, and marking every returned
+      // report complete made a refusal indistinguishable from a success.
+      //
+      // The consequence was not cosmetic: an operator watching a package
+      // get blocked saw "completed", nothing changed on the site, and
+      // nothing anywhere said why. Every listing and every status poll
+      // inherited it.
+      if (!$report->completed) {
+        // Never started means the plan or the preflight refused before any
+        // write; started-but-unfinished means the apply aborted partway,
+        // which is a different problem with a different remedy.
+        $kind = $report->started
+          ? ImportJobFailureKind::ApplyError
+          : ImportJobFailureKind::PreflightFailed;
+        $this->jobStore->markFailed(
+          $message->jobUuid,
+          $kind,
+          $reportArray,
+          $report->abortReason ?? 'Import did not complete; no reason recorded.',
+        );
+        $logger->warning(
+          'Async consume: job {uuid} did not apply ({kind}): {reason}',
+          [
+            'uuid' => $message->jobUuid,
+            'kind' => $kind->value,
+            'reason' => $report->abortReason ?? '(no reason recorded)',
+          ],
+        );
+        return;
+      }
+
       $this->jobStore->markComplete($message->jobUuid, $reportArray);
       $logger->info(
         'Async consume: job {uuid} completed.',

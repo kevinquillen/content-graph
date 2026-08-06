@@ -8,6 +8,7 @@ use Drupal\content_graph\Import\PlanItemStatus;
 use Drupal\content_graph\Import\ApplyItemResult;
 use Drupal\content_graph\Import\Async\ImportJob;
 use Drupal\content_graph\Import\Async\ImportJobConsumer;
+use Drupal\content_graph\Import\Async\ImportJobFailureKind;
 use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\content_graph\Import\ImportApplierInterface;
@@ -120,6 +121,57 @@ final class ImportJobConsumerTest extends KernelTestBase {
     $this->assertFileDoesNotExist(
       $this->resolveParkingPath($job->packageUri),
       'Parked zip must be cleaned up on terminal transition.',
+    );
+  }
+
+  /**
+   * A plan that refused to apply is recorded as failed, not completed.
+   *
+   * The applier returns rather than throws when it declines — a blocking
+   * plan status, a preflight finding — so the only signal is the report.
+   * Marking every returned report complete made a refusal look exactly
+   * like a success: the operator saw "completed", the site was unchanged,
+   * and nothing anywhere said why.
+   */
+  public function testConsumeMarksBlockedPlanAsFailed(): void {
+    $job = $this->makeQueuedJobWithRealZip();
+    $this->stubApplier->configureRefusal('1 plan item(s) carry blocking status, including node:abc -> conflict');
+
+    $this->consumer->consume(new ImportPackageReceivedMessage($job->jobUuid));
+
+    $reloaded = $this->store->load($job->jobUuid);
+    $this->assertSame(
+      ImportJobStatus::Failed,
+      $reloaded->status,
+      'A plan that refused to apply is a failure, not a completion.',
+    );
+    $this->assertSame(
+      ImportJobFailureKind::PreflightFailed->value,
+      $reloaded->failureKind,
+      'Nothing was written, so the refusal came before the apply.',
+    );
+    $this->assertStringContainsString(
+      'conflict',
+      $reloaded->report['abort_reason'] ?? '',
+      'And the reason has to survive, or nothing anywhere says why.',
+    );
+  }
+
+  /**
+   * An apply that started and then aborted is a different failure.
+   *
+   * Started-but-unfinished means writes may have happened and been rolled
+   * back, which has a different remedy from a plan that never ran.
+   */
+  public function testConsumeMarksAbortedApplyAsApplyError(): void {
+    $job = $this->makeQueuedJobWithRealZip();
+    $this->stubApplier->configureRefusal('Missing payload aborted apply.', started: TRUE);
+
+    $this->consumer->consume(new ImportPackageReceivedMessage($job->jobUuid));
+
+    $this->assertSame(
+      ImportJobFailureKind::ApplyError->value,
+      $this->store->load($job->jobUuid)->failureKind,
     );
   }
 
@@ -285,10 +337,29 @@ final class StubApplier implements ImportApplierInterface {
   private ?\Throwable $throwOnApply = NULL;
 
   /**
+   * Refusal to report from apply(), or NULL to succeed.
+   *
+   * @var array{reason: string, started: bool}|null
+   */
+  private ?array $refusal = NULL;
+
+  /**
    * Configures apply() to succeed with the given report counts.
    */
   public function configureSuccess(array $reportCounts): void {
     $this->reportCounts = $reportCounts;
+    $this->throwOnApply = NULL;
+  }
+
+  /**
+   * Configures apply() to return a report that refused to apply.
+   *
+   * The applier returns rather than throws when a plan is blocked, so this
+   * is the shape the consumer has to recognise as a failure.
+   */
+  public function configureRefusal(string $abortReason, bool $started = FALSE): void {
+    $this->refusal = ['reason' => $abortReason, 'started' => $started];
+    $this->reportCounts = NULL;
     $this->throwOnApply = NULL;
   }
 
@@ -312,6 +383,16 @@ final class StubApplier implements ImportApplierInterface {
     $this->callCount++;
     if ($this->throwOnApply !== NULL) {
       throw $this->throwOnApply;
+    }
+    if ($this->refusal !== NULL) {
+      return new ImportApplyReport(
+        packageUuid: 'stub-package',
+        started: $this->refusal['started'],
+        completed: FALSE,
+        items: [],
+        warnings: [],
+        abortReason: $this->refusal['reason'],
+      );
     }
     // Build a real ImportApplyReport whose countsBySuccess() returns
     // what the test configured. The counts derive from items: a list
