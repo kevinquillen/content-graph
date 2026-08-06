@@ -55,6 +55,17 @@ content_graph.import:
   requirements:
     _permission: 'apply content graph imports'
 
+# The receiving end's audit trail: what arrived, what happened to it, and
+# why anything failed. Read-only, and gated on the same permission as
+# applying an import, since it exposes package notes and failure detail.
+content_graph.import_jobs:
+  path: '/admin/content/content-graph/import-jobs'
+  defaults:
+    _controller: 'Drupal\content_graph\Controller\ImportJobLogController::listJobs'
+    _title: 'Import jobs'
+  requirements:
+    _permission: 'apply content graph imports+administer content graph'
+
 content_graph.import_upload_dashboard:
   path: '/admin/config/content-graph/uploads'
   defaults:

@@ -12,7 +12,11 @@ use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
+use Drupal\content_graph\Import\Async\ImportJob;
+use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
+use Drupal\Core\Queue\QueueFactory;
+use Drupal\Core\Queue\QueueWorkerManagerInterface;
 use Drupal\content_graph\Import\FieldRehydratorRegistry;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
@@ -65,6 +69,10 @@ final class ContentGraphCommands extends DrushCommands {
    *   The asynchronous remote import client.
    * @param \Drupal\content_graph\Import\Async\ImportJobStoreInterface $asyncJobStore
    *   The asynchronous import job store.
+   * @param \Drupal\Core\Queue\QueueFactory $queueFactory
+   *   Supplies the import queue for the drain command.
+   * @param \Drupal\Core\Queue\QueueWorkerManagerInterface $queueWorkerManager
+   *   Instantiates the import queue worker for the drain command.
    */
   public function __construct(
     private readonly GraphDatabaseInterface $database,
@@ -82,6 +90,8 @@ final class ContentGraphCommands extends DrushCommands {
     private readonly GraphLiveIndexerInterface $liveIndexer,
     private readonly AsyncRemoteImportClientInterface $asyncClient,
     private readonly ImportJobStoreInterface $asyncJobStore,
+    private readonly QueueFactory $queueFactory,
+    private readonly QueueWorkerManagerInterface $queueWorkerManager,
   ) {
     parent::__construct();
   }
@@ -1433,6 +1443,135 @@ final class ContentGraphCommands extends DrushCommands {
       ['Job UUID', 'Status', 'Operator', 'Size', 'Received', 'Failure'],
       $rows,
     );
+  }
+
+  /**
+   * Drains the async import queue and reports what each job did.
+   *
+   * `drush queue:run content_graph_import` already processes these, but
+   * says only how many items it ran. When a promotion does not appear on a
+   * target, the question is which job failed and why, and answering it
+   * meant draining blind and then going to look.
+   *
+   * The queue is deliberately not on cron — see the module README — so
+   * this is the supported way to run it by hand.
+   */
+  #[CLI\Command(name: 'content-graph:import-run', aliases: ['cgir'])]
+  #[CLI\Option(name: 'limit', description: 'Maximum items to process. Default: all pending.')]
+  #[CLI\Usage(name: 'drush cgir', description: 'Drain the queue and print a per-job report.')]
+  public function importRun(array $options = ['limit' => 0]): int {
+    $queue = $this->queueFactory->get('content_graph_import');
+    $pending = (int) $queue->numberOfItems();
+    if ($pending === 0) {
+      $this->io()->writeln('Nothing pending in content_graph_import.');
+      return 0;
+    }
+
+    $limit = max(0, (int) ($options['limit'] ?? 0));
+    $worker = $this->queueWorkerManager->createInstance('content_graph_import');
+    $this->io()->writeln(sprintf('Processing %d pending item(s)…', $limit > 0 ? min($limit, $pending) : $pending));
+
+    $rows = [];
+    $processed = 0;
+    $failed = 0;
+    while ($item = $queue->claimItem()) {
+      $jobUuid = (string) ($item->data->jobUuid ?? $item->data['job_uuid'] ?? '');
+      try {
+        $worker->processItem($item->data);
+        $queue->deleteItem($item);
+      }
+      catch (\Throwable $e) {
+        // Released rather than deleted, so a transport-level failure stays
+        // in the queue to be retried — the worker already marks apply
+        // failures terminal in the store, so anything thrown here is the
+        // other kind.
+        $queue->releaseItem($item);
+        $rows[] = [$jobUuid ?: '—', 'threw', '—', $this->truncate($e->getMessage(), 60)];
+        $failed++;
+        $processed++;
+        if ($limit > 0 && $processed >= $limit) {
+          break;
+        }
+        continue;
+      }
+
+      $job = $jobUuid !== '' ? $this->asyncJobStore->load($jobUuid) : NULL;
+      if ($job === NULL) {
+        // The row is gone, which for a completed job means retention
+        // swept it between the apply and this read. Rare and harmless.
+        $rows[] = [$jobUuid ?: '—', 'unknown', '—', 'job row not found after processing'];
+      }
+      else {
+        $rows[] = [
+          $job->jobUuid,
+          $job->status->value,
+          $this->summariseCounts($job),
+          $job->status === ImportJobStatus::Failed
+            ? $this->truncate(($job->failureKind ?? 'unknown') . ': ' . $this->reportDetail($job), 60)
+            : ($job->note ?? ''),
+        ];
+        if ($job->status === ImportJobStatus::Failed) {
+          $failed++;
+        }
+      }
+
+      $processed++;
+      if ($limit > 0 && $processed >= $limit) {
+        break;
+      }
+    }
+
+    $this->io()->table(['Job UUID', 'Status', 'Applied', 'Detail'], $rows);
+
+    $remaining = (int) $queue->numberOfItems();
+    if ($failed > 0) {
+      $this->io()->warning(sprintf('%d of %d job(s) failed. See `drush cgj --status=failed` for the full report.', $failed, $processed));
+    }
+    else {
+      $this->io()->success(sprintf('%d job(s) processed cleanly.', $processed));
+    }
+    if ($remaining > 0) {
+      $this->io()->writeln(sprintf('%d item(s) still pending.', $remaining));
+    }
+
+    // Non-zero on failure so CI and cron wrappers can notice.
+    return $failed > 0 ? 1 : 0;
+  }
+
+  /**
+   * One-line summary of what an applied job wrote.
+   */
+  private function summariseCounts(ImportJob $job): string {
+    $counts = $job->report['counts'] ?? NULL;
+    if (!is_array($counts) || $counts === []) {
+      return $job->progressTotal > 0 ? $job->progressCurrent . '/' . $job->progressTotal : '—';
+    }
+    $parts = [];
+    foreach ($counts as $key => $value) {
+      if (is_scalar($value) && (int) $value !== 0) {
+        $parts[] = $key . '=' . $value;
+      }
+    }
+    return $parts === [] ? '0' : implode(' ', $parts);
+  }
+
+  /**
+   * The most useful string the report carries about a failure.
+   */
+  private function reportDetail(ImportJob $job): string {
+    foreach (['abort_reason', 'error', 'message'] as $key) {
+      if (isset($job->report[$key]) && is_string($job->report[$key]) && $job->report[$key] !== '') {
+        return $job->report[$key];
+      }
+    }
+    return '';
+  }
+
+  /**
+   * Shortens a string for table display.
+   */
+  private function truncate(string $value, int $length): string {
+    return mb_strlen($value) <= $length ? $value : mb_substr($value, 0, $length - 1) . '…';
   }
 
 }

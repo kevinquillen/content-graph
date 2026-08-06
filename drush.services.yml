@@ -17,6 +17,8 @@ services:
       - '@content_graph.live_indexer'
       - '@content_graph.import.async.remote_client'
       - '@content_graph.import.async.job_store'
+      - '@queue'
+      - '@plugin.manager.queue_worker'
     tags:
       - { name: drush.command }
 
