@@ -345,6 +345,13 @@ chosen by accident, and this one dispatches deletions.
 Nothing is dispatched automatically. A deletion reaches another environment
 because somebody selected it, the same as every other promotion.
 
+**Operators need `view deleted entities` as well as `access trash`.** The
+first puts them on the listing; the second is what actually lets them send
+from it. Trash forbids `view` on a trashed entity without it, and both the
+action and the dispatcher enforce `view` on every root — so an operator
+holding only `access trash` sees the rows but is not offered the send
+action. Granting `access trash` alone looks like the feature is broken.
+
 Four things to know when running this:
 
 - **Both ends must enable Trash for the same entity types.**
