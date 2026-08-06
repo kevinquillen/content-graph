@@ -240,6 +240,14 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
     if ($detail === '' && str_starts_with($status, 'skip')) {
       $detail = (string) $this->t('Nothing to do for this entity.');
     }
+    // A blocking status is why the whole package was refused, so it needs
+    // to say more than its own name. Conflict is the one that gets hit:
+    // the target's copy has been edited directly, so it matches neither
+    // the package nor the last state imported, and overwriting it would
+    // discard someone's work.
+    if ($detail === '' && $status === 'conflict') {
+      $detail = (string) $this->t("The copy here differs from the state recorded at the last import, so applying would discard whatever changed. Re-import once the difference is accounted for.");
+    }
 
     return [
       'data' => [
