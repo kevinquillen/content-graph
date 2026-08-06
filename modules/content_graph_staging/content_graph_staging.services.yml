@@ -41,6 +41,7 @@ services:
       - '@content_graph_staging.dispatch_log'
       - '@config.factory'
       - '@logger.channel.content_graph_staging'
+      - '@content_graph.trash_aware_loader'
   Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface: '@content_graph_staging.dispatcher'
 
   content_graph_staging.retention:

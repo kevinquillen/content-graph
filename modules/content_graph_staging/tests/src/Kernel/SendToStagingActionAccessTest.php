@@ -41,6 +41,7 @@ final class SendToStagingActionAccessTest extends KernelTestBase {
     'node',
     'key',
     'trash',
+    'views_bulk_operations',
     'content_graph',
     'content_graph_staging',
   ];

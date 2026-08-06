@@ -6,6 +6,7 @@ namespace Drupal\content_graph_staging\Dispatch;
 
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
+use Drupal\content_graph\TrashAwareLoader;
 use Drupal\content_graph_staging\Entity\StagingDestination;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -60,6 +61,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     private DispatchLogInterface $dispatchLog,
     private ConfigFactoryInterface $configFactory,
     private LoggerChannelInterface $logger,
+    private TrashAwareLoader $trashAwareLoader,
   ) {
   }
 
@@ -497,8 +499,11 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       if ($entityType === '' || $uuid === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
         throw new \InvalidArgumentException(sprintf('Invalid root: entity_type="%s" uuid="%s".', $entityType, $uuid));
       }
-      $matches = $this->entityTypeManager->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
-      $entity = $matches !== [] ? reset($matches) : NULL;
+      // Trash-aware, because a deletion is dispatched from the trash
+      // listing and Trash's storage handler hides those rows from an
+      // ordinary load. Without this every promoted deletion failed here
+      // with "Root not found" for content the operator had just selected.
+      $entity = $this->trashAwareLoader->loadByUuid($entityType, $uuid);
       if (!$entity instanceof EntityInterface) {
         throw new \InvalidArgumentException(sprintf('Root not found: %s/%s.', $entityType, $uuid));
       }
