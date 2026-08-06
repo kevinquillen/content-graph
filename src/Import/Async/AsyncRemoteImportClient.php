@@ -91,6 +91,7 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
     bool $rollbackOnFailure = TRUE,
     ?string $note = NULL,
     float $timeoutSeconds = 600.0,
+    ?string $operatorUuid = NULL,
   ): array {
     if (!is_file($packagePath)) {
       throw new \InvalidArgumentException(sprintf('Package not found at %s.', $packagePath));
@@ -123,6 +124,14 @@ final readonly class AsyncRemoteImportClient implements AsyncRemoteImportClientI
     }
     if ($note !== NULL) {
       $multipart[] = ['name' => 'note', 'contents' => $note];
+    }
+    // Audit only, and never trusted for authorization — the receiver
+    // authenticates the push itself and records that separately. Without
+    // this field the remote's job row has no operator at all, because it
+    // reads the value from the request rather than from the package
+    // manifest, so the manifest's copy never reached it.
+    if ($operatorUuid !== NULL && $operatorUuid !== '') {
+      $multipart[] = ['name' => 'operator_uuid', 'contents' => $operatorUuid];
     }
 
     try {

@@ -9,6 +9,7 @@ use Drupal\content_graph\Import\Async\ImportJobStatus;
 use Drupal\content_graph\Import\Async\ImportJobStoreInterface;
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Link;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\Core\Url;
@@ -48,6 +49,7 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
   public function __construct(
     private readonly ImportJobStoreInterface $jobStore,
     private readonly TimeInterface $time,
+    private readonly EntityTypeManagerInterface $entityTypeManager,
   ) {
   }
 
@@ -58,6 +60,7 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
     return new static(
       $container->get('content_graph.import.async.job_store'),
       $container->get('datetime.time'),
+      $container->get('entity_type.manager'),
     );
   }
 
@@ -96,7 +99,7 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
         '#header' => [
           $this->t('Job UUID'),
           $this->t('Status'),
-          $this->t('Operator'),
+          $this->t('Pushed by'),
           $this->t('Size'),
           $this->t('Received'),
           $this->t('Duration'),
@@ -199,7 +202,8 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
       [$this->t('Status'), $job->status->value],
       [$this->t('Package'), $job->report['package_uuid'] ?? '—'],
       [$this->t('Size'), number_format($job->packageSize / 1024, 1) . ' KB'],
-      [$this->t('Operator'), $job->operatorUuid ?? '—'],
+      [$this->t('Pushed by (local account)'), $job->receivedByUid !== NULL ? (string) $job->receivedByUid : '—'],
+      [$this->t('Operator (source uuid)'), $job->operatorUuid ?? '—'],
       [$this->t('Note'), $job->note ?? '—'],
       [$this->t('Received'), date('Y-m-d H:i:s', $job->receivedAt)],
       [
@@ -286,13 +290,42 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
           'class' => ['cg-job-uuid'],
         ],
         $job->status->value,
-        $job->operatorUuid ?? '—',
+        ['data' => $this->pushedBy($job)],
         $sizeKB,
         $age,
         $duration,
         ['data' => $this->outcome($job)],
       ],
     ];
+  }
+
+  /**
+   * Who pushed this package, as far as this site can tell.
+   *
+   * Two different facts, and the useful one is the second. `operator_uuid`
+   * is audit-only and travels from the source, so it identifies an account
+   * on *that* site and often resolves to nothing here. `received_by_uid`
+   * is the local account the push authenticated as, which this site
+   * established itself and can therefore vouch for — it is the answer to
+   * "who was allowed to write this".
+   *
+   * Both are shown when they differ, because a package built by one person
+   * and pushed with another's credentials is worth being able to see.
+   */
+  private function pushedBy(ImportJob $job): array {
+    $parts = [];
+    if ($job->receivedByUid !== NULL && $job->receivedByUid > 0) {
+      $account = $this->entityTypeManager->getStorage('user')->load($job->receivedByUid);
+      $parts[] = $account !== NULL
+        ? $account->label() . ' (' . $job->receivedByUid . ')'
+        : 'uid ' . $job->receivedByUid;
+    }
+    if ($job->operatorUuid !== NULL && $job->operatorUuid !== '') {
+      // Shortened: the full uuid is on the detail page and would dominate
+      // the row here.
+      $parts[] = 'source: ' . substr($job->operatorUuid, 0, 8);
+    }
+    return ['#plain_text' => $parts === [] ? '—' : implode(' · ', $parts)];
   }
 
   /**

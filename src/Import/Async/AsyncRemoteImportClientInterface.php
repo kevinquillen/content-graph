@@ -65,6 +65,12 @@ interface AsyncRemoteImportClientInterface {
    *   Request timeout for the POST. Even for huge packages the POST
    *   itself is fast — the server returns 202 as soon as the upload
    *   lands; apply runs out-of-band.
+   * @param string|null $operatorUuid
+   *   UUID of the account that built the package, recorded on the remote's
+   *   job row for audit. Never used for authorization: the remote
+   *   authenticates the push itself and records that separately. Omitting
+   *   it leaves the remote job with no operator, because the receiver reads
+   *   this field from the request rather than from the package manifest.
    *
    * @return array{job_uuid: string, status_token: string, status_url: string, package_size: int, package_sha256: string, queued_at: int}
    *   The job ticket returned by the remote's 202 response.
@@ -78,6 +84,7 @@ interface AsyncRemoteImportClientInterface {
     bool $rollbackOnFailure = TRUE,
     ?string $note = NULL,
     float $timeoutSeconds = 600.0,
+    ?string $operatorUuid = NULL,
   ): array;
 
   /**

@@ -52,6 +52,9 @@ final class ImportJobAdminControllerTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->installSchema('content_graph', ['content_graph_import_job']);
+    // The listing resolves received_by_uid to an account label, so the
+    // user schema has to exist even though these tests seed no users.
+    $this->installEntitySchema('user');
     $this->store = $this->container->get(ImportJobStoreInterface::class);
     $this->controller = ImportJobAdminController::create($this->container);
   }
