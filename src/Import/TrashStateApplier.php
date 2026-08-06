@@ -91,7 +91,7 @@ final readonly class TrashStateApplier {
       return [];
     }
 
-    $willBeTrashed = $this->packagedDeletionTime($payload) !== NULL;
+    $willBeTrashed = $this->trash->packagedDeletionTime($payload) !== NULL;
     $handler = $this->trash->handlerFor($entity->getEntityTypeId());
     $trashing = !$wasTrashed && $willBeTrashed;
 
@@ -141,24 +141,6 @@ final readonly class TrashStateApplier {
     }
     $storage->restoreFromTrash([$entity]);
     return [];
-  }
-
-  /**
-   * Reads the packaged deletion timestamp, if the package carries one.
-   *
-   * @param array<string, mixed> $payload
-   *   The serialized entity payload.
-   *
-   * @return int|null
-   *   The source site's deletion time, or NULL when the packaged entity
-   *   was not in the trash.
-   */
-  private function packagedDeletionTime(array $payload): ?int {
-    $value = $payload['fields'][TrashBridge::DELETED_FIELD]['values'][0]['value'] ?? NULL;
-    if (!is_int($value) && !is_string($value)) {
-      return NULL;
-    }
-    return (int) $value > 0 ? (int) $value : NULL;
   }
 
   /**

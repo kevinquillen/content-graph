@@ -26,6 +26,24 @@ enum PlanItemStatus: string {
   case CreateRevision = 'create_revision';
   case SkipIdentical = 'skip_identical';
 
+  // The package carries a deleted entity that this target has never had.
+  //
+  // Without this it plans as Create, and the target grows a brand-new
+  // entity whose only purpose is to sit in the trash: a local ID consumed,
+  // a row in the bin nobody put there, and a thing an editor can restore
+  // into existence on a site where it never existed.
+  //
+  // Deletion is the one promotion with nothing to promote when the target
+  // is already in the desired state. Absent is that state, and it is
+  // reached far more often than it looks: content authored on one
+  // environment and deleted before it was ever pushed, or content the two
+  // sites created independently and so hold under different uuids.
+  //
+  // Reported rather than silent, because "your deletion did nothing here"
+  // and "your deletion applied" are different outcomes and the operator
+  // asked for the second one.
+  case SkipAbsentDeletion = 'skip_absent_deletion';
+
   // Reserved for the future import-log-aware planner. Emitted when the
   // target's current hash differs from both the package's hash and the
   // last-imported hash recorded on the target, meaning the target
@@ -78,7 +96,7 @@ enum PlanItemStatus: string {
    *   The statuses the applier can act on unattended.
    */
   public static function applySafe(): array {
-    return [self::Create, self::CreateRevision, self::SkipIdentical];
+    return [self::Create, self::CreateRevision, self::SkipIdentical, self::SkipAbsentDeletion];
   }
 
   /**
@@ -87,7 +105,7 @@ enum PlanItemStatus: string {
   public function isBlocking(): bool {
     return match ($this) {
       self::Create, self::CreateRevision, self::SkipIdentical => FALSE,
-      self::MissingOptionalDependency => FALSE,
+      self::MissingOptionalDependency, self::SkipAbsentDeletion => FALSE,
       default => TRUE,
     };
   }
@@ -99,9 +117,13 @@ enum PlanItemStatus: string {
    * contain, so there is no payload and nothing to write. Without this
    * the applier's "package has no payload for this plan item" check
    * would abort the whole run on a purely informational row.
+   *
+   * SkipAbsentDeletion does have a payload and deliberately declines to
+   * use it: writing it is exactly the phantom this status exists to
+   * prevent.
    */
   public function isApplicable(): bool {
-    return $this !== self::MissingOptionalDependency;
+    return $this !== self::MissingOptionalDependency && $this !== self::SkipAbsentDeletion;
   }
 
 }
