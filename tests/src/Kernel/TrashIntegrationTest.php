@@ -174,6 +174,11 @@ final class TrashIntegrationTest extends KernelTestBase {
     $uuid = (string) $node->uuid();
     $loader = $this->container->get(TrashAwareLoader::class);
 
+    $trashedHash = $this->projectionHash($uuid);
+    $packagedDeletedAt = (string) $loader->loadByUuid('node', $uuid)
+      ->get(TrashBridge::DELETED_FIELD)->value;
+    $this->assertNotSame('', $packagedDeletedAt, 'Precondition: the source recorded a deletion time.');
+
     $package = $this->buildPackage($uuid);
 
     try {
@@ -193,6 +198,24 @@ final class TrashIntegrationTest extends KernelTestBase {
       $this->assertTrue(
         Trash::entityIsDeleted($after),
         'Applying a package built from a trashed entity must trash the target.',
+      );
+
+      // The deletion timestamp is the source's, not this site's clock.
+      // Restamping it would look harmless and would not be: `deleted` is
+      // in the content hash, so a target that wrote its own time would
+      // compute a different hash from the source for the same deletion,
+      // and conflict detection would report an edit nobody made on the
+      // next push. Trash's own delete() does stamp the request time,
+      // which is why the applier writes the field directly instead.
+      $this->assertSame(
+        $packagedDeletedAt,
+        (string) $after->get(TrashBridge::DELETED_FIELD)->value,
+        'The target must keep the source\'s deletion time.',
+      );
+      $this->assertSame(
+        $trashedHash,
+        $this->projectionHash($uuid),
+        'And so the projection hash must round-trip, or every promoted deletion conflicts next push.',
       );
     }
     finally {
@@ -648,6 +671,16 @@ final class TrashIntegrationTest extends KernelTestBase {
       $this->projectionState($pageUuid),
       'And that is a tombstone, which the traversal and the packager skip.',
     );
+  }
+
+  /**
+   * Helper: this site's projection hash for a node.
+   */
+  private function projectionHash(string $uuid): ?string {
+    $rows = $this->container->get('content_graph.database')
+      ->rows('content_graph_entity', ['entity_type' => 'node', 'uuid' => $uuid]);
+    $row = reset($rows);
+    return $row === FALSE ? NULL : (string) $row['content_hash'];
   }
 
   /**
