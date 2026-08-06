@@ -181,6 +181,10 @@ parentheses.
 | `content-graph:export-package`| `cgxp`   | Build and write a promotion package zip. Requires `--output=/path/to/package.zip` (or `--chunk-size` with `--output-dir`). Pass `--all` for the whole graph, `--entity-types=node,media` for typed bulk, `--chunk-size=5000 --output-dir=/path/` for chunked output. `--include-private` ships private:// file bytes; `--no-progress` suppresses the progress bar in scripted runs. |
 | `content-graph:import-plan`   | `cgip`   | Dry-run an import: validate, preflight, plan per-entity actions. `--format=json` for machine output. Exits 0 when the plan is apply-safe, 1 otherwise. Read-only. |
 | `content-graph:import-apply`  | `cgia`   | Apply a package on this site. Refuses unless the plan is apply-safe. `--dry-run` runs the planner only (equivalent to cgip). `--no-progress` suppresses the bar. |
+| `content-graph:import-run`    | `cgir`   | Drain the async import queue and print a per-job table: status, what each job applied, and the failure reason for anything that failed. Exits non-zero if any job failed. Core's `queue:run content_graph_import` also works but reports only a count. |
+| `content-graph:jobs`          | `cgj`    | List recent async import jobs with status and failure kind. `--status=failed` to filter, `--limit=N` to widen. |
+| `content-graph:job-status`    | —        | Poll one job by uuid, locally or against a remote with `--remote=`. |
+| `content-graph:job-cancel`    | —        | Cancel a queued job by uuid. |
 | `content-graph:providers`     | `cgp`    | List registered provider plugins. |
 | `content-graph:debug`         | `cgdbg`  | Show provider registry + supports() probe per entity type + current row counts. The fastest way to triage missing dependencies. |
 
@@ -387,7 +391,7 @@ and still both. Closure results report both.
 
 ## Admin UI
 
-Two browser equivalents to the Drush surface, behind their own
+Three browser equivalents to the Drush surface, behind their own
 permissions:
 
 - **`/admin/content/content-graph/promote`** — three selection modes
@@ -397,6 +401,24 @@ permissions:
   preview the plan, apply when apply-safe. Requires `apply content
   graph imports` (the same permission the HTTP receiver and Drush
   cgia use).
+- **`/admin/content/content-graph/import-jobs`** — every import this site
+  has received, with status, what each one wrote, and the failure reason
+  when one failed. Filterable by status. This is the answer to "the
+  promotion didn't appear on staging, what happened" without needing shell
+  access. Read-only: retrying means re-sending from the source, since the
+  package belongs to the source and the local copy is swept on its own
+  schedule.
+
+### Keeping the import history
+
+`content_graph.async` `job_retention_seconds` deletes terminal job rows
+after 30 days by default. **Set it to `0` to keep them permanently** — the
+history of what arrived, when, from whom, and why it failed is an audit
+trail, and rows are cheap.
+
+Package zips are swept on the 30-day window either way. They are the bulk
+on disk, and a month-old package is rarely what anyone wants when reading
+a failure reason.
 
 For heavy exports or imports (thousands of entities), prefer Drush —
 the UI runs in one HTTP request and is bounded by the PHP execution

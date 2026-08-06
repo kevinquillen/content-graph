@@ -30,6 +30,12 @@ content_graph.import:
   route_name: content_graph.import
   parent: content_graph.admin_config
   weight: 21
+content_graph.import_jobs:
+  title: 'Import jobs'
+  description: 'What has been imported into this site, and why anything failed.'
+  route_name: content_graph.import_jobs
+  parent: content_graph.admin_config
+  weight: 22
 content_graph.import_upload_dashboard:
   title: 'Pending import uploads'
   description: 'Review or delete uploaded import packages that have not yet been applied.'
