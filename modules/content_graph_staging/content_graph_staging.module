@@ -7,9 +7,12 @@
 
 declare(strict_types=1);
 
+use Drupal\content_graph_staging\StagingDestinationInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeInterface;
 use Drupal\Core\Url;
+use Drupal\views\ViewExecutable;
 
 /**
  * Implements hook_entity_operation().
@@ -49,35 +52,67 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
 }
 
 /**
- * Implements hook_entity_trash_delete().
- */
-function content_graph_staging_entity_trash_delete(EntityInterface $entity): void {
-  _content_graph_staging_record_trash_change($entity);
-}
-
-/**
- * Implements hook_entity_trash_restore().
- */
-function content_graph_staging_entity_trash_restore(EntityInterface $entity): void {
-  _content_graph_staging_record_trash_change($entity);
-}
-
-/**
- * Records a Trash transition for dispatch, unless it arrived in an import.
+ * Implements hook_trash_views_build().
  *
- * The outbox exists to send *this site's* deletions onward. Applying a
- * package fires these same hooks on purpose, so that integrations reacting
- * to a deletion see a promoted one too — but recording an imported change
- * as a local one makes the target dispatch it straight back out. Between
- * two sites that each dispatch to the other, it never stops.
+ * Puts the per-destination send actions on the trash listing.
  *
- * So the transition is recorded only when this site is the origin.
+ * Trash builds that listing as a View and adds core's bulk form to it with
+ * an explicit `selected_actions` list holding exactly two entries, restore
+ * and purge. Anything else, however applicable, is filtered out. Trash
+ * invokes this hook last, once the handler exists, so the list can be
+ * extended rather than rebuilt.
+ *
+ * Appended in destination order, which the collection page sets by drag.
+ * The first entry in a bulk dropdown is the one chosen by accident, and
+ * this dropdown dispatches deletions.
  */
-function _content_graph_staging_record_trash_change(EntityInterface $entity): void {
-  if (\Drupal::service('content_graph.import.context')->isApplying()) {
+function content_graph_staging_trash_views_build(ViewExecutable $view, EntityTypeInterface $entity_type, bool $export): void {
+  $actionIds = \Drupal::service('content_graph_staging.destination_actions')
+    ->actionIdsFor($entity_type->id());
+  if ($actionIds === []) {
     return;
   }
-  \Drupal::service('content_graph_staging.trash_changes')->record($entity);
+
+  $fieldId = $entity_type->id() . '_bulk_form';
+  $handler = $view->getHandler('default', 'field', $fieldId);
+  if ($handler === NULL) {
+    // No bulk form on this listing, which Trash decides by whether its own
+    // restore and purge actions exist for the type. Nothing to extend.
+    return;
+  }
+
+  $handler['selected_actions'] = array_values(array_unique(array_merge(
+    $handler['selected_actions'] ?? [],
+    $actionIds,
+  )));
+  $view->setHandler('default', 'field', $fieldId, $handler);
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_insert() for staging_destination.
+ */
+function content_graph_staging_staging_destination_insert(EntityInterface $entity): void {
+  if ($entity instanceof StagingDestinationInterface) {
+    \Drupal::service('content_graph_staging.destination_actions')->sync($entity);
+  }
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_update() for staging_destination.
+ */
+function content_graph_staging_staging_destination_update(EntityInterface $entity): void {
+  if ($entity instanceof StagingDestinationInterface) {
+    \Drupal::service('content_graph_staging.destination_actions')->sync($entity);
+  }
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_delete() for staging_destination.
+ */
+function content_graph_staging_staging_destination_delete(EntityInterface $entity): void {
+  if ($entity instanceof StagingDestinationInterface) {
+    \Drupal::service('content_graph_staging.destination_actions')->delete($entity);
+  }
 }
 
 /**
@@ -89,5 +124,4 @@ function content_graph_staging_cron(): void {
   $retention = \Drupal::service('content_graph_staging.retention');
   $retention->run();
   $retention->purgeDispatchLog();
-  \Drupal::service('content_graph_staging.trash_acknowledger')->run();
 }
