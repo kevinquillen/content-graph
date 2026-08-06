@@ -194,8 +194,27 @@ final class SendToStagingAction extends ConfigurableActionBase implements Contai
    */
   public function access($object, ?AccountInterface $account = NULL, $return_as_object = FALSE) {
     $account ??= $this->currentUser;
-    $access = $account->hasPermission('send content graph to staging');
-    return $return_as_object ? AccessResult::allowedIf($access) : $access;
+    $result = AccessResult::allowedIfHasPermission($account, 'send content graph to staging');
+
+    // The permission says who may dispatch; the entity says what. Without
+    // this the action offers itself on every row and the refusal arrives
+    // from the dispatcher instead, as an exception naming a uuid.
+    //
+    // `view` because that is the operation the dispatcher enforces on
+    // every root, and agreeing with it is the point: an action that
+    // appears for a row it cannot send is worse than one that is absent.
+    //
+    // Worth knowing on the trash listing specifically. Trash forbids
+    // `view` on a trashed entity unless the account holds `view deleted
+    // entities`, so that permission is a real prerequisite for promoting
+    // a deletion — `access trash` alone lets an operator see the listing
+    // but not dispatch from it. Enforced here so the action is simply not
+    // offered, rather than failing at push.
+    if ($object instanceof EntityInterface) {
+      $result = $result->andIf($object->access('view', $account, TRUE));
+    }
+
+    return $return_as_object ? $result : $result->isAllowed();
   }
 
   /**
