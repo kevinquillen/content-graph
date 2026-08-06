@@ -111,7 +111,6 @@ services:
       - '@module_handler'
       - '@entity_type.bundle.info'
       - '@entity_field.manager'
-      - '@content_graph.trash_bridge'
   Drupal\content_graph\Import\StructuralPreflightInterface: '@content_graph.import.structural_preflight'
 
   content_graph.trash_bridge:
@@ -226,12 +225,7 @@ services:
       - '@datetime.time'
       - '@database'
       - '@file_system'
-      - '@content_graph.import.context'
   Drupal\content_graph\Import\ImportApplierInterface: '@content_graph.import.applier'
-
-  content_graph.import.context:
-    class: Drupal\content_graph\Import\ImportContext
-  Drupal\content_graph\Import\ImportContext: '@content_graph.import.context'
 
   content_graph.import.planner:
     class: Drupal\content_graph\Import\ImportPlanner
