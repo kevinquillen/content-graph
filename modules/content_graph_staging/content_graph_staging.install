@@ -54,7 +54,10 @@ function content_graph_staging_schema(): array {
       'id' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
       'entity_type' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
       'uuid' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE],
-      'state' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE],
+      // No column for which direction the transition went. The dispatch
+      // packages the entity as it stands when it runs, so what travels is
+      // the current state; storing the direction would be a second answer
+      // that could disagree with the entity itself.
       'changed_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
     ],
     'primary key' => ['id'],
@@ -91,5 +94,20 @@ function content_graph_staging_update_10001(): void {
     if (!$schemaApi->fieldExists('content_graph_staging_dispatch', $field)) {
       $schemaApi->addField('content_graph_staging_dispatch', $field, $schema['content_graph_staging_dispatch']['fields'][$field]);
     }
+  }
+}
+
+/**
+ * Drops the outbox's unused state column.
+ *
+ * It recorded whether a transition was a trash or a restore, and nothing
+ * ever read it: the dispatch packages the entity as it stands when it runs,
+ * so the current state is what travels. A stored direction is a second
+ * answer to that question that can disagree with the entity itself.
+ */
+function content_graph_staging_update_10002(): void {
+  $schemaApi = \Drupal::database()->schema();
+  if ($schemaApi->fieldExists('content_graph_staging_trash_change', 'state')) {
+    $schemaApi->dropField('content_graph_staging_trash_change', 'state');
   }
 }

@@ -24,16 +24,22 @@ final readonly class TrashChangeTracker {
 
   /**
    * Appends a Trash or restore transition to the outbox.
+   *
+   * Which direction it was is deliberately not stored. The dispatch
+   * packages the entity as it stands when the dispatch runs, so what
+   * travels is the current state, not the transition that produced it —
+   * an entity trashed and restored twice between dispatches sends once,
+   * as whatever it now is. Recording the direction would create a second
+   * answer to that question that could disagree with the entity itself.
    */
-  public function record(EntityInterface $entity, string $state): int {
-    if (!in_array($state, ['trashed', 'live'], TRUE) || $entity->uuid() === NULL) {
+  public function record(EntityInterface $entity): int {
+    if ($entity->uuid() === NULL) {
       return 0;
     }
     return (int) $this->database->insert('content_graph_staging_trash_change')
       ->fields([
         'entity_type' => $entity->getEntityTypeId(),
         'uuid' => (string) $entity->uuid(),
-        'state' => $state,
         'changed_at' => $this->time->getCurrentTime(),
       ])
       ->execute();
@@ -41,6 +47,17 @@ final readonly class TrashChangeTracker {
 
   /**
    * Returns the current entities changed since this destination's cursor.
+   *
+   * Rows collapse per entity: what the dispatch needs is one root per
+   * changed entity, and the package carries whatever state that entity is
+   * in now.
+   *
+   * An entity that no longer loads is dropped, and the cursor still
+   * advances past it. That is purge: emptying the trash hard-deletes, and
+   * hard deletion deliberately does not promote — the source cannot see
+   * what a target references, and Drupal has no referential integrity on
+   * entity references to protect it. The row is consumed rather than left
+   * to be retried forever against something that will never come back.
    */
   public function pending(string $destinationId): TrashChangeSet {
     $cursor = $this->cursor($destinationId);
@@ -90,8 +107,11 @@ final readonly class TrashChangeTracker {
     if ($upperBound <= 0) {
       return;
     }
+    // keys(), not key(). The singular form takes a field name and a value
+    // and asserts the name is a string, so passing it a map fails on an
+    // assertion rather than on anything legible.
     $this->database->merge('content_graph_staging_trash_cursor')
-      ->key(['destination_id' => $destinationId])
+      ->keys(['destination_id' => $destinationId])
       ->fields([
         'last_change_id' => max($this->cursor($destinationId), $upperBound),
         'acknowledged_at' => $this->time->getCurrentTime(),
