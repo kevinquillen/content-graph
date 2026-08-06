@@ -148,7 +148,9 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
     $items = is_array($job->report['items'] ?? NULL) ? $job->report['items'] : [];
     if ($items !== []) {
       $build['items_heading'] = [
-        '#markup' => '<h3>' . $this->t('Per-entity outcome (@count)', ['@count' => count($items)]) . '</h3>',
+        '#type' => 'html_tag',
+        '#tag' => 'h3',
+        '#value' => $this->t('Per-entity outcome (@count)', ['@count' => count($items)]),
       ];
       $build['items'] = [
         '#type' => 'table',
@@ -168,7 +170,9 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
     $warnings = is_array($job->report['warnings'] ?? NULL) ? $job->report['warnings'] : [];
     if ($warnings !== []) {
       $build['warnings_heading'] = [
-        '#markup' => '<h3>' . $this->t('Warnings (@count)', ['@count' => count($warnings)]) . '</h3>',
+        '#type' => 'html_tag',
+        '#tag' => 'h3',
+        '#value' => $this->t('Warnings (@count)', ['@count' => count($warnings)]),
       ];
       $build['warnings'] = [
         '#theme' => 'item_list',
@@ -256,7 +260,7 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
         $status,
         empty($item['success']) ? $this->t('no') : $this->t('yes'),
         (string) ($item['entity_id'] ?? '—'),
-        $detail !== '' ? ['data' => ['#markup' => '<small>' . htmlspecialchars($detail, ENT_QUOTES) . '</small>']] : '—',
+        $detail !== '' ? ['data' => ['#plain_text' => $detail]] : '—',
       ],
     ];
   }
@@ -306,9 +310,7 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
    */
   private function outcome(ImportJob $job): array {
     if ($job->status === ImportJobStatus::Processing) {
-      return [
-        '#markup' => sprintf('processing (%d/%d)', $job->progressCurrent, $job->progressTotal),
-      ];
+      return ['#plain_text' => sprintf('processing (%d/%d)', $job->progressCurrent, $job->progressTotal)];
     }
 
     if ($job->status === ImportJobStatus::Failed) {
@@ -319,14 +321,11 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
           break;
         }
       }
-      return [
-        '#type' => 'inline_template',
-        '#template' => '<strong>{{ kind }}</strong>{% if reason %}<br><small>{{ reason }}</small>{% endif %}',
-        '#context' => [
-          'kind' => $job->failureKind ?? 'unknown',
-          'reason' => $reason,
-        ],
-      ];
+      // Plain text, like every other cell. This started as a bold kind
+      // over a small reason, which made the longest and most important
+      // message on the page the hardest one to read.
+      $kind = $job->failureKind ?? 'unknown';
+      return ['#plain_text' => $reason === '' ? $kind : $kind . ': ' . $reason];
     }
 
     // Completed: what it actually wrote is more use than the word
@@ -340,10 +339,10 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
         }
       }
       if ($parts !== []) {
-        return ['#markup' => '<small>' . htmlspecialchars(implode(', ', $parts), ENT_QUOTES) . '</small>'];
+        return ['#plain_text' => implode(', ', $parts)];
       }
     }
-    return ['#markup' => $job->status->value];
+    return ['#plain_text' => $job->status->value];
   }
 
   /**
