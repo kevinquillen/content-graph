@@ -184,6 +184,35 @@ final class StagingDispatcherTest extends KernelTestBase {
   }
 
   /**
+   * The push carries who built the package.
+   *
+   * The receiver reads operator_uuid from the request body, not from the
+   * package manifest, so a client that omits it leaves every job row on
+   * the remote with no operator at all. The failure is invisible from the
+   * sending side, which is why it is asserted here.
+   */
+  public function testDispatchSendsTheOperatorUuid(): void {
+    $this->stubRemoteClient()->setNextResponse([
+      'job_uuid' => 'job-op',
+      'status_token' => 'tok-op',
+      'status_url' => 'https://staging.example.com/content-graph/import-job/job-op',
+    ]);
+
+    $this->container->get(StagingDispatcherInterface::class)->dispatch(
+      [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+      'staging_a',
+      NULL,
+      'operator-uuid-under-test',
+    );
+
+    $this->assertSame(
+      'operator-uuid-under-test',
+      $this->stubRemoteClient()->lastOperatorUuid,
+      'The operator has to reach the remote, or its job row has no author.',
+    );
+  }
+
+  /**
    * A successful push writes a 'sent' row with the remote job details.
    */
   public function testSuccessfulDispatchWritesSentLogRow(): void {

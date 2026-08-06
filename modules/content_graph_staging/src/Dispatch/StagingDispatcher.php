@@ -287,6 +287,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
         rollbackOnFailure: TRUE,
         note: $note,
         timeoutSeconds: (float) $destination->getTimeoutSeconds(),
+        operatorUuid: $operatorUuid,
       );
     }
     catch (\Throwable $e) {

@@ -88,6 +88,16 @@ final class StubAsyncRemoteImportClient implements AsyncRemoteImportClientInterf
   }
 
   /**
+   * The operator uuid the last push carried, for assertion.
+   *
+   * Captured because the receiver reads operator_uuid from the request
+   * rather than from the package manifest, so a client that does not send
+   * it leaves every remote job row without an operator — silently, and
+   * only visibly on the far side.
+   */
+  public ?string $lastOperatorUuid = NULL;
+
+  /**
    * {@inheritdoc}
    */
   public function postAsync(
@@ -99,7 +109,9 @@ final class StubAsyncRemoteImportClient implements AsyncRemoteImportClientInterf
     bool $rollbackOnFailure = TRUE,
     ?string $note = NULL,
     float $timeoutSeconds = 600.0,
+    ?string $operatorUuid = NULL,
   ): array {
+    $this->lastOperatorUuid = $operatorUuid;
     if ($this->nextException !== NULL) {
       $e = $this->nextException;
       $this->nextException = NULL;
