@@ -10,13 +10,13 @@ services:
       - '@datetime.time'
   Drupal\content_graph_staging\Dispatch\DispatchLogInterface: '@content_graph_staging.dispatch_log'
 
-  content_graph_staging.trash_changes:
-    class: Drupal\content_graph_staging\Trash\TrashChangeTracker
+  content_graph_staging.destination_actions:
+    class: Drupal\content_graph_staging\DestinationActionSynchronizer
     arguments:
-      - '@database'
-      - '@datetime.time'
-      - '@content_graph.trash_aware_loader'
-  Drupal\content_graph_staging\Trash\TrashChangeTracker: '@content_graph_staging.trash_changes'
+      - '@entity_type.manager'
+      - '@?trash.manager'
+      - '@string_translation'
+  Drupal\content_graph_staging\DestinationActionSynchronizer: '@content_graph_staging.destination_actions'
 
   content_graph_staging.dispatcher:
     class: Drupal\content_graph_staging\Dispatch\StagingDispatcher
@@ -30,7 +30,6 @@ services:
       - '@content_graph_staging.dispatch_log'
       - '@config.factory'
       - '@logger.channel.content_graph_staging'
-      - '@content_graph_staging.trash_changes'
   Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface: '@content_graph_staging.dispatcher'
 
   content_graph_staging.retention:
@@ -40,12 +39,4 @@ services:
       - '@datetime.time'
       - '@content_graph_staging.dispatch_log'
       - '@config.factory'
-      - '@logger.channel.content_graph_staging'
-
-  content_graph_staging.trash_acknowledger:
-    class: Drupal\content_graph_staging\Trash\TrashDispatchAcknowledger
-    arguments:
-      - '@database'
-      - '@content_graph.import.async.remote_client'
-      - '@content_graph_staging.trash_changes'
       - '@logger.channel.content_graph_staging'
