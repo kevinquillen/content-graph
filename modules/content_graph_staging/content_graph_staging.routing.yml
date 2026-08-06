@@ -41,3 +41,14 @@ content_graph_staging.dispatch_cancel:
   requirements:
     _permission: 'send content graph to staging'
     dispatch_id: '\d+'
+
+# Where a bulk selection lands to be told which destination it is for.
+# Reached from core's bulk form on the trash listing and from Views Bulk
+# Operations on /admin/content, both via confirm_form_route_name.
+content_graph_staging.send_selection:
+  path: '/admin/content/content-graph/send-selection'
+  defaults:
+    _form: 'Drupal\content_graph_staging\Form\SendSelectionForm'
+    _title: 'Send to a remote destination'
+  requirements:
+    _permission: 'send content graph to staging'

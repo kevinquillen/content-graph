@@ -7,7 +7,6 @@
 
 declare(strict_types=1);
 
-use Drupal\content_graph_staging\StagingDestinationInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeInterface;
@@ -54,7 +53,7 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
 /**
  * Implements hook_trash_views_build().
  *
- * Puts the per-destination send actions on the trash listing.
+ * Puts the send action on the trash listing.
  *
  * Trash builds that listing as a View and adds core's bulk form to it with
  * an explicit `selected_actions` list holding exactly two entries, restore
@@ -62,14 +61,13 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
  * invokes this hook last, once the handler exists, so the list can be
  * extended rather than rebuilt.
  *
- * Appended in destination order, which the collection page sets by drag.
- * The first entry in a bulk dropdown is the one chosen by accident, and
- * this dropdown dispatches deletions.
+ * One entry, not one per destination: the action hands off to a form that
+ * asks where to send.
  */
 function content_graph_staging_trash_views_build(ViewExecutable $view, EntityTypeInterface $entity_type, bool $export): void {
-  $actionIds = \Drupal::service('content_graph_staging.destination_actions')
-    ->actionIdsFor($entity_type->id());
-  if ($actionIds === []) {
+  $actionId = \Drupal::service('content_graph_staging.send_actions')
+    ->actionIdFor($entity_type->id());
+  if ($actionId === NULL) {
     return;
   }
 
@@ -83,36 +81,9 @@ function content_graph_staging_trash_views_build(ViewExecutable $view, EntityTyp
 
   $handler['selected_actions'] = array_values(array_unique(array_merge(
     $handler['selected_actions'] ?? [],
-    $actionIds,
+    [$actionId],
   )));
   $view->setHandler('default', 'field', $fieldId, $handler);
-}
-
-/**
- * Implements hook_ENTITY_TYPE_insert() for staging_destination.
- */
-function content_graph_staging_staging_destination_insert(EntityInterface $entity): void {
-  if ($entity instanceof StagingDestinationInterface) {
-    \Drupal::service('content_graph_staging.destination_actions')->sync($entity);
-  }
-}
-
-/**
- * Implements hook_ENTITY_TYPE_update() for staging_destination.
- */
-function content_graph_staging_staging_destination_update(EntityInterface $entity): void {
-  if ($entity instanceof StagingDestinationInterface) {
-    \Drupal::service('content_graph_staging.destination_actions')->sync($entity);
-  }
-}
-
-/**
- * Implements hook_ENTITY_TYPE_delete() for staging_destination.
- */
-function content_graph_staging_staging_destination_delete(EntityInterface $entity): void {
-  if ($entity instanceof StagingDestinationInterface) {
-    \Drupal::service('content_graph_staging.destination_actions')->delete($entity);
-  }
 }
 
 /**

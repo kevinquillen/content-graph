@@ -330,17 +330,19 @@ it is dispatched from the trash listing at `/admin/content/trash`. Tick the
 rows, choose a destination from the bulk operations dropdown, and it ships
 as an ordinary package.
 
-Each remote destination contributes its own entry to that dropdown, because
-the trash listing uses core's bulk form rather than Views Bulk Operations,
-and core's bulk form executes an action immediately with no configuration
-step in which to ask where to send. Those entries are generated when a
-destination is saved and removed when it is deleted; nothing needs to be
-configured by hand.
+Choosing that action does not send anything on its own — it takes you to a
+form that asks which destination, and lets you add a note. The same form
+serves `/admin/content`, so promoting live content and promoting a deletion
+are the same three steps.
 
-They appear in the order the destinations are listed on
+Destinations appear on that form in the order they are listed on
 `/admin/config/services/content-graph/destinations`, which is drag-sortable.
-Worth ordering deliberately: the first entry in a bulk dropdown is the one
-chosen by accident, and this one dispatches deletions.
+Worth ordering deliberately: the first option is the one chosen by accident.
+
+The action itself is created for you, one per entity type that is both
+trash-enabled and indexed by content_graph. A type Trash manages but the
+graph excludes — path aliases, typically — gets none, because there would be
+nothing to package.
 
 Nothing is dispatched automatically. A deletion reaches another environment
 because somebody selected it, the same as every other promotion.

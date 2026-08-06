@@ -10,13 +10,24 @@ services:
       - '@datetime.time'
   Drupal\content_graph_staging\Dispatch\DispatchLogInterface: '@content_graph_staging.dispatch_log'
 
-  content_graph_staging.destination_actions:
-    class: Drupal\content_graph_staging\DestinationActionSynchronizer
+  content_graph_staging.send_actions:
+    class: Drupal\content_graph_staging\SendActionSynchronizer
     arguments:
       - '@entity_type.manager'
       - '@?trash.manager'
+      - '@config.factory'
       - '@string_translation'
-  Drupal\content_graph_staging\DestinationActionSynchronizer: '@content_graph_staging.destination_actions'
+  Drupal\content_graph_staging\SendActionSynchronizer: '@content_graph_staging.send_actions'
+
+  content_graph_staging.selection_store:
+    class: Drupal\content_graph_staging\SelectionStore
+    arguments:
+      - '@tempstore.private'
+      - '@tempstore.shared'
+      - '@current_user'
+      - '@entity_type.manager'
+      - '@content_graph.trash_bridge'
+  Drupal\content_graph_staging\SelectionStore: '@content_graph_staging.selection_store'
 
   content_graph_staging.dispatcher:
     class: Drupal\content_graph_staging\Dispatch\StagingDispatcher
@@ -40,3 +51,10 @@ services:
       - '@content_graph_staging.dispatch_log'
       - '@config.factory'
       - '@logger.channel.content_graph_staging'
+
+  content_graph_staging.send_action_config_subscriber:
+    class: Drupal\content_graph_staging\EventSubscriber\SendActionConfigSubscriber
+    arguments:
+      - '@content_graph_staging.send_actions'
+    tags:
+      - { name: event_subscriber }

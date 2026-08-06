@@ -78,13 +78,21 @@ function content_graph_staging_update_10003(): void {
 }
 
 /**
- * Creates the bulk actions for destinations that predate them.
+ * Installs one send action per dispatchable entity type.
  *
- * The actions are generated when a destination is saved, so destinations
- * configured before this existed have none and cannot be dispatched to
- * from the trash listing. Nothing prompts an operator to re-save them, and
- * the absence looks like the feature not working.
+ * Replaces the per-destination actions update_10004 generated. Those
+ * multiplied destinations by entity types for no reason: core's bulk form
+ * has a documented hand-off to a confirmation form, so the destination is
+ * asked for there instead of baked into a plugin. Reconciling removes the
+ * old ones as it adds the new.
  */
-function content_graph_staging_update_10004(): void {
-  \Drupal::service('content_graph_staging.destination_actions')->syncAll();
+function content_graph_staging_update_10005(): void {
+  \Drupal::service('content_graph_staging.send_actions')->sync();
+}
+
+/**
+ * Implements hook_install().
+ */
+function content_graph_staging_install(): void {
+  \Drupal::service('content_graph_staging.send_actions')->sync();
 }
