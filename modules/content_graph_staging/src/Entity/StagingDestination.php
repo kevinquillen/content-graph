@@ -36,6 +36,7 @@ use Drupal\Core\StringTranslation\TranslatableMarkup;
     'timeout_seconds',
     'insecure_allowed',
     'protected',
+    'weight',
   ],
   handlers: [
     'list_builder' => 'Drupal\content_graph_staging\StagingDestinationListBuilder',
@@ -105,6 +106,21 @@ final class StagingDestination extends ConfigEntityBase implements StagingDestin
   protected bool $protected = FALSE;
 
   /**
+   * Ordering weight, set by dragging rows on the collection page.
+   *
+   * Destinations have no inherent order, so this is purely presentational:
+   * it decides the sequence they appear in wherever an operator picks one.
+   * That matters more than it sounds, because the bulk-form dropdown on
+   * the Trash listing is where deletions get dispatched, and the first
+   * entry in a dropdown is the one chosen by accident. Putting production
+   * last is a governance affordance, not a cosmetic one.
+   *
+   * Read by ConfigEntityBase::sort() without any help from us: it sorts on
+   * a `weight` property when there is one, and falls back to label.
+   */
+  protected int $weight = 0;
+
+  /**
    * {@inheritdoc}
    */
   public function getBaseUrl(): string {
@@ -148,6 +164,21 @@ final class StagingDestination extends ConfigEntityBase implements StagingDestin
    */
   public function isProtected(): bool {
     return $this->protected;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function getWeight(): int {
+    return $this->weight;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function setWeight(int $weight): static {
+    $this->weight = $weight;
+    return $this;
   }
 
 }
