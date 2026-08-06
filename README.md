@@ -401,13 +401,16 @@ permissions:
   preview the plan, apply when apply-safe. Requires `apply content
   graph imports` (the same permission the HTTP receiver and Drush
   cgia use).
-- **`/admin/content/content-graph/import-jobs`** — every import this site
-  has received, with status, what each one wrote, and the failure reason
-  when one failed. Filterable by status. This is the answer to "the
-  promotion didn't appear on staging, what happened" without needing shell
-  access. Read-only: retrying means re-sending from the source, since the
-  package belongs to the source and the local copy is swept on its own
-  schedule.
+- **`/admin/content/content-graph/import-log`** — every import this site
+  has received, with status tabs, what each one wrote, and the failure
+  reason when one failed. Click a job for its per-entity outcome: which
+  entities were created, which were skipped and why. That last part is the
+  answer to "the import completed but nothing appeared", which is usually
+  a package whose every root was skipped — `skip_absent_deletion` on a
+  deletion for content this site never held, most often.
+
+  Read-only: retrying means re-sending from the source, since the package
+  belongs to the source and the local copy is swept on its own schedule.
 
 ### Keeping the import history
 

@@ -35,13 +35,13 @@ content_graph.import_upload_dashboard:
   description: 'Review or delete uploaded import packages that have not yet been applied.'
   route_name: content_graph.import_upload_dashboard
   parent: content_graph.admin_config
-  weight: 22
+  weight: 23
 content_graph.inventory:
   title: 'Page-builder inventory'
   description: 'Report on Layout Builder, Paragraphs, Site Studio, or Canvas usage across the site.'
   route_name: content_graph.inventory
   parent: content_graph.admin_config
-  weight: 23
+  weight: 24
 
 # Scope of the graph itself, so it sits first in the Configuration section.
 content_graph.settings:

@@ -102,3 +102,16 @@ content_graph_remote.import_jobs_admin_status:
     # Constrained so a bad status 404s instead of rendering an empty table
     # that looks like "no imports have ever happened".
     status: 'queued|processing|completed|failed'
+
+# One job in full: its metadata, and the per-entity outcome of the apply.
+# The listing can only summarise; this is where "why did nothing happen"
+# gets answered, because the answer is usually per entity rather than per
+# job — a package can complete cleanly having skipped every root in it.
+content_graph_remote.import_job_detail:
+  path: '/admin/content/content-graph/import-log/job/{job_uuid}'
+  defaults:
+    _controller: 'Drupal\content_graph_remote\Controller\ImportJobAdminController::viewJob'
+    _title: 'Import job'
+  requirements:
+    _permission: 'apply content graph imports'
+    job_uuid: '[0-9a-fA-F-]{8,128}'
