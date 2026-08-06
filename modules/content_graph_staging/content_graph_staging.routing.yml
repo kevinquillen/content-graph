@@ -45,10 +45,18 @@ content_graph_staging.dispatch_cancel:
 # Where a bulk selection lands to be told which destination it is for.
 # Reached from core's bulk form on the trash listing and from Views Bulk
 # Operations on /admin/content, both via confirm_form_route_name.
+# view_id and display_id are optional because two bulk forms lead here and
+# they disagree. Core's BulkForm redirects with whatever raw parameters the
+# listing route had, which for Trash's listing is none. Views Bulk
+# Operations always redirects with both, and needs them: its selection
+# lives in a tempstore keyed views_bulk_operations_{view_id}_{display_id},
+# so without them the selection cannot be found at all.
 content_graph_staging.send_selection:
-  path: '/admin/content/content-graph/send-selection'
+  path: '/admin/content/content-graph/send-selection/{view_id}/{display_id}'
   defaults:
     _form: 'Drupal\content_graph_staging\Form\SendSelectionForm'
     _title: 'Send to a remote destination'
+    view_id: NULL
+    display_id: NULL
   requirements:
     _permission: 'send content graph to staging'

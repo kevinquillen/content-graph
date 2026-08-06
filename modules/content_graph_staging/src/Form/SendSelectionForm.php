@@ -60,7 +60,10 @@ final class SendSelectionForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
-    $roots = $this->selectionStore->get($this->viewId());
+    $roots = $this->selectionStore->get(
+      $this->routeString('view_id'),
+      $this->routeString('display_id'),
+    );
     if ($roots === []) {
       $form['empty'] = [
         '#markup' => '<p>' . $this->t('Nothing is selected. Choose content from a listing and pick "Send to a remote destination" to get here.') . '</p>',
@@ -206,11 +209,15 @@ final class SendSelectionForm extends FormBase {
   }
 
   /**
-   * The view this form was reached from, when it was reached from one.
+   * A route parameter as a non-empty string, or NULL.
+   *
+   * Both view_id and display_id are optional on this route: Views Bulk
+   * Operations redirects with them and needs them to locate its tempstore,
+   * while core's bulk form on the trash listing redirects with neither.
    */
-  private function viewId(): ?string {
-    $viewId = $this->getRouteMatch()->getParameter('view_id');
-    return is_string($viewId) && $viewId !== '' ? $viewId : NULL;
+  private function routeString(string $name): ?string {
+    $value = $this->getRouteMatch()->getParameter($name);
+    return is_string($value) && $value !== '' ? $value : NULL;
   }
 
   /**
