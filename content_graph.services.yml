@@ -226,7 +226,12 @@ services:
       - '@datetime.time'
       - '@database'
       - '@file_system'
+      - '@content_graph.import.context'
   Drupal\content_graph\Import\ImportApplierInterface: '@content_graph.import.applier'
+
+  content_graph.import.context:
+    class: Drupal\content_graph\Import\ImportContext
+  Drupal\content_graph\Import\ImportContext: '@content_graph.import.context'
 
   content_graph.import.planner:
     class: Drupal\content_graph\Import\ImportPlanner
@@ -238,6 +243,7 @@ services:
       - '@entity_type.manager'
       - '@content_graph.database'
       - '@content_graph.import.log'
+      - '@content_graph.trash_bridge'
       - '@content_graph.import.content_preflight_aggregator'
   Drupal\content_graph\Import\ImportPlannerInterface: '@content_graph.import.planner'
 

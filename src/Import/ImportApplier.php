@@ -51,6 +51,7 @@ final readonly class ImportApplier implements ImportApplierInterface {
     private TimeInterface $time,
     private Connection $database,
     private FileSystemInterface $fileSystem,
+    private ImportContext $importContext,
   ) {
   }
 
@@ -62,6 +63,25 @@ final readonly class ImportApplier implements ImportApplierInterface {
     ?string $operatorUuid = NULL,
     ?callable $progress = NULL,
     bool $rollbackOnFailure = TRUE,
+  ): ImportApplyReport {
+    // Marked for the whole run, not just the entity writes. Every hook
+    // fired from here down is reacting to content that arrived rather than
+    // to something this site did, and an integration that records changes
+    // to send onward has to be able to tell the difference or a promoted
+    // change echoes straight back out.
+    return $this->importContext->applying(
+      fn (): ImportApplyReport => $this->doApply($packagePath, $operatorUuid, $progress, $rollbackOnFailure),
+    );
+  }
+
+  /**
+   * Applies the package. See ::apply() for the contract.
+   */
+  private function doApply(
+    string $packagePath,
+    ?string $operatorUuid,
+    ?callable $progress,
+    bool $rollbackOnFailure,
   ): ImportApplyReport {
     $plan = $this->planner->plan($packagePath);
     if (!$plan->canApply()) {

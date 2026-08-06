@@ -52,14 +52,32 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
  * Implements hook_entity_trash_delete().
  */
 function content_graph_staging_entity_trash_delete(EntityInterface $entity): void {
-  \Drupal::service('content_graph_staging.trash_changes')->record($entity, 'trashed');
+  _content_graph_staging_record_trash_change($entity);
 }
 
 /**
  * Implements hook_entity_trash_restore().
  */
 function content_graph_staging_entity_trash_restore(EntityInterface $entity): void {
-  \Drupal::service('content_graph_staging.trash_changes')->record($entity, 'live');
+  _content_graph_staging_record_trash_change($entity);
+}
+
+/**
+ * Records a Trash transition for dispatch, unless it arrived in an import.
+ *
+ * The outbox exists to send *this site's* deletions onward. Applying a
+ * package fires these same hooks on purpose, so that integrations reacting
+ * to a deletion see a promoted one too — but recording an imported change
+ * as a local one makes the target dispatch it straight back out. Between
+ * two sites that each dispatch to the other, it never stops.
+ *
+ * So the transition is recorded only when this site is the origin.
+ */
+function _content_graph_staging_record_trash_change(EntityInterface $entity): void {
+  if (\Drupal::service('content_graph.import.context')->isApplying()) {
+    return;
+  }
+  \Drupal::service('content_graph_staging.trash_changes')->record($entity);
 }
 
 /**
