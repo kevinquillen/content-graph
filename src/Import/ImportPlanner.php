@@ -6,6 +6,7 @@ namespace Drupal\content_graph\Import;
 
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
+use Drupal\content_graph\TrashBridge;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 
 /**
@@ -46,6 +47,7 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
     private EntityTypeManagerInterface $entityTypeManager,
     private GraphDatabaseInterface $graphDatabase,
     private ImportLogInterface $importLog,
+    private TrashBridge $trash,
     private ?ContentPreflightInterface $contentPreflight = NULL,
   ) {
   }
@@ -163,6 +165,26 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
           detail: $collision,
         );
       }
+      // A deletion for content this target has never had. Creating it so
+      // it can sit in the bin is worse than doing nothing: the target ends
+      // up with an entity it never had, holding a local ID, that an editor
+      // can restore into existence here.
+      $deletedAt = $this->trash->packagedDeletionTime($payload);
+      if ($deletedAt !== NULL) {
+        return new ImportPlanItem(
+          entityType: $entityType,
+          uuid: $uuid,
+          bundle: $bundle,
+          status: PlanItemStatus::SkipAbsentDeletion,
+          packagedHash: $packagedHash,
+          reason: sprintf(
+            'Deleted at the source and never present on this target, so there is nothing to delete. No %s with uuid %s exists here.',
+            $entityType,
+            $uuid,
+          ),
+        );
+      }
+
       return new ImportPlanItem(
         entityType: $entityType,
         uuid: $uuid,
