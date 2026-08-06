@@ -47,18 +47,12 @@ content_graph_staging.destination.*:
       type: integer
       label: 'Ordering weight'
 
-# Configuration for the Send to a remote destination bulk action.
+# The send action carries no configuration. Where to send is asked on the
+# confirmation form it hands off to, which is what keeps this to one action
+# per entity type rather than one per destination per entity type.
 #
-# One schema for every derivative, because the deriver produces a plugin
-# per entity type and the ID carries that suffix. The values are the same
-# whichever entity type is being sent.
+# One entry covers every derivative, since the deriver produces a plugin
+# per entity type and the ID carries that suffix.
 action.configuration.content_graph_staging_send:*:
-  type: mapping
+  type: action_configuration_default
   label: 'Send to a remote destination'
-  mapping:
-    destination_id:
-      type: string
-      label: 'Destination machine name'
-    note:
-      type: label
-      label: 'Operator note forwarded to the remote import job'
