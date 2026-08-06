@@ -9,6 +9,7 @@ use Drupal\content_graph_staging\SendActionSynchronizer;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
+use Drupal\trash\TrashViewBuilder;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -41,6 +42,7 @@ final class SendActionSynchronizerTest extends KernelTestBase {
     'node',
     'key',
     'trash',
+    'views',
     'views_bulk_operations',
     'content_graph',
     'content_graph_staging',
@@ -164,6 +166,40 @@ final class SendActionSynchronizerTest extends KernelTestBase {
       ],
       $this->container->get(SelectionStore::class)->get(),
       'The whole selection has to reach the form, as package roots.',
+    );
+  }
+
+  /**
+   * The action actually lands on the listing Trash builds.
+   *
+   * Everything else here tests our side of the contract. This tests the
+   * join, and it is the join that can break quietly: Trash builds the
+   * trash listing as a View, adds core's bulk form with an explicit
+   * two-entry `selected_actions`, and invokes hook_trash_views_build()
+   * last so the list can be extended. Three separate assumptions.
+   *
+   * If Trash stops invoking the hook after adding its fields, renames the
+   * bulk form field, or turns its action reordering into filtering, the
+   * send action stops appearing and nothing else in this file notices —
+   * the synchronizer would still be creating an action nobody is offered.
+   */
+  public function testActionReachesTheTrashListing(): void {
+    $this->enableTrashFor(['node' => []]);
+
+    $view = $this->container->get(TrashViewBuilder::class)
+      ->buildView($this->container->get('entity_type.manager')->getDefinition('node'));
+    $handler = $view->getHandler('default', 'field', 'node_bulk_form');
+
+    $this->assertNotNull($handler, 'Trash still puts a bulk form on the listing.');
+    $this->assertContains(
+      'content_graph_send_node',
+      $handler['selected_actions'] ?? [],
+      'The send action must survive Trash\'s selected_actions filter, or a deletion cannot be dispatched at all.',
+    );
+    $this->assertContains(
+      'node_restore_action',
+      $handler['selected_actions'] ?? [],
+      'And it must extend that list rather than replace it.',
     );
   }
 
