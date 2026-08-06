@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Drupal\Tests\content_graph\Kernel\Import;
 
 use Drupal\content_graph\Import\ImportApplierInterface;
+use Drupal\content_graph\Import\ImportLogInterface;
+use Drupal\content_graph\Import\PlanItemStatus;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
@@ -13,6 +15,7 @@ use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
+use Drupal\user\Entity\Role;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -122,6 +125,94 @@ final class ImportApplierTest extends KernelTestBase {
         unlink($path);
       }
     }
+  }
+
+  /**
+   * The import log records this site's hash, not the package's.
+   *
+   * Conflict detection asks "has the target been edited since we last
+   * imported it", and answers it by comparing the logged hash against the
+   * target's current projection hash. Both sides therefore have to be
+   * computed here. Logging the packaged hash compared a source-computed
+   * value against a target-computed one, which agree only while every
+   * site derives identical hashes for identical content.
+   *
+   * They do not. This test uses a divergence the module creates on
+   * purpose: EntityApplier strips `user.roles`, because role assignment is
+   * authorisation rather than content. So a packaged user carrying a role
+   * lands without it, and the target's recomputed hash cannot match the
+   * package's. Under the old behaviour that difference was written into
+   * the log, and the next import of the same user reported a conflict and
+   * blocked the whole package — with nobody having edited anything.
+   */
+  public function testImportLogRecordsThisSitesHashNotThePackagedOne(): void {
+    Role::create(['id' => 'editor', 'label' => 'Editor'])->save();
+    $author = User::create([
+      'name' => 'hash author',
+      'mail' => 'hash@example.test',
+      'status' => 1,
+      'roles' => ['editor'],
+    ]);
+    $author->save();
+    $node = Node::create(['type' => 'article', 'title' => 'hash node', 'uid' => $author->id(), 'status' => 1]);
+    $node->save();
+
+    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+    [$path, , $authorUuid] = $this->exportAndCaptureUuids($node, $author);
+
+    try {
+      $packagedHash = $this->projectionHash('user', $authorUuid);
+      $this->assertNotNull($packagedHash, 'Precondition: the source indexed the author.');
+
+      // Wipe so the apply recreates, which is where the role is stripped.
+      $node->delete();
+      $author->delete();
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($path);
+      $this->assertTrue($report->completed, $report->abortReason ?? 'apply should complete');
+
+      $localHash = $this->projectionHash('user', $authorUuid);
+      $logged = $this->container->get(ImportLogInterface::class)
+        ->getLastImportedHash('user', $authorUuid);
+
+      $this->assertNotNull($localHash);
+      $this->assertSame(
+        $localHash,
+        $logged,
+        'The log has to hold what this site now computes, or conflict detection compares incommensurable values.',
+      );
+      $this->assertNotSame(
+        $packagedHash,
+        $logged,
+        'Sanity: this case really does diverge, so the assertion above is not vacuous.',
+      );
+
+      // The user-visible consequence: importing again must not claim the
+      // target was edited.
+      $second = $this->container->get(ImportApplierInterface::class)->apply($path);
+      $this->assertTrue($second->completed, $second->abortReason ?? 'second apply should complete');
+      foreach ($second->items as $item) {
+        $this->assertNotSame(
+          PlanItemStatus::Conflict,
+          $item->status,
+          sprintf('%s:%s must not conflict on re-import.', $item->entityType, $item->uuid),
+        );
+      }
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * Helper: this site's projection hash for an entity, or NULL.
+   */
+  private function projectionHash(string $entityType, string $uuid): ?string {
+    $rows = $this->container->get('content_graph.database')
+      ->rows('content_graph_entity', ['entity_type' => $entityType, 'uuid' => $uuid]);
+    $row = reset($rows);
+    return $row === FALSE ? NULL : (string) $row['content_hash'];
   }
 
   /**
