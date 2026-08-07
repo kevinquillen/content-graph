@@ -283,6 +283,78 @@ final class ImportApplierTest extends KernelTestBase {
   }
 
   /**
+   * The same holds for an entity type whose revision key is not `vid`.
+   *
+   * Only node and media call it `vid`; block_content, taxonomy_term,
+   * menu_link_content, path_alias and the rest use `revision_id`. A fix
+   * that named `vid` would have repaired nodes and left every other
+   * revisionable type colliding, so this covers the other branch.
+   */
+  public function testCreateDoesNotReuseRevisionIdForNonNodeTypes(): void {
+    $revisionKey = $this->container->get('entity_type.manager')
+      ->getDefinition('taxonomy_term')
+      ->getKey('revision');
+
+    $this->assertSame(
+      'revision_id',
+      $revisionKey,
+      'Precondition: this type names its revision key differently from node.',
+    );
+
+    $author = User::create(['name' => 'term author', 'status' => 1]);
+    $author->save();
+    $term = Term::create(['vid' => 'tags', 'name' => 'revisioned tag']);
+    $term->save();
+    $node = Node::create([
+      'type' => 'article',
+      'title' => 'term host',
+      'uid' => $author->id(),
+      'status' => 1,
+      'field_tags' => ['target_id' => $term->id()],
+    ]);
+    $node->save();
+
+    $termUuid = (string) $term->uuid();
+    $packagedRevisionId = (int) $term->getRevisionId();
+
+    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+    [$path] = $this->exportAndCaptureUuids($node, $author, $term);
+
+    try {
+      $node->delete();
+      $term->delete();
+
+      // Consume the packaged revision ID with an unrelated term.
+      $squatter = Term::create(['vid' => 'tags', 'name' => 'squatter tag']);
+      $squatter->save();
+
+      while ((int) $squatter->getRevisionId() < $packagedRevisionId) {
+        $squatter->setNewRevision(TRUE);
+        $squatter->save();
+      }
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($path);
+
+      $this->assertTrue(
+        $report->completed,
+        sprintf('Apply must not collide on the revision ID. Abort: %s', $report->abortReason ?? '(none)'),
+      );
+
+      $applied = $this->loadByUuid('taxonomy_term', $termUuid);
+      $this->assertNotNull($applied, 'The term has to land.');
+      $this->assertNotSame(
+        $packagedRevisionId,
+        (int) $applied->getRevisionId(),
+        'The target allocates its own revision ID for this type too.',
+      );
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
    * Re-applying the same package is a no-op (all skip_identical).
    */
   public function testReapplyingSamePackageIsNoOp(): void {
