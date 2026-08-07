@@ -355,6 +355,82 @@ final class ImportApplierTest extends KernelTestBase {
   }
 
   /**
+   * Reverting on the source adds a revision on the target, not a rollback.
+   *
+   * Reverting in Drupal does not remove revisions; it writes a new one
+   * carrying an older revision's values. So what the packager sees is
+   * simply the current state, and the target applies it the way it applies
+   * any other change — by cutting a revision of its own.
+   *
+   * The target's revision history is therefore its own record of what was
+   * imported and when, not a mirror of the source's. Nothing tries to make
+   * the two sets of revision IDs correspond, and they cannot: they are
+   * independent auto-increments.
+   */
+  public function testRevertOnSourceCutsNewTargetRevision(): void {
+    $author = User::create(['name' => 'revert author', 'status' => 1]);
+    $author->save();
+    $node = Node::create(['type' => 'article', 'title' => 'first title', 'uid' => $author->id(), 'status' => 1]);
+    $node->save();
+
+    $uuid = (string) $node->uuid();
+    $firstRevisionId = (int) $node->getRevisionId();
+    $storage = $this->container->get('entity_type.manager')->getStorage('node');
+
+    // Edit, then revert — which writes a third revision holding the first
+    // one's values rather than removing anything.
+    $node->setTitle('second title')->setNewRevision(TRUE);
+    $node->save();
+
+    $original = $storage->loadRevision($firstRevisionId);
+    $original->setNewRevision(TRUE);
+    $original->isDefaultRevision(TRUE);
+    $original->save();
+
+    $reverted = $storage->loadUnchanged($node->id());
+    $this->assertSame('first title', $reverted->label());
+    $this->assertCount(3, $this->revisionIdsOf($uuid), 'Reverting adds a revision rather than removing any.');
+
+    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($reverted);
+    [$path] = $this->exportAndCaptureUuids($reverted, $author);
+
+    try {
+      // One site stands in for two, so the "target" has to be moved off the
+      // packaged state — otherwise the apply is correctly a no-op and the
+      // test proves nothing.
+      $diverged = $storage->loadUnchanged($node->id());
+      $diverged->setTitle('target went its own way')->setNewRevision(TRUE);
+      $diverged->save();
+
+      $before = $this->revisionIdsOf($uuid);
+      $report = $this->container->get(ImportApplierInterface::class)->apply($path);
+
+      $this->assertTrue($report->completed, $report->abortReason ?? 'apply should complete');
+
+      $after = $this->revisionIdsOf($uuid);
+      $this->assertGreaterThan(
+        count($before),
+        count($after),
+        'Applying a reverted source cuts a new revision rather than deleting any.',
+      );
+      $this->assertSame(
+        $before,
+        array_slice($after, 0, count($before)),
+        'And every revision the target already had survives untouched.',
+      );
+      $this->assertSame(
+        'first title',
+        $storage->loadUnchanged($node->id())->label(),
+        'The target ends up holding the reverted content.',
+      );
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
    * Re-applying the same package is a no-op (all skip_identical).
    */
   public function testReapplyingSamePackageIsNoOp(): void {
