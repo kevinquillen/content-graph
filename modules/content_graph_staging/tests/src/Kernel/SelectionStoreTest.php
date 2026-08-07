@@ -144,21 +144,56 @@ final class SelectionStoreTest extends KernelTestBase {
   }
 
   /**
-   * This module's own selection wins over VBO's.
+   * Arriving from a view reads that view's selection, not a stale one.
    *
-   * Only one of the two can be the selection the operator just made. The
-   * action storing ours is the more recent act, and VBO's may be a
-   * leftover from an abandoned bulk form on another screen.
+   * This is the bug that found itself in use: selecting eight nodes on
+   * /admin/content produced a confirm page listing one, and sent that one.
+   * Our own store held a single root left behind by an abandoned flow, and
+   * preferring whichever store was non-empty meant the stale entry won.
+   *
+   * The route decides. A view and display in the URL mean Views Bulk
+   * Operations sent us, so its selection is the only correct answer —
+   * whatever else is lying around.
    */
-  public function testOwnSelectionTakesPrecedenceOverVbo(): void {
-    $node = Node::create(['type' => 'page', 'title' => 'stale vbo']);
-    $node->save();
-    $this->seedVboSelection('content', 'page_1', [$node]);
+  public function testArrivingFromViewIgnoresStaleOwnSelection(): void {
+    $stale = Node::create(['type' => 'page', 'title' => 'stale']);
+    $stale->save();
+    $this->store->set([['entity_type' => 'node', 'uuid' => (string) $stale->uuid()]]);
 
-    $mine = [['entity_type' => 'node', 'uuid' => 'deliberate']];
-    $this->store->set($mine);
+    $first = Node::create(['type' => 'page', 'title' => 'really selected one']);
+    $first->save();
+    $second = Node::create(['type' => 'page', 'title' => 'really selected two']);
+    $second->save();
+    $this->seedVboSelection('content', 'page_1', [$first, $second]);
 
-    $this->assertSame($mine, $this->store->get('content', 'page_1'));
+    $this->assertSame(
+      [
+        ['entity_type' => 'node', 'uuid' => (string) $first->uuid()],
+        ['entity_type' => 'node', 'uuid' => (string) $second->uuid()],
+      ],
+      $this->store->get('content', 'page_1'),
+      'The whole selection has to arrive, and a leftover must not displace it.',
+    );
+  }
+
+  /**
+   * A multi-entity selection arrives whole rather than truncated.
+   *
+   * Guards the count specifically, since the reported symptom was a
+   * selection of several turning into one.
+   */
+  public function testMultipleSelectionArrivesComplete(): void {
+    $nodes = [];
+
+    foreach (['one', 'two', 'three', 'four', 'five'] as $title) {
+      $node = Node::create(['type' => 'page', 'title' => $title]);
+      $node->save();
+      $nodes[] = $node;
+    }
+
+    $this->seedVboSelection('content', 'page_1', $nodes);
+
+    $this->assertCount(5, $this->store->get('content', 'page_1'));
   }
 
   /**
@@ -221,7 +256,7 @@ final class SelectionStoreTest extends KernelTestBase {
     foreach ($list as $item) {
       $keyed[base64_encode(json_encode($item))] = $item;
     }
-    $this->container->get('tempstore.shared')
+    $this->container->get('tempstore.private')
       ->get('views_bulk_operations_' . $viewId . '_' . $displayId)
       ->set((string) $this->container->get('current_user')->id(), ['list' => $keyed]);
   }
