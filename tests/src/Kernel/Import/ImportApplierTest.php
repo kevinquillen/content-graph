@@ -216,6 +216,73 @@ final class ImportApplierTest extends KernelTestBase {
   }
 
   /**
+   * A create does not carry the packaged revision ID onto the target.
+   *
+   * Revision IDs are a global auto-increment per entity type, not a counter
+   * per entity, and they advance on every save of every entity — so two
+   * environments diverge on them much faster than on entity IDs. A target
+   * with more editing churn is routinely ahead, and inserting at the
+   * packaged revision ID then collides with an unrelated entity's revision
+   * and fatals on the primary key.
+   *
+   * Reproduced here by occupying the packaged vid with a different node
+   * before applying, which is exactly the live failure: a node packaged
+   * with vid 34641 against a target already past it, where that vid
+   * belonged to another node.
+   */
+  public function testCreateDoesNotReuseThePackagedRevisionId(): void {
+    $author = User::create(['name' => 'vid author', 'status' => 1]);
+    $author->save();
+    $node = Node::create(['type' => 'article', 'title' => 'vid node', 'uid' => $author->id(), 'status' => 1]);
+    $node->save();
+
+    $nodeUuid = (string) $node->uuid();
+    $packagedVid = (int) $node->getRevisionId();
+
+    $this->container->get('content_graph.live_indexer')->indexDependencyClosure($node);
+    [$path] = $this->exportAndCaptureUuids($node, $author);
+
+    try {
+      $node->delete();
+
+      // Occupy the packaged revision ID with an unrelated node, which is
+      // what a busier target looks like.
+      $squatter = Node::create(['type' => 'article', 'title' => 'squatter', 'uid' => $author->id()]);
+      $squatter->save();
+
+      while ((int) $squatter->getRevisionId() < $packagedVid) {
+        $squatter->setNewRevision(TRUE);
+        $squatter->save();
+      }
+
+      $this->assertGreaterThanOrEqual(
+        $packagedVid,
+        (int) $squatter->getRevisionId(),
+        'Precondition: the packaged revision ID is no longer free.',
+      );
+
+      $report = $this->container->get(ImportApplierInterface::class)->apply($path);
+
+      $this->assertTrue(
+        $report->completed,
+        sprintf('Apply must not collide on the revision ID. Abort: %s', $report->abortReason ?? '(none)'),
+      );
+
+      $applied = $this->loadByUuid('node', $nodeUuid);
+      $this->assertNotNull($applied, 'The node has to land.');
+      $this->assertNotSame(
+        $packagedVid,
+        (int) $applied->getRevisionId(),
+        'The target allocates its own revision ID rather than reusing the packaged one.',
+      );
+    } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
    * Re-applying the same package is a no-op (all skip_identical).
    */
   public function testReapplyingSamePackageIsNoOp(): void {

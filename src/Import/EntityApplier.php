@@ -407,6 +407,36 @@ final readonly class EntityApplier implements EntityApplierInterface {
       $values[$name] = $value;
     }
 
+    // Drop the packaged revision ID and let this site allocate one.
+    //
+    // Revision IDs are a global auto-increment per entity type, not a
+    // counter per entity, and they advance on every save of every entity —
+    // so two environments diverge on them far faster than on entity IDs. A
+    // target with more editing churn is routinely ahead, and inserting at
+    // the packaged revision ID then hits a primary key belonging to some
+    // unrelated entity's revision. Observed: a new node packaged with vid
+    // 34641 against a target already at 34671, where that vid belonged to a
+    // different node entirely.
+    //
+    // The entity ID is deliberately NOT dropped. Config references entities
+    // by ID — Views filters especially — so preserving it is what keeps
+    // those working across environments, and a collision there is rare
+    // enough to be worth blocking on rather than silently renumbering.
+    // Nothing references a revision ID that way; Paragraphs'
+    // target_revision_id is the one exception, and its rehydrator resolves
+    // that by uuid rather than by the packaged number.
+    //
+    // The update path already does this: applyRevision() calls
+    // setNewRevision(TRUE), which core implements by setting the revision
+    // key to NULL. This is the same thing for entities arriving for the
+    // first time, and is why updates have always worked while creates
+    // fataled.
+    $revisionKey = $this->revisionKey((string) $payload['entity_type']);
+
+    if ($revisionKey !== NULL) {
+      unset($values[$revisionKey]);
+    }
+
     // User stub lands blocked; admin activates manually after review.
     if (!empty($payload['user_stub'])) {
       $values['status'] = 0;
@@ -585,6 +615,28 @@ final readonly class EntityApplier implements EntityApplierInterface {
       return;
     }
     $entity->set('moderation_state', (string) $state);
+  }
+
+  /**
+   * The revision key for an entity type, when it is revisionable.
+   *
+   * NULL for entity types without revisions, where there is nothing to drop
+   * and the payload carries no revision field anyway.
+   */
+  private function revisionKey(string $entityType): ?string {
+    if (!$this->entityTypeManager->hasDefinition($entityType)) {
+      return NULL;
+    }
+
+    $definition = $this->entityTypeManager->getDefinition($entityType);
+
+    if (!$definition->isRevisionable()) {
+      return NULL;
+    }
+
+    $key = $definition->getKey('revision');
+
+    return is_string($key) && $key !== '' ? $key : NULL;
   }
 
   /**
