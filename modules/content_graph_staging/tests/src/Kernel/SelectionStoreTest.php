@@ -197,6 +197,54 @@ final class SelectionStoreTest extends KernelTestBase {
   }
 
   /**
+   * Clearing after a VBO send clears VBO's store too.
+   *
+   * Views Bulk Operations clears its own selection in its own confirm form.
+   * Replacing that form with ours means its cleanup never runs, so ours has
+   * to do it — otherwise the selection outlives the send: rows stay ticked
+   * on the listing, and revisiting the form offers to send the same content
+   * a second time.
+   */
+  public function testClearAlsoClearsTheVboSelection(): void {
+    $node = Node::create(['type' => 'page', 'title' => 'sent already']);
+    $node->save();
+    $this->seedVboSelection('content', 'page_1', [$node]);
+
+    $this->assertNotSame([], $this->store->get('content', 'page_1'), 'Precondition: it is there to clear.');
+
+    $this->store->clear('content', 'page_1');
+
+    $this->assertSame(
+      [],
+      $this->store->get('content', 'page_1'),
+      'A sent selection must not survive to be sent again.',
+    );
+  }
+
+  /**
+   * Clearing without a view leaves other views' selections alone.
+   *
+   * The trash listing goes through core's bulk form and carries no view in
+   * its route, so a send from there must not wipe a selection someone has
+   * built up on another screen.
+   */
+  public function testClearWithoutViewLeavesVboSelectionsAlone(): void {
+    $node = Node::create(['type' => 'page', 'title' => 'unrelated']);
+    $node->save();
+    $this->seedVboSelection('content', 'page_1', [$node]);
+    $this->store->set([['entity_type' => 'node', 'uuid' => 'from-trash-listing']]);
+
+    $this->store->clear();
+
+    $this->assertSame([], $this->store->get(), 'Our own selection is cleared.');
+    $this->assertNotSame(
+      [],
+      $this->store->get('content', 'page_1'),
+      'Another screen\'s selection is not ours to discard.',
+    );
+  }
+
+  /**
    * A trashed entity resolves, which is the point of the whole feature.
    *
    * An ordinary load cannot see it, so without Trash standing aside a

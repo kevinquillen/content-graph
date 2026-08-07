@@ -87,8 +87,19 @@ final class SelectionStore {
   /**
    * Clears the pending selection once it has been acted on.
    */
-  public function clear(): void {
+  public function clear(?string $viewId = NULL, ?string $displayId = NULL): void {
     $this->privateTempStoreFactory->get(self::COLLECTION)->delete($this->key());
+
+    // Views Bulk Operations clears its own store in its own confirm form.
+    // Replacing that form with ours means its cleanup never runs, so it has
+    // to happen here — otherwise the selection survives the send: the rows
+    // stay ticked on the listing, and revisiting the form offers to send
+    // the same content again.
+    if ($viewId !== NULL && $displayId !== NULL) {
+      $this->privateTempStoreFactory
+        ->get('views_bulk_operations_' . $viewId . '_' . $displayId)
+        ->delete((string) $this->currentUser->id());
+    }
   }
 
   /**
