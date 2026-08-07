@@ -105,6 +105,7 @@ final class SelectionStore {
       ->get((string) $this->currentUser->id());
 
     $list = is_array($data) && isset($data['list']) && is_array($data['list']) ? $data['list'] : [];
+
     if ($list === []) {
       return [];
     }
@@ -114,9 +115,11 @@ final class SelectionStore {
       // [entity_id, langcode, entity_type_id] is VBO's shape. Tolerated as
       // an object too, since it arrives from json_decode without assoc.
       $item = is_object($item) ? array_values((array) $item) : $item;
+
       if (!is_array($item) || !isset($item[0], $item[2])) {
         continue;
       }
+
       $byType[(string) $item[2]][] = (string) $item[0];
     }
 
@@ -126,6 +129,7 @@ final class SelectionStore {
         $roots[] = ['entity_type' => $entityTypeId, 'uuid' => $uuid];
       }
     }
+
     return $roots;
   }
 
@@ -145,6 +149,7 @@ final class SelectionStore {
       return [];
     }
     $storage = $this->entityTypeManager->getStorage($entityTypeId);
+
     // With Trash standing aside, because a selection made on the trash
     // listing is entirely made of entities an ordinary load cannot see.
     $entities = $this->trash->executeIgnoringTrash(
@@ -152,12 +157,15 @@ final class SelectionStore {
     );
 
     $uuids = [];
+
     foreach ($entities as $entity) {
       $uuid = (string) $entity->uuid();
+
       if ($uuid !== '') {
         $uuids[] = $uuid;
       }
     }
+
     return $uuids;
   }
 
