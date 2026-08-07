@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging\Form;
 
+use Drupal\content_graph\TrashAwareLoader;
+use Drupal\content_graph\TrashBridge;
 use Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface;
 use Drupal\content_graph_staging\Entity\StagingDestination;
 use Drupal\content_graph_staging\SelectionStore;
@@ -31,10 +33,17 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  */
 final class SendSelectionForm extends FormBase {
 
+  /**
+   * How many selected items to name before truncating.
+   */
+  private const MAX_LISTED = 50;
+
   public function __construct(
     protected SelectionStore $selectionStore,
     protected StagingDispatcherInterface $dispatcher,
     protected AccountInterface $account,
+    protected TrashAwareLoader $loader,
+    protected TrashBridge $trash,
   ) {
   }
 
@@ -46,6 +55,8 @@ final class SendSelectionForm extends FormBase {
       $container->get(SelectionStore::class),
       $container->get(StagingDispatcherInterface::class),
       $container->get('current_user'),
+      $container->get(TrashAwareLoader::class),
+      $container->get(TrashBridge::class),
     );
   }
 
@@ -83,12 +94,16 @@ final class SendSelectionForm extends FormBase {
     }
 
     $form['summary'] = [
-      '#markup' => '<p>' . $this->formatPlural(
+      '#type' => 'html_tag',
+      '#tag' => 'p',
+      '#value' => $this->formatPlural(
         count($roots),
         'Sending 1 item, plus everything it references.',
         'Sending @count items, plus everything they reference.',
-      ) . '</p>',
+      ),
     ];
+
+    $form['selection'] = $this->selectionList($roots);
 
     $form['destination_id'] = [
       '#type' => 'select',
@@ -146,7 +161,10 @@ final class SendSelectionForm extends FormBase {
       // Cleared either way. A selection that failed to send is stale the
       // moment the operator is told so, and leaving it would silently
       // attach itself to their next visit.
-      $this->selectionStore->clear();
+      $this->selectionStore->clear(
+        $this->routeString('view_id'),
+        $this->routeString('display_id'),
+      );
     }
 
     if (!$result->isSuccess()) {
@@ -173,6 +191,118 @@ final class SendSelectionForm extends FormBase {
       ));
     }
     $form_state->setRedirect('content_graph_staging.dispatch_log');
+  }
+
+  /**
+   * The selected entities, by name.
+   *
+   * A count alone does not let an operator check they selected what they
+   * meant to, and this form is the last point before content leaves for
+   * another environment.
+   *
+   * Trashed entities are marked, because that changes what the push does:
+   * the same button promotes a deletion for those and content for the rest,
+   * and a mixed selection is otherwise indistinguishable from a plain one.
+   *
+   * Long selections are truncated rather than paginated. Past a certain
+   * length the list stops being something anyone reads item by item, and
+   * the count above already carries the total.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The pending selection.
+   */
+  private function selectionList(array $roots): array {
+    $entities = $this->loadRoots($roots);
+
+    $unresolved = count($roots) - count($entities);
+    $listed = array_slice($entities, 0, self::MAX_LISTED);
+    $remaining = count($entities) - count($listed);
+
+    $items = [];
+
+    foreach ($listed as $entity) {
+      $label = (string) $entity->label();
+
+      // Two whole strings rather than one with an appended fragment, so
+      // each reads as a sentence to a translator.
+      //
+      // Deletions are marked because it changes what the push does: the
+      // same button promotes a deletion for these and content for the
+      // rest, and a mixed selection is otherwise indistinguishable from a
+      // plain one.
+      $arguments = [
+        '@label' => $label !== '' ? $label : $entity->uuid(),
+        '@type' => $entity->getEntityTypeId(),
+      ];
+
+      $items[] = $this->trash->isTrashed($entity)
+        ? $this->t('@label (@type) — deleted, will be trashed on the target', $arguments)
+        : $this->t('@label (@type)', $arguments);
+    }
+
+    if ($remaining > 0) {
+      $items[] = $this->formatPlural($remaining, '…and 1 more.', '…and @count more.');
+    }
+
+    // Roots that no longer load still travel, and the packager decides what
+    // to do with them, so the gap is reported rather than left as a list
+    // that silently omits them.
+    if ($unresolved > 0) {
+      $items[] = $this->formatPlural(
+        $unresolved,
+        '1 selected item could not be loaded and is not listed.',
+        '@count selected items could not be loaded and are not listed.',
+      );
+    }
+
+    return [
+      '#theme' => 'item_list',
+      '#items' => $items,
+      '#empty' => $this->t('Nothing could be loaded from this selection.'),
+    ];
+  }
+
+  /**
+   * Loads the selected entities, trashed ones included.
+   *
+   * Batched per entity type, and through the trash-aware loader, because a
+   * selection made on the trash listing consists entirely of entities an
+   * ordinary load cannot see.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The pending selection.
+   *
+   * @return list<\Drupal\Core\Entity\EntityInterface>
+   *   The entities that resolved, in the order the roots were given.
+   */
+  private function loadRoots(array $roots): array {
+    $byType = [];
+
+    foreach ($roots as $root) {
+      $byType[$root['entity_type']][] = $root['uuid'];
+    }
+
+    $loaded = [];
+
+    foreach ($byType as $entityTypeId => $uuids) {
+      foreach ($this->loader->loadByUuids($entityTypeId, $uuids) as $uuid => $entity) {
+        $loaded[$entityTypeId . ':' . $uuid] = $entity;
+      }
+    }
+
+    // Reordered to match the selection, so the list reads the way the
+    // operator built it rather than the way storage returned it.
+    $ordered = [];
+
+    foreach ($roots as $root) {
+      $key = $root['entity_type'] . ':' . $root['uuid'];
+
+      if (isset($loaded[$key])) {
+        $ordered[] = $loaded[$key];
+      }
+    }
+
+    return $ordered;
   }
 
   /**
