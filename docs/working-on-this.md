@@ -55,6 +55,21 @@ PHPUnit ^13 while Drupal ships 11.x. And `#[RunTestsInSeparateProcesses]`
 is not the cost: stripping it from all 57 kernel files made the suite
 *slower*, 11:44 to 13:46, with all tests still passing.
 
+## Code style beyond PHPCS
+
+Separate logical steps inside a method body with blank lines: before a
+guard clause, before the final return, between groups of related
+assignments. Kevin's preference, and PHPCS does not enforce it, so it will
+not be caught by `ddev linter` — it has to be a habit.
+
+The objection is to bodies where every statement abuts the next: the blank
+lines mark where one step ends and the next begins, so the shape of a
+method is legible before reading it line by line. Related assignments stay
+adjacent as a unit — an initialise-then-fill pair is one step, not two.
+
+Applies to new code and to code being edited. Do not reformat untouched
+files just to apply it.
+
 ## Traps already paid for
 
 - **A service factory must never return NULL.** Drush's ReverseContainer
