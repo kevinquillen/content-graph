@@ -8,7 +8,6 @@ use Drupal\content_graph\TrashBridge;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\TempStore\PrivateTempStoreFactory;
-use Drupal\Core\TempStore\SharedTempStoreFactory;
 
 /**
  * Carries a bulk selection from a listing to the send form.
@@ -37,7 +36,6 @@ final class SelectionStore {
 
   public function __construct(
     private readonly PrivateTempStoreFactory $privateTempStoreFactory,
-    private readonly SharedTempStoreFactory $sharedTempStoreFactory,
     private readonly AccountInterface $currentUser,
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly TrashBridge $trash,
@@ -68,13 +66,22 @@ final class SelectionStore {
    *   pending, which is what a directly-visited form looks like.
    */
   public function get(?string $viewId = NULL, ?string $displayId = NULL): array {
-    $own = $this->privateTempStoreFactory->get(self::COLLECTION)->get($this->key());
-    if (is_array($own) && $own !== []) {
-      return $own;
+    // Which store to read is decided by how the form was reached, not by
+    // which one happens to hold something. Views Bulk Operations redirects
+    // with a view and display; core's bulk form redirects with neither.
+    //
+    // Preferring whichever was non-empty was wrong, and produced the
+    // symptom that found it: a selection abandoned on one screen stays in
+    // our store and then wins over a real VBO selection made later, so the
+    // form listed one stale entity and sent that instead of the eight the
+    // operator had ticked.
+    if ($viewId !== NULL && $displayId !== NULL) {
+      return $this->fromViewsBulkOperations($viewId, $displayId);
     }
-    return $viewId === NULL || $displayId === NULL
-      ? []
-      : $this->fromViewsBulkOperations($viewId, $displayId);
+
+    $own = $this->privateTempStoreFactory->get(self::COLLECTION)->get($this->key());
+
+    return is_array($own) ? $own : [];
   }
 
   /**
@@ -87,10 +94,12 @@ final class SelectionStore {
   /**
    * Reads a selection out of Views Bulk Operations' tempstore.
    *
-   * Keyed `views_bulk_operations_{view_id}_{display_id}` — both halves, per
-   * ViewsBulkOperationsTempstoreTrait. Omitting the display simply finds
-   * nothing, silently, which is why the form has to be reached on a route
-   * that carries both.
+   * A *private* tempstore named
+   * `views_bulk_operations_{view_id}_{display_id}`, keyed by user id — per
+   * ViewsBulkOperationsTempstoreTrait, which types its property as
+   * PrivateTempStore. Reading the shared store of the same name finds
+   * nothing and reports no error, so a VBO selection was simply invisible
+   * here until this was corrected.
    *
    * VBO stores each entry as the decoded bulk-form key: a JSON array of
    * [entity_id, langcode, entity_type_id]. Only the local ID is there, and
@@ -100,7 +109,7 @@ final class SelectionStore {
    *   The selected entities as package roots.
    */
   private function fromViewsBulkOperations(string $viewId, string $displayId): array {
-    $data = $this->sharedTempStoreFactory
+    $data = $this->privateTempStoreFactory
       ->get('views_bulk_operations_' . $viewId . '_' . $displayId)
       ->get((string) $this->currentUser->id());
 

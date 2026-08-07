@@ -23,7 +23,6 @@ services:
     class: Drupal\content_graph_staging\SelectionStore
     arguments:
       - '@tempstore.private'
-      - '@tempstore.shared'
       - '@current_user'
       - '@entity_type.manager'
       - '@content_graph.trash_bridge'
