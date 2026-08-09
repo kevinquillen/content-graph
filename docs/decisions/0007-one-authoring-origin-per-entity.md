@@ -124,6 +124,28 @@ generalises it.
   independently. It blocks the package rather than overwriting, which is
   the correct outcome and now reports its reason (ADR 0006 correction).
 
+  It does **not** cover two sources pushing divergent edits of the same
+  entity to a shared target. Conflict compares the target's hash against
+  what was last imported there, so a target changed only by imports never
+  diverges and the check never fires. The applier writes whole entities,
+  not changed fields, so the second push restores every field from its own
+  package — reverting anything the first push introduced that its own
+  source never had.
+
+  Reviewed 2026-08-09 and accepted as-is. Both revisions survive, so
+  nothing is lost and the target's history is the record; resolving means
+  reading the two revisions and composing a third by hand. The gap against
+  a git merge is not that resolution is manual but that **nothing signals
+  it is needed** — the second push succeeds cleanly, and the revision log
+  says "Imported by content_graph" for both.
+
+  If that becomes a problem, the cheap fix is a warning rather than a
+  block: the applier already holds the packaged hash and the target's, so
+  a `create_revision` whose target hash was not the one last imported
+  could name the fields it is about to overwrite. A payload diff, not new
+  infrastructure. Deliberately not built — one authoring origin per entity
+  makes the case rare, and a warning nobody acts on is noise.
+
 ### Future Work
 
 - **Origin stamping — prototyped and shelved on 2026-08-07.** Recording per
