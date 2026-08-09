@@ -359,6 +359,12 @@ final class AsyncImportController implements ContainerInjectionInterface {
           'bundle' => $item->bundle,
           'status' => $item->status->value,
           'reason' => $item->reason,
+          // Carries the field-level differences behind a conflict, which
+          // are computed here and are of no use here: the person who needs
+          // them is on the sending side, deciding whether to push. Without
+          // this they would have to go and read the target's import log to
+          // find out what their own push would collide with.
+          'detail' => $item->detail,
         ],
         $plan->items,
       ),

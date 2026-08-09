@@ -188,6 +188,50 @@ final class SendEntityForm extends FormBase {
   }
 
   /**
+   * The field-level conflicts in a preview, flattened for a table.
+   *
+   * The destination computes these while planning and has no use for them
+   * there — the person who needs them is here, deciding whether to push.
+   * This is what makes "check before sending" answerable without going to
+   * read the target's import log.
+   *
+   * @param array<string, mixed> $preview
+   *   The verbatim planner result returned by the remote preview.
+   *
+   * @return list<array<int, mixed>>
+   *   Table rows, one per conflicting field.
+   */
+  private function conflictRows(array $preview): array {
+    $rows = [];
+
+    foreach ($preview['items'] ?? [] as $item) {
+      if (($item['status'] ?? '') !== 'conflict') {
+        continue;
+      }
+
+      $diff = $item['detail']['diff'] ?? [];
+
+      foreach (is_array($diff) ? $diff : [] as $entry) {
+        // Only the fields that caused the conflict. A changed timestamp
+        // differs on every comparison, and listing it here would bury the
+        // difference the operator is being asked to decide about.
+        if (empty($entry['affects_hash'])) {
+          continue;
+        }
+
+        $rows[] = [
+          ($item['entity_type'] ?? '?') . ':' . substr((string) ($item['uuid'] ?? ''), 0, 8),
+          (string) ($entry['field'] ?? '?'),
+          !empty($entry['redacted']) ? $this->t('(redacted)') : (string) ($entry['packaged'] ?? '—'),
+          !empty($entry['redacted']) ? $this->t('(redacted)') : (string) ($entry['target'] ?? '—'),
+        ];
+      }
+    }
+
+    return $rows;
+  }
+
+  /**
    * Renders a preview result as a small report block.
    *
    * @param array<string, mixed> $preview
@@ -232,6 +276,26 @@ final class SendEntityForm extends FormBase {
         ),
       ];
     }
+    $conflicts = $this->conflictRows($preview);
+
+    if ($conflicts !== []) {
+      $build['conflicts_heading'] = [
+        '#type' => 'html_tag',
+        '#tag' => 'p',
+        '#value' => $this->t('The destination has been edited since it last imported this content. Sending would overwrite the values on the right.'),
+      ];
+      $build['conflicts'] = [
+        '#type' => 'table',
+        '#header' => [
+          $this->t('Entity'),
+          $this->t('Field'),
+          $this->t('Sending'),
+          $this->t('Already there'),
+        ],
+        '#rows' => $conflicts,
+      ];
+    }
+
     $validationErrors = $preview['validation']['errors'] ?? [];
     if (is_array($validationErrors) && $validationErrors !== []) {
       $build['validation_errors'] = [
