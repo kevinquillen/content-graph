@@ -1,10 +1,9 @@
-# Decision 0009: Check destinations from the entity edit form
+# Decision 0009: Check destinations, and pull from them, over one channel
 
 **Status:** proposed
 **Date:** 2026-08-09
 **Owner:** content_graph maintainers
-**Affects:** `content_graph_staging`; `content_graph_remote` if pull is
-pursued
+**Affects:** `content_graph_staging`; `content_graph_remote`
 
 ## Context
 
@@ -39,12 +38,18 @@ What exists that this would build on:
 
 What does not exist:
 
-- Any endpoint that **serves** a package. Every `content_graph_remote`
-  route receives one. Pulling a destination's version of an entity has
-  nowhere to fetch from.
 - A diff for any status other than `conflict`. An entity that simply
   differs, or that the destination has never imported, plans as
   `create_revision` with no differences attached.
+- Any endpoint that **serves** a package. Every `content_graph_remote`
+  route receives one.
+
+  That last point needs qualifying, and the qualification changed this
+  decision. The preview response already carries the target's own field
+  values back to the source, inside each conflicting item's diff. It is a
+  one-way content channel from target to source that exists today — for
+  differing fields only, truncated to 500 characters by
+  `PayloadDiff::toArray()`, but real.
 
 ## Decision Drivers
 
@@ -90,6 +95,20 @@ Run the check whenever an edit form is opened.
 every edit, for information most editors will not look at. It would also
 make every form load depend on remote sites being up.
 
+### D. Pull via a new serving endpoint (rejected in favour of E)
+
+`GET /content-graph/entity/{type}/{uuid}/package` returning a package the
+source can apply locally.
+
+**Why not?** It is the obvious design and it duplicates something that
+already works. A new route means new auth, a new permission, and its own
+redaction handling — and getting redaction wrong on a *serving* endpoint
+leaks content rather than merely reporting it oddly.
+
+### E. Pull by widening the preview response (chosen)
+
+Return untruncated values for differing fields, and apply them locally.
+
 ## Decision
 
 **A "Check destinations" control on the entity edit form, on demand,
@@ -106,11 +125,35 @@ Behaviour:
   these fields**, or **not present there**.
 - Never writes, never pushes, and does not block saving. It is advice.
 
-**Pull is explicitly out of scope**, and is what the rest of this decision
-turns on: without it the widget can say "dev has moved on" but not "let me
-take dev's version". That is still worth having — it converts a silent
-divergence into a known one before the edit — but it is half the workflow,
-and the other half needs a serving endpoint that does not exist.
+**Pull is in scope, over the same channel.** The check tells an editor that
+a destination has moved on; without a way to take that version, the remedy
+is retyping. That is tolerable for a title and impossible for structured
+content — a paragraph tree or a Site Studio `json_values` blob cannot be
+hand-copied into a form, and those are most of what matters on this
+project.
+
+So the same preview response that reports a difference also carries the
+values needed to resolve it. Pulling means asking for them untruncated and
+writing them locally, rather than building a route that serves packages.
+
+**This is a trust decision and has to be made as one.** Widening the
+preview response means a source site can read a target's content. That is
+exactly what "reversed auth" meant in earlier discussion — the difference
+is that arriving at it this way requires no new endpoint and no new
+permission, so it could be slid into without anyone deciding. It should
+not be. The saving is real, but it is a saving of ceremony, not of
+consequence.
+
+Two properties make the widened response the better shape anyway:
+
+- **Redaction is already correct on it.** `PayloadDiffer` reports a
+  redacted field as unchecked rather than comparing it, so sensitive values
+  never enter the response. A serving endpoint would have to reimplement
+  that, and would be leaking content rather than mis-reporting it if it got
+  it wrong.
+- **It cannot serve what the diff does not cover.** The response carries
+  only fields that differ, which is the minimum a pull needs. A package
+  endpoint would return everything, including what the source already has.
 
 ### Prerequisite
 
@@ -154,13 +197,22 @@ or only when the plan is being produced for a preview rather than an apply.
 
 ### Future Work
 
-- **A package-on-demand endpoint**, which is what pull needs, and which
-  would also serve a dev-to-local browse-and-import screen. That is a
-  branch of its own: it inverts the trust direction, so a local site would
-  hold credentials to read production, and that is a security decision
-  rather than a plumbing one.
+- **A browse-and-import screen** for pulling content a source does not yet
+  have — dev to local, by search rather than by uuid. The widened preview
+  response does not cover it, because previewing requires already holding
+  the entity. That needs the serving endpoint option D rejected, and it is
+  a branch of its own.
 - A closure hash, if the check ever needs to be cheap enough to run
   automatically. Option A becomes viable with one.
+- **Synchronous push.** `/content-graph/import` already applies inline and
+  returns its report, so push-and-it-is-applied-or-refused exists at the
+  protocol level; the dispatcher simply uses the async endpoint instead.
+  Making that the default would give git-like immediacy, and the reason it
+  is not the default is that package size is unbounded — a large closure
+  holds the HTTP request open for the whole apply. Probably a threshold:
+  synchronous below it, async above. Worth deciding only once pull exists,
+  since a push that is refused immediately is only useful if the fix is
+  immediate too.
 
 ## Validation
 
@@ -178,10 +230,17 @@ plan does not pay for diffs it was not asked for.
 - Should the check run against every configured destination at once, or one
   chosen from a list? Every destination is more useful and multiplies the
   cost.
-- Is "differs" actionable enough without pull, or does the widget have to
-  wait for it?
 - Does this belong on the entity form at all, or on a tab beside it? The
   form is contested space and this is not part of editing.
+- **Does a pull overwrite the local entity, or land as a new revision?**
+  Overwriting loses an in-progress edit. A new revision is safer and leaves
+  the editor to choose, but means the pull does not visibly do anything
+  until they look at revisions. Git replays local work on top; there is no
+  equivalent here, and pretending otherwise would be the merge that ADR
+  0008 rejects.
+- **Should pulling be permitted separately from pushing?** They are the
+  same credentials today. An account that may send content to production is
+  not obviously one that may read production content back.
 
 ## References
 
