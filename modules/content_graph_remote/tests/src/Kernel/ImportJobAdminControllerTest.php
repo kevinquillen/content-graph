@@ -195,6 +195,73 @@ final class ImportJobAdminControllerTest extends KernelTestBase {
   }
 
   /**
+   * A refused package explains which entities blocked it, and how.
+   *
+   * A blocked apply writes nothing, so the per-entity table is empty and
+   * the abort reason names only the first offender. Without the blocking
+   * plan items the page can say a package was refused and nothing more —
+   * which is the state that made conflicts read as rigid rather than
+   * informative.
+   */
+  public function testDetailPageExplainsBlockingItems(): void {
+    $uuid = $this->seedQueued();
+    $this->store->markProcessing($uuid);
+    $this->store->markFailed(
+      $uuid,
+      ImportJobFailureKind::PreflightFailed,
+      [
+        'abort_reason' => '1 plan item(s) carry blocking status.',
+        'items' => [],
+        'blocked_items' => [
+          [
+            'entity_type' => 'node',
+            'uuid' => '11111111-1111-1111-1111-111111111111',
+            'status' => 'conflict',
+            'reason' => 'Target has been edited since the last import.',
+            'detail' => [
+              'diff' => [
+                [
+                  'field' => 'title',
+                  'kind' => 'changed',
+                  'packaged' => 'from the package',
+                  'target' => 'edited here',
+                  'affects_hash' => TRUE,
+                  'redacted' => FALSE,
+                ],
+                [
+                  'field' => 'changed',
+                  'kind' => 'changed',
+                  'packaged' => '111',
+                  'target' => '222',
+                  'affects_hash' => FALSE,
+                  'redacted' => FALSE,
+                ],
+              ],
+            ],
+          ],
+        ],
+      ],
+      'blocked',
+    );
+
+    $html = $this->renderDetail($uuid);
+
+    $this->assertStringContainsString('Why it was refused', $html);
+    $this->assertStringContainsString('conflict', $html);
+    $this->assertStringContainsString(
+      'from the package',
+      $html,
+      'The incoming value has to be on the page.',
+    );
+    $this->assertStringContainsString('edited here', $html, 'And the one it would replace.');
+    $this->assertStringContainsString(
+      'not part of the comparison',
+      $html,
+      'A difference outside the hash is marked, so a timestamp does not read as the cause.',
+    );
+  }
+
+  /**
    * An unknown job uuid is a 404, not an empty page.
    */
   public function testUnknownJobIsNotFound(): void {

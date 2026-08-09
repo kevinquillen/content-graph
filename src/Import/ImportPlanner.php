@@ -7,6 +7,8 @@ namespace Drupal\content_graph\Import;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\content_graph\TrashBridge;
+use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 
 /**
@@ -48,6 +50,7 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
     private GraphDatabaseInterface $graphDatabase,
     private ImportLogInterface $importLog,
     private TrashBridge $trash,
+    private PayloadDifferInterface $differ,
     private ?ContentPreflightInterface $contentPreflight = NULL,
   ) {
   }
@@ -221,7 +224,14 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
         packagedHash: $packagedHash,
         targetHash: $targetHash,
         reason: 'Target has been edited since the last import. Apply would discard local changes.',
-        detail: ['last_imported_hash' => $lastImported],
+        detail: [
+          'last_imported_hash' => $lastImported,
+          // What diverged, not just that something did. Without it,
+          // resolving a conflict means opening two revisions and comparing
+          // them by eye, which is what makes the block read as rigid
+          // rather than informative.
+          'diff' => $this->conflictDiff($payload, $target),
+        ],
       );
     }
 
@@ -546,6 +556,43 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
       $map[$row['entity_type'] . ':' . $row['uuid']] = (string) $row['bundle'];
     }
     return $map;
+  }
+
+  /**
+   * The field-level differences behind one conflict.
+   *
+   * Computed only for conflicts. Every other status either has no target to
+   * compare against or is not a disagreement, and serializing the target
+   * costs a full field walk per entity — worth paying for the handful of
+   * items an operator has to make a decision about, not for a package of
+   * five hundred that all apply cleanly.
+   *
+   * Never fatal. A diff is an explanation of a conflict, and failing to
+   * produce one must not turn a legible blocking status into an exception
+   * that hides it.
+   *
+   * @param array<string, mixed> $payload
+   *   The packaged entity payload.
+   * @param \Drupal\Core\Entity\EntityInterface $target
+   *   The entity this site holds under the same uuid.
+   *
+   * @return list<array<string, mixed>>
+   *   The differences, in array form for storage alongside the plan.
+   */
+  private function conflictDiff(array $payload, EntityInterface $target): array {
+    if (!$target instanceof ContentEntityInterface) {
+      return [];
+    }
+
+    try {
+      return array_map(
+        static fn (PayloadDiff $difference): array => $difference->toArray(),
+        $this->differ->diff($payload, $target),
+      );
+    }
+    catch (\Throwable) {
+      return [];
+    }
   }
 
   /**

@@ -74,6 +74,13 @@ final readonly class ImportApplier implements ImportApplierInterface {
         items: [],
         warnings: [],
         abortReason: $this->summarizeUnappliable($plan),
+        blockedItems: array_map(
+          static fn (ImportPlanItem $item): array => $item->toArray(),
+          array_values(array_filter(
+            $plan->items,
+            static fn (ImportPlanItem $item): bool => $item->status->isBlocking(),
+          )),
+        ),
       );
     }
 
