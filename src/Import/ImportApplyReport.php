@@ -26,6 +26,11 @@ final readonly class ImportApplyReport {
    *   The reason the apply aborted, or NULL when it completed.
    * @param bool $rolledBack
    *   Whether applied entities were rolled back after a failure.
+   * @param list<array<string, mixed>> $blockedItems
+   *   Plan items that refused, in array form, when the plan could not be
+   *   applied at all. Empty otherwise. A blocked apply writes nothing, so
+   *   without these the report records that a package was refused but not
+   *   which entities did it, or why.
    */
   public function __construct(
     public string $packageUuid,
@@ -35,6 +40,7 @@ final readonly class ImportApplyReport {
     public array $warnings,
     public ?string $abortReason = NULL,
     public bool $rolledBack = FALSE,
+    public array $blockedItems = [],
   ) {
   }
 
@@ -74,6 +80,11 @@ final readonly class ImportApplyReport {
       'counts' => $this->countsBySuccess(),
       'warnings' => $this->warnings,
       'items' => array_map(static fn (ApplyItemResult $r): array => $r->toArray(), $this->items),
+      // The plan items that refused, in array form. A blocked apply writes
+      // nothing, so `items` is empty and the abort reason names only the
+      // first offender — without these the admin log can say a package was
+      // refused but not which entities did it or why.
+      'blocked_items' => $this->blockedItems,
     ];
   }
 

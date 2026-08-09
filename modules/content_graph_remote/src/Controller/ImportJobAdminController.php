@@ -170,6 +170,17 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
       ];
     }
 
+    $blocked = is_array($job->report['blocked_items'] ?? NULL) ? $job->report['blocked_items'] : [];
+
+    if ($blocked !== []) {
+      $build['blocked_heading'] = [
+        '#type' => 'html_tag',
+        '#tag' => 'h3',
+        '#value' => $this->t('Why it was refused (@count)', ['@count' => count($blocked)]),
+      ];
+      $build['blocked'] = $this->blockedTable($blocked);
+    }
+
     $warnings = is_array($job->report['warnings'] ?? NULL) ? $job->report['warnings'] : [];
     if ($warnings !== []) {
       $build['warnings_heading'] = [
@@ -191,6 +202,80 @@ final class ImportJobAdminController implements ContainerInjectionInterface {
     ];
 
     return $build;
+  }
+
+  /**
+   * The plan items that refused, and the fields behind each conflict.
+   *
+   * A blocked apply writes nothing, so the per-entity table above is empty
+   * and the abort reason names only the first offender. This is where an
+   * operator without shell access finds out which entities blocked the
+   * package and, for a conflict, exactly which fields disagree.
+   *
+   * @param list<array<string, mixed>> $blocked
+   *   Blocking plan items as they were serialised into the report.
+   */
+  private function blockedTable(array $blocked): array {
+    $rows = [];
+
+    foreach ($blocked as $item) {
+      $rows[] = [
+        'data' => [
+          (string) ($item['entity_type'] ?? '—'),
+          ['data' => (string) ($item['uuid'] ?? '—'), 'class' => ['cg-job-uuid']],
+          (string) ($item['status'] ?? '—'),
+          ['data' => $this->blockedDetail($item)],
+        ],
+      ];
+    }
+
+    return [
+      '#type' => 'table',
+      '#header' => [
+        $this->t('Entity type'),
+        $this->t('UUID'),
+        $this->t('Status'),
+        $this->t('Detail'),
+      ],
+      '#rows' => $rows,
+    ];
+  }
+
+  /**
+   * One blocking item's explanation, including its field differences.
+   *
+   * @param array<string, mixed> $item
+   *   A blocking plan item.
+   */
+  private function blockedDetail(array $item): array {
+    $reason = (string) ($item['reason'] ?? '');
+    $diff = $item['detail']['diff'] ?? [];
+
+    if (!is_array($diff) || $diff === []) {
+      return ['#plain_text' => $reason !== '' ? $reason : ($item['status'] ?? '')];
+    }
+
+    $lines = [];
+
+    foreach ($diff as $entry) {
+      // Hash-affecting fields are the ones that caused the conflict;
+      // the rest differ without being the reason, and saying so stops a
+      // changed timestamp reading like the problem.
+      $lines[] = $this->t('@field: incoming @packaged / here @target@aside', [
+        '@field' => (string) ($entry['field'] ?? '?'),
+        '@packaged' => !empty($entry['redacted']) ? '(redacted)' : (string) ($entry['packaged'] ?? '—'),
+        '@target' => !empty($entry['redacted']) ? '(redacted)' : (string) ($entry['target'] ?? '—'),
+        '@aside' => empty($entry['affects_hash']) ? ' (not part of the comparison)' : '',
+      ]);
+    }
+
+    return [
+      'reason' => ['#plain_text' => $reason],
+      'fields' => [
+        '#theme' => 'item_list',
+        '#items' => $lines,
+      ],
+    ];
   }
 
   /**

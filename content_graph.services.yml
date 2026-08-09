@@ -228,6 +228,13 @@ services:
       - '@content_graph.database'
   Drupal\content_graph\Import\ImportApplierInterface: '@content_graph.import.applier'
 
+  content_graph.import.payload_differ:
+    class: Drupal\content_graph\Import\PayloadDiffer
+    arguments:
+      - '@content_graph.package.entity_serializer'
+      - '@plugin.manager.content_graph_provider'
+  Drupal\content_graph\Import\PayloadDifferInterface: '@content_graph.import.payload_differ'
+
   content_graph.import.planner:
     class: Drupal\content_graph\Import\ImportPlanner
     arguments:
@@ -239,6 +246,7 @@ services:
       - '@content_graph.database'
       - '@content_graph.import.log'
       - '@content_graph.trash_bridge'
+      - '@content_graph.import.payload_differ'
       - '@content_graph.import.content_preflight_aggregator'
   Drupal\content_graph\Import\ImportPlannerInterface: '@content_graph.import.planner'
 

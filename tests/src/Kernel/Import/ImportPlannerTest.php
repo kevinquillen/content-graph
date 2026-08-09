@@ -166,6 +166,21 @@ final class ImportPlannerTest extends KernelTestBase {
       $this->assertNotNull($item);
       $this->assertSame(PlanItemStatus::Conflict, $item->status);
       $this->assertSame($originalHash, $item->detail['last_imported_hash'] ?? NULL);
+
+      // The conflict has to say what diverged, not only that something
+      // did. Without it, resolving one means opening two revisions and
+      // comparing them by eye.
+      $diff = $item->detail['diff'] ?? [];
+      $this->assertNotSame([], $diff, 'A conflict must carry its field differences.');
+
+      $titles = array_values(array_filter(
+        $diff,
+        static fn (array $entry): bool => ($entry['field'] ?? '') === 'title',
+      ));
+      $this->assertCount(1, $titles, 'The edited field is the one reported.');
+      $this->assertStringContainsString('conflict baseline', (string) $titles[0]['packaged']);
+      $this->assertStringContainsString('edited locally', (string) $titles[0]['target']);
+      $this->assertTrue($titles[0]['affects_hash'], 'And it is one the hash covers.');
     } finally {
       if (file_exists($path)) {
         unlink($path);

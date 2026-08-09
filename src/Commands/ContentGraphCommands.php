@@ -6,6 +6,8 @@ namespace Drupal\content_graph\Commands;
 
 use Drupal\content_graph\Import\ImportApplyReport;
 use Drupal\content_graph\Import\ImportPlan;
+use Drupal\content_graph\Import\ImportPlanItem;
+use Drupal\content_graph\Import\PlanItemStatus;
 use Drupal\content_graph\ContentGraphProviderManagerInterface;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphIndexerInterface;
@@ -751,6 +753,54 @@ final class ContentGraphCommands extends DrushCommands {
           $item->reason !== NULL ? ' — ' . $item->reason : '',
         ));
       }
+    }
+
+    // Conflicts always show their differences, verbose or not. A conflict
+    // blocks the whole package, so it is the one status an operator has to
+    // act on — and "which fields, holding what" is the difference between a
+    // decision and a guess.
+    $this->renderConflictDiffs($plan);
+  }
+
+  /**
+   * Prints the field-level differences behind each conflict.
+   */
+  private function renderConflictDiffs(ImportPlan $plan): void {
+    $conflicts = array_filter(
+      $plan->items,
+      static fn (ImportPlanItem $item): bool => $item->status === PlanItemStatus::Conflict,
+    );
+
+    if ($conflicts === []) {
+      return;
+    }
+
+    foreach ($conflicts as $item) {
+      $this->io()->writeln('');
+      $this->io()->writeln(sprintf('Conflict: %s:%s', $item->entityType, $item->uuid));
+
+      $diff = $item->detail['diff'] ?? [];
+
+      if (!is_array($diff) || $diff === []) {
+        $this->io()->writeln('  (no field differences recorded)');
+        continue;
+      }
+
+      $rows = [];
+
+      foreach ($diff as $entry) {
+        $rows[] = [
+          $entry['field'] ?? '?',
+          $entry['kind'] ?? '?',
+          // Marked, because a difference outside the hash did not cause
+          // the conflict and is noise when deciding what to do about it.
+          empty($entry['affects_hash']) ? '' : 'yes',
+          !empty($entry['redacted']) ? '(redacted, not compared)' : (string) ($entry['packaged'] ?? ''),
+          !empty($entry['redacted']) ? '(redacted, not compared)' : (string) ($entry['target'] ?? ''),
+        ];
+      }
+
+      $this->io()->table(['Field', 'Change', 'In hash', 'Incoming', 'Here'], $rows);
     }
   }
 
