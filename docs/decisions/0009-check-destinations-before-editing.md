@@ -155,6 +155,57 @@ Two properties make the widened response the better shape anyway:
   only fields that differ, which is the minimum a pull needs. A package
   endpoint would return everything, including what the source already has.
 
+### Reporting the three states
+
+A check answers with one of three, which the planner already distinguishes
+and which mean different things to an editor:
+
+- **`skip_identical`** — the copies match.
+- **`create_revision`** — yours differs, and the destination has not been
+  edited since it last imported. A push would apply cleanly.
+- **`conflict`** — the destination was edited independently. A push is
+  refused.
+
+Only the third needs resolving. Reporting all three matters because "you
+are ahead, and it is safe to push" is the answer most of the time, and a
+widget that only speaks up on conflict cannot say it.
+
+### Re-applying local changes after a pull
+
+Pulling replaces local values with the destination's, which discards
+whatever the editor had changed. Re-applying their work afterwards is a
+three-way merge, and unlike the push case in ADR 0008 the ancestor exists:
+
+- `content_graph_import_log.imported_hash` records the state the two sites
+  last agreed on.
+- `content_graph_revision.revision_hash` is stored per revision and
+  indexed, so that state identifies **which local revision** it was.
+
+So the base is a lookup rather than a reconstruction, and per field:
+
+| base vs destination | base vs local | outcome |
+| --- | --- | --- |
+| same | changed | keep the local change |
+| changed | same | take the destination's |
+| changed | changed | genuine conflict, ask |
+
+Which is git's merge, per field rather than per line.
+
+Three limits, and the third is the one that decides whether this is worth
+building:
+
+- **It needs shared history.** If the local site never imported this entity
+  from that destination there is no ancestor and no merge — only replace or
+  abandon.
+- **Field granularity only.** Both sides editing the same body field is a
+  conflict this cannot resolve, because merging *within* a value is the
+  line-level merge that has no equivalent for a rich text field.
+- **Structured fields are the case it handles worst.** For paragraphs,
+  layout data or Site Studio `json_values`, "both changed" is the likely
+  outcome and merging inside the value is not tractable. Those degrade to
+  asking the editor — and on this project they are most of the content
+  anyone would want this for.
+
 ### Prerequisite
 
 The diff currently computes only for `PlanItemStatus::Conflict`. A check is
@@ -194,6 +245,30 @@ or only when the plan is being produced for a preview rather than an apply.
   for the same reasons.
 - The answer is per destination. With several configured, they can
   disagree, and the widget should say so rather than picking one.
+
+### Rendering the differences
+
+The comparison is structural and already exists: `PayloadDiffer` compares
+two serialized payloads and is fast because it is array work. What it does
+not do is show *where* a long value differs, and two separate things are
+missing:
+
+- **Within a text value.** `sebastian/diff` does line and word level
+  comparison and is already vendored — Drupal core requires it, not only
+  PHPUnit — so it needs no new dependency.
+- **Within a JSON value.** For Site Studio's `json_values` or layout data,
+  "these blobs differ" is useless and "componentId changed from cpt_hero to
+  cpt_banner" is the answer. That is a recursive walk of the decoded value,
+  the same shape `PayloadDiffer` already does one level up.
+
+**`drupal/diff` was considered and is not a fit.** It compares two
+revisions of the same entity on one site; here one side is a serialized
+array from another site, so using it would mean hydrating the payload into
+an unsaved entity first — reference rehydration included, which can
+legitimately fail cross-site. Its `FieldDiffBuilder` renderers are the
+attractive part and remain worth revisiting if hand-rolled output proves
+unreadable, but they assume identical field definitions on both sides,
+which cross-site is exactly what structural preflight exists to check.
 
 ### Future Work
 

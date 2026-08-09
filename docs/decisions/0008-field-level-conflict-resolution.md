@@ -95,12 +95,23 @@ the unattended path.
 
 Compose a merged result from base, source and target the way git does.
 
-**Why not?** Git merges lines in a file; this would have to merge field
-values with no common ancestor available — the "base" would be the last
-imported hash, which is a hash, not content. And a merged entity is a state
-that never existed on either site, so its hash matches no package and the
-*next* import conflicts too. Resolution has to converge the two sites, not
-invent a third version.
+**Why not?** A merged entity is a state that never existed on either site,
+so its hash matches no package and the *next* import conflicts too.
+Resolution has to converge the two sites, not invent a third version.
+
+**Correction, 2026-08-09.** This originally also claimed there is no common
+ancestor to merge against. That is true for the case this ADR is about —
+two sources pushing to one target, where the target has no record of what
+either source last agreed with. It is **false for a pull**, and the
+difference matters enough to record here rather than leave the wrong
+reasoning in place.
+
+`content_graph_revision` stores a `revision_hash` per revision, indexed,
+and `content_graph_import_log.imported_hash` records what a pair of sites
+last agreed on. Together they identify the local revision that was the last
+shared state — a real ancestor, found by lookup rather than reconstructed.
+A pull can therefore merge three ways where a push cannot. ADR 0009 carries
+that design and its limits.
 
 ## Decision
 
