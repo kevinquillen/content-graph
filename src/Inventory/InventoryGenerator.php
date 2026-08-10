@@ -18,11 +18,17 @@ use Drupal\Core\Database\Statement\FetchAs;
  * controller) stay thin.
  *
  * All reads go through the graph projection where possible
- * (`content_graph_entity` + `content_graph_edge`) — much cheaper
+ * (`content_graph_entity` + `content_graph_edge`), much cheaper
  * at scale than loading every entity. Where the projection
  * doesn't carry what we need (componentId frequency from
- * json_values, for example), we read the document column with
+ * json_values, for example), we sweep the stored document with
  * inline regex; same regex shape as the Site Studio preflight.
+ *
+ * Fields whose own value is a JSON string (Site Studio's
+ * json_values) must be decoded out of the document first. See
+ * jsonValueStrings(). Fields with real columns (Canvas'
+ * `components`) sit in the document as native JSON and are swept
+ * directly.
  */
 final readonly class InventoryGenerator implements InventoryGeneratorInterface {
 
@@ -212,26 +218,32 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     $componentCounts = [];
     $styleCounts = [];
     $templateCounts = [];
+    // Both entity types carry a json_values blob in Site Studio, and the
+    // preflight counts references across both. Keeping the same coverage
+    // here stops the orphan diff below from reporting a component as
+    // unused when its only usage sits inside a component_content.
+    $jsonValueTypes = ['cohesion_layout'];
+    if ($this->entityTypeManager->hasDefinition('component_content')) {
+      $jsonValueTypes[] = 'component_content';
+    }
     $rows = $this->database->select('content_graph_entity', 'e')
       ->fields('e', ['document'])
-      ->condition('entity_type', 'cohesion_layout')
+      ->condition('entity_type', $jsonValueTypes, 'IN')
       ->execute();
     foreach ($rows as $row) {
-      $doc = $row->document;
-      if (!is_string($doc) || $doc === '') {
-        continue;
-      }
-      preg_match_all('/"componentId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $doc, $cm);
-      foreach ($cm[1] as $id) {
-        $componentCounts[$id] = ($componentCounts[$id] ?? 0) + 1;
-      }
-      preg_match_all('/"styleId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $doc, $sm);
-      foreach ($sm[1] as $id) {
-        $styleCounts[$id] = ($styleCounts[$id] ?? 0) + 1;
-      }
-      preg_match_all('/"templateId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $doc, $tm);
-      foreach ($tm[1] as $id) {
-        $templateCounts[$id] = ($templateCounts[$id] ?? 0) + 1;
+      foreach ($this->jsonValueStrings($row->document, 'json_values') as $json) {
+        preg_match_all('/"componentId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $json, $cm);
+        foreach ($cm[1] as $id) {
+          $componentCounts[$id] = ($componentCounts[$id] ?? 0) + 1;
+        }
+        preg_match_all('/"styleId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $json, $sm);
+        foreach ($sm[1] as $id) {
+          $styleCounts[$id] = ($styleCounts[$id] ?? 0) + 1;
+        }
+        preg_match_all('/"templateId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $json, $tm);
+        foreach ($tm[1] as $id) {
+          $templateCounts[$id] = ($templateCounts[$id] ?? 0) + 1;
+        }
       }
     }
     $sections[] = $this->frequencySection(
@@ -314,6 +326,47 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       );
     }
     return $sections;
+  }
+
+  /**
+   * Extracts one field's raw string values out of a stored document.
+   *
+   * The projection stores the entity payload as JSON, so a field whose
+   * own value is itself a JSON string arrives escaped inside the
+   * document: the stored bytes read `\"componentId\":\"cpt_x\"`, not
+   * `"componentId":"cpt_x"`. Sweeping the document text directly never
+   * matches, because the quote the pattern expects after the key is
+   * preceded by a backslash. Decoding first yields the same unescaped
+   * string the Site Studio preflight matches against.
+   *
+   * @param mixed $document
+   *   The raw `document` column value.
+   * @param string $fieldName
+   *   The normalized field name to read values from.
+   *
+   * @return list<string>
+   *   The non-empty string values, one per field delta.
+   */
+  private function jsonValueStrings(mixed $document, string $fieldName): array {
+    if (!is_string($document) || $document === '') {
+      return [];
+    }
+    $decoded = json_decode($document, TRUE);
+    if (!is_array($decoded)) {
+      return [];
+    }
+    $items = $decoded['fields'][$fieldName]['values'] ?? NULL;
+    if (!is_array($items)) {
+      return [];
+    }
+    $values = [];
+    foreach ($items as $item) {
+      $value = is_array($item) ? ($item['value'] ?? NULL) : $item;
+      if (is_string($value) && $value !== '') {
+        $values[] = $value;
+      }
+    }
+    return $values;
   }
 
   /**
