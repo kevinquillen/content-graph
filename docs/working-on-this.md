@@ -11,8 +11,9 @@ tracked files, not a submodule and not a composer path repo:
 
 - `~/Projects/content_graph_module` is the module's own repo and the home
   of its real history. **Commit here, in logical per-defect commits.**
-- `~/Projects/PTELS/docroot/modules/custom/content_graph` is the vendored
-  copy. It is where DDEV, PHPUnit and the linter run, so edit and test
+- The site checkout's `docroot/modules/custom/content_graph` is the
+  vendored copy — `~/Projects/PTELS/...` on one machine, a different project
+  elsewhere. It is where DDEV, PHPUnit and the linter run, so edit and test
   there. **Do not commit there.** Kevin commits that side himself, in
   periodic lumps, reusing one generic message.
 
@@ -84,25 +85,102 @@ files just to apply it.
 - **The import queue is deliberately not on cron.** Draining
   `content_graph_import` is a scheduled ops job by choice.
 
-## Environment state as of 2026-08-06
+## Where this was left, 2026-08-10
 
-Two machines are in play and their sites differ. On the machine holding
-`~/Projects/PTELS`:
+Deletion promotion is **working and deployed**, verified end to end from a
+local checkout to a dev environment. That was the open question in ADR 0005
+and it is now closed. 540 tests, PHPStan and PHPCS clean.
 
-- Module repo branch: `feat/delete-push`. The site checkout is on
-  `test/content-graph`.
-- `trash` is **composer-installed but not enabled** on this site, so
-  `trash.manager` does not exist in the container and nothing exercises
-  the feature outside the test suite. The kernel tests enable it
-  themselves, so they run regardless.
-- `content_graph_neo4j` is enabled but **not configured**, which is
-  harmless now but was the source of the NULL-service saga.
-- `content_graph_api` is **not enabled**, so none of the read-API work is
-  exercised by a normal push.
-- The site working tree is intentionally dirty; that is Kevin's to commit.
+What shipped, in the order it matters:
 
-The earlier machine had trash enabled with `enabled_entity_types` set to
-`node` only.
+- Deletion promotes as Trash state (ADR 0005), selected on the trash
+  listing (ADR 0006), with per-destination bulk actions and a confirm form
+  that names what it is about to send.
+- An import log at `/admin/content/content-graph/import-log`, with status
+  tabs and per-entity outcomes. `content-graph:import-run` (`cgir`) drains
+  the queue and reports per job.
+- Field-level conflict diffs (ADR 0008 stage 1) — read-only, surfaced on
+  the plan item, in `cgip`, in the import log, and back on the source
+  through the preview response.
+
+What is **decided but not built**: ADR 0007 (one authoring origin per
+entity type — a governance rule, unenforced), ADR 0008 stages 2 and 3
+(accept/reject decisions), ADR 0009 (check a destination from the edit
+form, and pull from it). Read 0009's open questions before starting it; it
+grew considerably and its own conclusion is that the merge design handles
+structured content worst, which on a Site Studio or Paragraphs site is most
+of the content anyone would want it for.
+
+### Not exercised by a human
+
+- The Views Bulk Operations path from `/admin/content` to the send form.
+  Correct and tested after two real bugs were found in it, but never
+  clicked in a browser.
+- Creating and pushing a **new media item or taxonomy term**. Those use
+  `revision_id` rather than `vid`; the branch is tested but has not met real
+  content.
+- **Deleting a composite entity** — a trashed node with paragraph or
+  `cohesion_layout` children. Everything verified so far was flat nodes.
+  This is the first thing worth trying on a Site Studio site.
+
+### Picking this up on a Site Studio or Paragraphs project
+
+Both submodules exist and are fully built, and neither is enabled on the
+PTELS site because their contrib dependencies are absent there:
+
+- `content_graph_paragraphs` — a provider plus an
+  `entity_reference_revisions` rehydrator, which is needed because that
+  field type carries both `target_id` and `target_revision_id` and both have
+  to be remapped.
+- `content_graph_site_studio` — a provider, a JSON reference walker, a
+  rehydrator, and **two content preflights**. Enable it or you fall back to
+  `DefaultEntityProvider`, which traverses `entity_reference_revisions` but
+  runs neither the walker nor the preflights.
+
+Read `docs/site-studio-validation-runbook.md` first. Then know these four
+things, because they are the ones that bite:
+
+1. **Site Studio hides references in four shapes** inside `json_values`:
+   `[media-reference:type:uuid]`, `"componentContentId":"cc_<uuid>"`,
+   `type::numericId`, and paired `{entity, entity_type}` keys. The walker
+   covers all four, quoting Cohesion's own `LayoutCanvas` constants as the
+   source of truth.
+2. **The `type::numericId` link form uses local IDs, not uuids.** A link
+   stored as `node::6986` points at whatever node 6986 happens to be on the
+   target. It resolves to the wrong content rather than breaking, which is
+   worse. The walker surfaces these so the provider can warn; it cannot
+   repair them.
+3. **The paired-key form has never met real content.** Its docblock records
+   "zero occurrences on ECT landing pages today" — it ships covered on
+   principle. On a site using block or node reference elements it is the
+   least proven path.
+4. **A node's hash does not cover its children.**
+   `GraphIndexer::referenceFingerprint()` hashes the uuids an entity points
+   at, not their content, so changing a paragraph's text leaves the node's
+   hash unchanged. Anything reasoning about "has this changed" has to think
+   in closures, not entities. This is why ADR 0009 rejected a cheap
+   hash-comparison endpoint.
+
+Site Studio components are **config**, so `cohesion_sync` has to have
+deployed them to the target. content_graph moves content; the two
+preflights check for the gap rather than closing it, and one of them —
+`CohesionFieldUuidDriftPreflight` — exists because a component re-created
+by hand on the target gets fresh field UUIDs, and then the layout renders
+structurally with every field blank.
+
+### Operational things that will recur anywhere
+
+- **Trash config must match on both ends.** `trash.settings`
+  `enabled_entity_types` decides which types get the `deleted` field. A
+  mismatch blocks at preflight with a message naming the remedy.
+- **Operators need `view deleted entities` as well as `access trash`.**
+  With only the first they see the trash listing but are not offered the
+  send action, which reads as the feature being broken.
+- **The import queue is deliberately not on cron.** `drush cgir` on the
+  target, or nothing applies. "Dispatched" means accepted and queued, not
+  applied — this cost an hour of confusion.
+- **`job_retention_seconds: 0`** keeps import history permanently. Package
+  zips are still swept.
 
 ## Verifying deletion promotion still works
 
