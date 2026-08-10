@@ -52,10 +52,25 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     'cohesion_view_templates',
   ];
 
+  /**
+   * Constructs an InventoryGenerator.
+   *
+   * @param \Drupal\Core\Database\Connection $database
+   *   The database connection.
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
+   *   The entity type manager.
+   * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
+   *   The module handler.
+   * @param object|null $customComponents
+   *   Site Studio's custom.components discovery service, or NULL when
+   *   cohesion_elements is not installed. Left untyped because the
+   *   class only exists once Site Studio is present.
+   */
   public function __construct(
     private Connection $database,
     private EntityTypeManagerInterface $entityTypeManager,
     private ModuleHandlerInterface $moduleHandler,
+    private ?object $customComponents = NULL,
   ) {
   }
 
@@ -358,16 +373,26 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       ? ' Measured from content only: the Site Studio usage index is unavailable, so components used solely in templates or helpers are listed here incorrectly.'
       : ' Measured from the Site Studio usage index, so template, helper and component-to-component references count as usage.';
 
-    // A componentId placed in content with no matching component config
-    // is a broken reference, not an orphan. Reporting it keeps the
-    // configured and referenced totals above from appearing to disagree.
-    $undefined = array_values(array_diff($inContent, $configured));
+    // A componentId in content that matches no component config is not
+    // automatically broken: modules and themes define custom components
+    // in code, and those never have config. Separate the two so a
+    // legitimate code-defined component is not reported as a fault.
+    $codeDefined = array_values(array_intersect($inContent, $this->codeDefinedComponentIds()));
+    sort($codeDefined);
+    $undefined = array_values(array_diff($inContent, $configured, $codeDefined));
     sort($undefined);
+    if ($codeDefined !== []) {
+      $summary .= sprintf(
+        ' %d componentId(s) in content are code-defined custom components, not config: %s.',
+        count($codeDefined),
+        $this->abbreviateList($codeDefined),
+      );
+    }
     if ($undefined !== []) {
       $summary .= sprintf(
-        ' %d componentId(s) appear in content with no component config: %s.',
+        ' %d componentId(s) in content match neither config nor a code-defined component and are broken references: %s.',
         count($undefined),
-        implode(', ', array_slice($undefined, 0, 10)) . (count($undefined) > 10 ? ', ...' : ''),
+        $this->abbreviateList($undefined),
       );
     }
 
@@ -377,6 +402,37 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       rows: array_map(static fn ($id) => [$id], $orphans),
       summary: $summary,
     );
+  }
+
+  /**
+   * Lists component IDs that modules or themes define in code.
+   *
+   * Site Studio discovers these from MACHINE_NAME.custom_component.yml
+   * files in an extension's custom_components directory, so they never
+   * exist as cohesion_component config and carry no coh_usage rows.
+   * Content placing one is valid.
+   *
+   * @return list<string>
+   *   Code-defined component IDs, empty when discovery is unavailable.
+   */
+  private function codeDefinedComponentIds(): array {
+    if ($this->customComponents === NULL || !method_exists($this->customComponents, 'getComponents')) {
+      return [];
+    }
+    $components = $this->customComponents->getComponents();
+    return is_array($components) ? array_map(strval(...), array_keys($components)) : [];
+  }
+
+  /**
+   * Renders an ID list for a summary line, capped so it stays readable.
+   *
+   * @param list<string> $ids
+   *   The identifiers to render.
+   * @param int $limit
+   *   Maximum number of identifiers to name before eliding the rest.
+   */
+  private function abbreviateList(array $ids, int $limit = 10): string {
+    return implode(', ', array_slice($ids, 0, $limit)) . (count($ids) > $limit ? ', ...' : '');
   }
 
   /**

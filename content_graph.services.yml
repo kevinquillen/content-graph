@@ -31,6 +31,9 @@ services:
       - '@database'
       - '@entity_type.manager'
       - '@module_handler'
+      # Site Studio's code-defined component discovery. Resolves to NULL
+      # when cohesion_elements is absent, which is the normal case.
+      - '@?custom.components'
   Drupal\content_graph\Inventory\InventoryGeneratorInterface: '@content_graph.inventory_generator'
 
   content_graph.normalizer:
