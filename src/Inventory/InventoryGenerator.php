@@ -254,17 +254,9 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     $sections[] = $this->cohesionUsageSection('Custom style references', ['cohesion_custom_style']);
     $sections[] = $this->cohesionUsageSection('Template references', self::TEMPLATE_USAGE_TYPES);
 
-    if ($this->entityTypeManager->hasDefinition('cohesion_component')) {
-      $configured = array_keys($this->entityTypeManager->getStorage('cohesion_component')->loadMultiple());
-      $referenced = array_keys($componentCounts);
-      $orphans = array_diff($configured, $referenced);
-      sort($orphans);
-      $sections[] = new InventorySection(
-        title: 'Orphan components (configured but unused)',
-        headers: ['componentId'],
-        rows: array_map(static fn ($id) => [$id], $orphans),
-        summary: sprintf('%d configured, %d referenced, %d orphans.', count($configured), count($referenced), count($orphans)),
-      );
+    $orphanSection = $this->orphanComponentSection($componentCounts);
+    if ($orphanSection !== NULL) {
+      $sections[] = $orphanSection;
     }
     return $sections;
   }
@@ -326,6 +318,96 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       );
     }
     return $sections;
+  }
+
+  /**
+   * Builds the orphan component section.
+   *
+   * Content placements alone are not usage. A component can be
+   * referenced from a master template, a menu template, a helper or
+   * another component, none of which live in a cohesion_layout blob,
+   * so diffing against content reported site chrome (global header,
+   * footer, skip link) as unused. The Site Studio usage index covers
+   * every reference kind, so it decides orphan status when present.
+   *
+   * @param array<string, int> $contentCounts
+   *   Component placement counts harvested from content json_values.
+   *
+   * @return \Drupal\content_graph\Inventory\InventorySection|null
+   *   The section, or NULL when components are not registered.
+   */
+  private function orphanComponentSection(array $contentCounts): ?InventorySection {
+    if (!$this->entityTypeManager->hasDefinition('cohesion_component')) {
+      return NULL;
+    }
+    $components = $this->entityTypeManager->getStorage('cohesion_component')->loadMultiple();
+    $configured = array_map(strval(...), array_keys($components));
+    $inContent = array_map(strval(...), array_keys($contentCounts));
+
+    $referenced = $this->componentUsageFromIndex($components);
+    $orphans = array_values(array_diff($configured, $referenced ?? $inContent));
+    sort($orphans);
+
+    $summary = sprintf(
+      '%d configured, %d referenced, %d never referenced.',
+      count($configured),
+      count($configured) - count($orphans),
+      count($orphans),
+    );
+    $summary .= $referenced === NULL
+      ? ' Measured from content only: the Site Studio usage index is unavailable, so components used solely in templates or helpers are listed here incorrectly.'
+      : ' Measured from the Site Studio usage index, so template, helper and component-to-component references count as usage.';
+
+    // A componentId placed in content with no matching component config
+    // is a broken reference, not an orphan. Reporting it keeps the
+    // configured and referenced totals above from appearing to disagree.
+    $undefined = array_values(array_diff($inContent, $configured));
+    sort($undefined);
+    if ($undefined !== []) {
+      $summary .= sprintf(
+        ' %d componentId(s) appear in content with no component config: %s.',
+        count($undefined),
+        implode(', ', array_slice($undefined, 0, 10)) . (count($undefined) > 10 ? ', ...' : ''),
+      );
+    }
+
+    return new InventorySection(
+      title: 'Orphan components (configured but unused)',
+      headers: ['componentId'],
+      rows: array_map(static fn ($id) => [$id], $orphans),
+      summary: $summary,
+    );
+  }
+
+  /**
+   * Resolves referenced component IDs from the Site Studio usage index.
+   *
+   * @param array<string, \Drupal\Core\Entity\EntityInterface> $components
+   *   Configured components keyed by component ID.
+   *
+   * @return list<string>|null
+   *   Referenced component IDs, or NULL when the index is unavailable.
+   */
+  private function componentUsageFromIndex(array $components): ?array {
+    if (!$this->database->schema()->tableExists('coh_usage')) {
+      return NULL;
+    }
+    $idByUuid = [];
+    foreach ($components as $id => $entity) {
+      $idByUuid[(string) $entity->uuid()] = (string) $id;
+    }
+    $referenced = [];
+    $rows = $this->database->select('coh_usage', 'u')
+      ->fields('u', ['requires_uuid'])
+      ->condition('requires_type', 'cohesion_component')
+      ->execute();
+    foreach ($rows as $row) {
+      $id = $idByUuid[(string) $row->requires_uuid] ?? NULL;
+      if ($id !== NULL) {
+        $referenced[$id] = TRUE;
+      }
+    }
+    return array_keys($referenced);
   }
 
   /**
