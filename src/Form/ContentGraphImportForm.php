@@ -15,6 +15,7 @@ use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Core\Session\AccountInterface;
+use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drupal\file\Entity\File;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -54,6 +55,7 @@ final class ContentGraphImportForm extends FormBase {
     protected FileSystemInterface $fileSystem,
     protected AccountInterface $currentUser,
     protected LoggerChannelInterface $logger,
+    protected StreamWrapperManagerInterface $streamWrapperManager,
   ) {
   }
 
@@ -68,6 +70,7 @@ final class ContentGraphImportForm extends FormBase {
       $container->get('file_system'),
       $container->get('current_user'),
       $container->get('logger.channel.content_graph'),
+      $container->get('stream_wrapper_manager'),
     );
   }
 
@@ -100,7 +103,15 @@ final class ContentGraphImportForm extends FormBase {
       $form_state->set('upload_subdir', bin2hex(random_bytes(12)));
     }
     $uploadLocation = self::UPLOAD_BASE_URI . '/' . $form_state->get('upload_subdir');
-    $this->ensureUploadDirectory($uploadLocation);
+    if (!$this->ensureUploadDirectory($uploadLocation)) {
+      // Rendering the upload widget against a location that cannot hold
+      // the file only produces a second, more confusing failure once
+      // the operator picks a zip. The error above says what to fix.
+      $form['unavailable'] = [
+        '#markup' => '<p>' . $this->t('Package import is unavailable until private file storage is configured.') . '</p>',
+      ];
+      return $form;
+    }
 
     $form['package'] = [
       '#type' => 'managed_file',
@@ -217,22 +228,43 @@ final class ContentGraphImportForm extends FormBase {
   /**
    * Creates the upload directory under private:// if missing.
    *
-   * Refuses (hard) when private:// is unconfigured — same posture as
+   * Refuses (hard) when private:// is unconfigured, same posture as
    * the staging dispatcher (ADR 0003 §5). Falling back to temporary://
    * would risk web-reachable uploads on a misconfigured docroot.
    * Operators must set $settings['file_private_path'] before the
    * import form is usable; setup-time inconvenience beats irreversible
    * exposure of arbitrary package contents.
+   *
+   * The scheme is checked before the directory is prepared. Core only
+   * registers stream_wrapper.private when file_private_path is set at
+   * container build time (CoreServiceProvider::register()), so a site
+   * that sets it without rebuilding the container still has no private
+   * wrapper. Handing such a URI to prepareDirectory() reaches is_dir()
+   * with an unregistered scheme, and PHP's "Unable to find the wrapper"
+   * warning buries the actionable message below it.
+   *
+   * @return bool
+   *   TRUE when the directory is ready to receive uploads.
    */
-  private function ensureUploadDirectory(string $uri): void {
+  private function ensureUploadDirectory(string $uri): bool {
+    if (!$this->streamWrapperManager->isValidScheme('private')) {
+      $this->messenger()->addError($this->t(
+        "private:// is not available on this site, so import uploads cannot be staged securely. Set <code>@setting</code> in settings.php, then rebuild the cache so the container registers the wrapper.",
+        ['@setting' => '$settings[\'file_private_path\']'],
+      ));
+      return FALSE;
+    }
     if (!$this->fileSystem->prepareDirectory(
       $uri,
       FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS,
     )) {
       $this->messenger()->addError($this->t(
-        "private:// is not configured on this site, so import uploads cannot be staged securely. Set <code>\$settings['file_private_path']</code> in settings.php and clear cache.",
+        'The import upload directory @uri could not be created or is not writable.',
+        ['@uri' => $uri],
       ));
+      return FALSE;
     }
+    return TRUE;
   }
 
   /**
