@@ -78,11 +78,20 @@ final readonly class RichTextEmbedWalker implements RichTextEmbedWalkerInterface
   /**
    * Extracts a named attribute from an attribute block string.
    *
-   * Handles double-quoted, single-quoted, and (rarely) unquoted
-   * values. Drupal core filters emit double-quoted; tolerant of
-   * variants for robustness against editor-pasted markup.
+   * Handles JSON-escaped, double-quoted, single-quoted, and (rarely)
+   * unquoted values. Drupal core filters emit double-quoted; tolerant
+   * of variants for robustness against editor-pasted markup.
+   *
+   * The escaped branch has to come first. When markup is embedded in a
+   * JSON string the attribute reads `data-entity-type=\"media\"`, and
+   * the character after `=` is a backslash rather than a quote, so both
+   * quoted branches decline and the unquoted fallback swallows the
+   * whole `\"media\"` run to the next space. That is how entity types
+   * carrying literal backslashes and quotes reached the edge table,
+   * where they matched no real entity type and made every embed inside
+   * a Site Studio json_values blob unresolvable.
    */
-  private const ATTR_PATTERN_PREFIX = '/\b%s\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i';
+  private const ATTR_PATTERN_PREFIX = '/\b%s\s*=\s*(?:\\\\"([^"\\\\]*)\\\\"|"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i';
 
   /**
    * {@inheritdoc}
@@ -112,6 +121,17 @@ final readonly class RichTextEmbedWalker implements RichTextEmbedWalkerInterface
       }
       $entityType = strtolower($entityType);
       $uuid = strtolower($uuid);
+      // Anything still carrying a quote or backslash was not parsed
+      // cleanly, and an entity type that no storage will ever match is
+      // worse than no edge at all: it survives into the projection and
+      // then reports as a missing dependency at package time. Drop it
+      // rather than propagate it.
+      if (
+        strpbrk($entityType, "\"'\\ ") !== FALSE
+        || strpbrk($uuid, "\"'\\ ") !== FALSE
+      ) {
+        continue;
+      }
       $key = $entityType . ':' . $uuid;
       if (isset($seen[$key])) {
         continue;
@@ -137,11 +157,11 @@ final readonly class RichTextEmbedWalker implements RichTextEmbedWalkerInterface
     if (preg_match($pattern, $attrs, $m) !== 1) {
       return NULL;
     }
-    // Quoted variants populate $m[1] or $m[2]; unquoted populates $m[3].
-    // PCRE sets non-matching alternation groups to empty string (NOT
-    // unset), so `??` doesn't fall through cleanly — we have to walk
-    // candidates and pick the first non-empty one.
-    foreach ([$m[1] ?? '', $m[2] ?? '', $m[3] ?? ''] as $candidate) {
+    // Escaped populates $m[1], quoted variants $m[2] or $m[3], and
+    // unquoted $m[4]. PCRE sets non-matching alternation groups to
+    // empty string (NOT unset), so `??` doesn't fall through cleanly:
+    // walk the candidates and pick the first non-empty one.
+    foreach ([$m[1] ?? '', $m[2] ?? '', $m[3] ?? '', $m[4] ?? ''] as $candidate) {
       if ($candidate !== '') {
         return $candidate;
       }
