@@ -42,6 +42,16 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     'canvas' => ['label' => 'Drupal Canvas', 'module' => 'canvas'],
   ];
 
+  /**
+   * Site Studio template types, matched against coh_usage.requires_type.
+   */
+  private const TEMPLATE_USAGE_TYPES = [
+    'cohesion_content_templates',
+    'cohesion_master_templates',
+    'cohesion_menu_templates',
+    'cohesion_view_templates',
+  ];
+
   public function __construct(
     private Connection $database,
     private EntityTypeManagerInterface $entityTypeManager,
@@ -216,8 +226,6 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       : 0;
 
     $componentCounts = [];
-    $styleCounts = [];
-    $templateCounts = [];
     // Both entity types carry a json_values blob in Site Studio, and the
     // preflight counts references across both. Keeping the same coverage
     // here stops the orphan diff below from reporting a component as
@@ -236,14 +244,6 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
         foreach ($cm[1] as $id) {
           $componentCounts[$id] = ($componentCounts[$id] ?? 0) + 1;
         }
-        preg_match_all('/"styleId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $json, $sm);
-        foreach ($sm[1] as $id) {
-          $styleCounts[$id] = ($styleCounts[$id] ?? 0) + 1;
-        }
-        preg_match_all('/"templateId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $json, $tm);
-        foreach ($tm[1] as $id) {
-          $templateCounts[$id] = ($templateCounts[$id] ?? 0) + 1;
-        }
       }
     }
     $sections[] = $this->frequencySection(
@@ -251,8 +251,8 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       counts: $componentCounts,
       summary: sprintf('%d cohesion_layout + %d component_content entities indexed. %d distinct components used.', $layoutCount, $ccCount, count($componentCounts)),
     );
-    $sections[] = $this->frequencySection('Custom style references', $styleCounts);
-    $sections[] = $this->frequencySection('Template references', $templateCounts);
+    $sections[] = $this->cohesionUsageSection('Custom style references', ['cohesion_custom_style']);
+    $sections[] = $this->cohesionUsageSection('Template references', self::TEMPLATE_USAGE_TYPES);
 
     if ($this->entityTypeManager->hasDefinition('cohesion_component')) {
       $configured = array_keys($this->entityTypeManager->getStorage('cohesion_component')->loadMultiple());
@@ -326,6 +326,121 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       );
     }
     return $sections;
+  }
+
+  /**
+   * Counts Site Studio usages recorded against the given target types.
+   *
+   * Custom style and template usage is deliberately NOT read from the
+   * graph projection: neither identifier appears anywhere in a layout's
+   * json_values blob, so no amount of sweeping the canvas JSON can
+   * recover it. Site Studio records these in its own dependency index,
+   * coh_usage, keyed by UUID on both sides, and that table is the only
+   * source of truth for them.
+   *
+   * @param string $title
+   *   The section title.
+   * @param list<string> $types
+   *   Values matched against both coh_usage.requires_type and the
+   *   config entity type IDs loaded to resolve UUIDs to labels.
+   */
+  private function cohesionUsageSection(string $title, array $types): InventorySection {
+    if (!$this->database->schema()->tableExists('coh_usage')) {
+      return new InventorySection(
+        title: $title,
+        headers: ['Status'],
+        rows: [['Site Studio usage index (coh_usage) is not present on this site.']],
+      );
+    }
+
+    $counts = [];
+    $rows = $this->database->select('coh_usage', 'u')
+      ->fields('u', ['requires_uuid'])
+      ->condition('requires_type', $types, 'IN')
+      ->execute();
+    foreach ($rows as $row) {
+      $uuid = (string) $row->requires_uuid;
+      if ($uuid !== '') {
+        $counts[$uuid] = ($counts[$uuid] ?? 0) + 1;
+      }
+    }
+
+    $entries = $this->configEntriesByUuid($types);
+    $named = [];
+    $unresolved = 0;
+    $referencedByType = [];
+    foreach ($counts as $uuid => $count) {
+      $entry = $entries[$uuid] ?? NULL;
+      if ($entry === NULL) {
+        // A usage row outliving its config entity means the index is
+        // stale. Surface it rather than dropping the count, otherwise
+        // the totals silently disagree with the rows shown.
+        $unresolved++;
+        $named[sprintf('(missing config: %s)', $uuid)] = $count;
+        continue;
+      }
+      $named[$entry['label']] = ($named[$entry['label']] ?? 0) + $count;
+      $referencedByType[$entry['type']] = ($referencedByType[$entry['type']] ?? 0) + 1;
+    }
+
+    $configuredByType = [];
+    foreach ($entries as $entry) {
+      $configuredByType[$entry['type']] = ($configuredByType[$entry['type']] ?? 0) + 1;
+    }
+
+    // Report per type rather than one pooled total. Pooling made the
+    // template section read "333 configured, 11 referenced", which
+    // implies 322 dead templates when the bulk of them are content
+    // templates that are never referenced by design.
+    $parts = [];
+    foreach ($configuredByType as $entityTypeId => $configured) {
+      $parts[] = sprintf('%s %d/%d', $entityTypeId, $referencedByType[$entityTypeId] ?? 0, $configured);
+    }
+    $summary = 'Referenced/configured: ' . implode(', ', $parts) . '.';
+    if (isset($configuredByType['cohesion_content_templates'])) {
+      $summary .= ' Content templates bind to an entity view display instead of being referenced, so a zero there is expected and does not mean unused.';
+    }
+    if ($unresolved > 0) {
+      $summary .= sprintf(' %d usage row target(s) no longer resolve to config.', $unresolved);
+    }
+    return $this->frequencySection($title, $named, $summary);
+  }
+
+  /**
+   * Maps config entity UUIDs to a display identifier and their type.
+   *
+   * The usage index stores UUIDs, but Site Studio machine names for
+   * custom styles are opaque hashes, so the label carries the meaning.
+   * The type comes back alongside it so callers spanning several
+   * config entity types can report each one separately.
+   *
+   * @param list<string> $entityTypeIds
+   *   The config entity type IDs to load.
+   *
+   * @return array<string, array{type: string, label: string}>
+   *   Type and display identifier, keyed by entity UUID.
+   */
+  private function configEntriesByUuid(array $entityTypeIds): array {
+    $entries = [];
+    foreach ($entityTypeIds as $entityTypeId) {
+      if (!$this->entityTypeManager->hasDefinition($entityTypeId)) {
+        continue;
+      }
+      foreach ($this->entityTypeManager->getStorage($entityTypeId)->loadMultiple() as $id => $entity) {
+        $uuid = (string) $entity->uuid();
+        if ($uuid === '') {
+          continue;
+        }
+        $label = (string) $entity->label();
+        $entries[$uuid] = [
+          'type' => $entityTypeId,
+          'label' => ($label !== '' && $label !== (string) $id)
+            ? sprintf('%s (%s)', $label, $id)
+            : (string) $id,
+        ];
+      }
+    }
+    return $entries;
   }
 
   /**
