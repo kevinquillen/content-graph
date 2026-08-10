@@ -206,6 +206,34 @@ building:
   asking the editor — and on this project they are most of the content
   anyone would want this for.
 
+### Assets are not covered, and that has to be said plainly
+
+A pull brings down structure, not bytes. The preview is built from a
+package and so covers the whole closure — the node, its paragraphs, the
+media entity, the file entity — and pulling over that channel would bring
+every one of their field values. Which is the point: hand-copying a
+paragraph tree is impossible, pulling one is just more rows in the same
+response.
+
+But the response is JSON, and there is no path in it for binary. A pulled
+file entity would arrive holding a `uri` the local site has no bytes for.
+That fails as a **broken** image rather than a missing one, which is worse,
+because it looks like the pull worked.
+
+This is not a gap to close here. ADR 0001 already decided that asset bytes
+are an operator concern synced out of band — rsync, S3, platform tooling —
+and for a dev-to-local pull the conventional answer is `stage_file_proxy`,
+which fetches a missing file from the remote on first request. Not
+currently installed on this project.
+
+Recorded because the failure is silent-looking and would be reported as a
+bug in the pull feature rather than as a missing dependency. Whatever ships
+should say so at the point of pulling, not leave it to be discovered.
+
+Note that `/content-graph/assets/probe` exists but points the other way: it
+asks a destination whether it already holds an asset, before a push. There
+is nothing that serves bytes.
+
 ### Prerequisite
 
 The diff currently computes only for `PlanItemStatus::Conflict`. A check is
