@@ -6,8 +6,6 @@ namespace Drupal\content_graph\Form;
 
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
-use Symfony\Component\HttpFoundation\RedirectResponse;
-use Symfony\Component\HttpFoundation\Response;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -174,22 +172,30 @@ final class ContentGraphPromoteForm extends FormBase {
 
   /**
    * Build action: writes a temp zip and streams it as a download.
+   *
+   * The response is handed to the form state rather than returned.
+   * FormSubmitter::doSubmitForm() discards whatever a #submit callback
+   * returns and reads the response off the form state instead, so
+   * returning it here built the package, dropped the response on the
+   * floor, and let the form fall through to its default redirect. The
+   * page appeared to reload with nothing to show for it.
    */
-  public function submitBuild(array &$form, FormStateInterface $form_state): Response {
+  public function submitBuild(array &$form, FormStateInterface $form_state): void {
     try {
       [$roots, $entityTypes] = $this->resolveSelection($form_state);
     }
     catch (\InvalidArgumentException $e) {
       $this->messenger()->addError($e->getMessage());
       $form_state->setRebuild(TRUE);
-      return new RedirectResponse('/admin/content/content-graph/promote');
+      return;
     }
 
     $tempPath = $this->fileSystem->tempnam('temporary://', 'cg-package-');
-    $tempReal = $this->fileSystem->realpath($tempPath);
+    $tempReal = $tempPath === FALSE ? FALSE : $this->fileSystem->realpath($tempPath);
     if ($tempReal === FALSE) {
       $this->messenger()->addError($this->t('Failed to allocate temp file for the package.'));
-      return new RedirectResponse('/admin/content/content-graph/promote');
+      $form_state->setRebuild(TRUE);
+      return;
     }
 
     $opts = ['include_private' => (bool) $form_state->getValue('include_private')];
@@ -215,7 +221,7 @@ final class ContentGraphPromoteForm extends FormBase {
     $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, $filename);
     $response->headers->set('Content-Type', 'application/zip');
     $response->deleteFileAfterSend(TRUE);
-    return $response;
+    $form_state->setResponse($response);
   }
 
   /**
