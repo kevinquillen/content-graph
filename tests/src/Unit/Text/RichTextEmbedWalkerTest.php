@@ -110,6 +110,46 @@ final class RichTextEmbedWalkerTest extends TestCase {
   }
 
   /**
+   * Markup embedded in a JSON string yields clean identifiers.
+   *
+   * Site Studio stores its canvas in a json_values blob, so any rich
+   * text inside it arrives with the attribute quotes escaped. The
+   * unquoted fallback used to swallow the whole `\"media\"` run,
+   * writing an entity type no storage could match and leaving every
+   * embed inside a layout unresolvable at package time.
+   */
+  public function testJsonEscapedAttributesYieldUnescapedValues(): void {
+    $html = '<drupal-media data-entity-type=\"media\" data-entity-uuid=\"a9086ace-7b2f-46f3-8bd9-2d41fa9fd643\"></drupal-media>';
+    $result = $this->walker->extractEmbeds($html);
+    $this->assertCount(1, $result);
+    $this->assertSame('media', $result[0]['entity_type']);
+    $this->assertSame('a9086ace-7b2f-46f3-8bd9-2d41fa9fd643', $result[0]['uuid']);
+  }
+
+  /**
+   * A JSON-escaped embed with an empty entity type is dropped.
+   *
+   * These existed in the wild: two edge rows whose entity type was an
+   * escaped empty string.
+   */
+  public function testJsonEscapedEmptyEntityTypeIsSkipped(): void {
+    $html = '<drupal-entity data-entity-type=\"\" data-entity-uuid=\"aaaa1111-1111-2222-3333-444444444444\"></drupal-entity>';
+    $this->assertSame([], $this->walker->extractEmbeds($html));
+  }
+
+  /**
+   * An identifier that survives parsing dirty is dropped, not emitted.
+   *
+   * Defence in depth behind the escaped-quote branch: a bad edge is
+   * worse than a missing one, because it reaches the projection and
+   * only surfaces later as a phantom missing dependency.
+   */
+  public function testMalformedIdentifiersAreNotEmitted(): void {
+    $html = '<drupal-media data-entity-type=me"dia data-entity-uuid=aaaa1111-1111-2222-3333-444444444444></drupal-media>';
+    $this->assertSame([], $this->walker->extractEmbeds($html));
+  }
+
+  /**
    * Multiple embeds in one text all surface.
    */
   public function testExtractsMultipleEmbedsFromOneText(): void {
