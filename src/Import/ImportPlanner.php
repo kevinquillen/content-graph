@@ -160,9 +160,10 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
           status: PlanItemStatus::IdCollision,
           packagedHash: $packagedHash,
           reason: sprintf(
-            'ID %s is already used on the target by a different %s (uuid %s). Applying would fail on insert.',
+            'ID %s is already used on this site by a different %s%s (uuid %s). Applying would fail on insert.',
             $collision['id'],
             $entityType,
+            $collision['target_label'] !== NULL ? sprintf(', "%s"', $collision['target_label']) : '',
             $collision['target_uuid'],
           ),
           detail: $collision,
@@ -343,7 +344,16 @@ final readonly class ImportPlanner implements ImportPlannerInterface {
     if ((string) $existing->uuid() === $uuid) {
       return NULL;
     }
-    return ['id' => (string) $id, 'target_uuid' => (string) $existing->uuid()];
+    // The label, not just the uuid. Resolving which entity is squatting
+    // an ID is the whole job of clearing this block, and a bare uuid
+    // means the operator's next step is a database query.
+    $label = trim((string) $existing->label());
+    return [
+      'id' => (string) $id,
+      'target_uuid' => (string) $existing->uuid(),
+      'target_label' => $label !== '' ? $label : NULL,
+      'target_bundle' => $existing instanceof ContentEntityInterface ? $existing->bundle() : NULL,
+    ];
   }
 
   /**
