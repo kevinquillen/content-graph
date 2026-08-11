@@ -20,22 +20,26 @@ use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 /**
  * Admin form for building promotion packages without Drush.
  *
- * Mirrors the cgxp / cgpp Drush surface in three modes:
+ * One job: choose some content by name and package it, plus everything
+ * it references.
  *
- *   - Pick roots: comma-separated entity_type:uuid pairs (advanced
- *     operators with the IDs in hand).
- *   - Whole graph: every indexed entity.
- *   - By entity type: a subset of entity types, all entities of each.
+ * It used to offer three selection modes, adding "all entities of these
+ * types" and "every indexed entity". Both are gone. They read as peers
+ * of picking a few items while differing by four orders of magnitude
+ * (65k entities on a mid-sized site), and every mode ran through the
+ * same synchronous form POST, so the two large ones were guaranteed to
+ * exhaust the execution limit. An option that cannot complete is worse
+ * than an absent one. `drush cgxp --all` and `--entity-types` still do
+ * it, with `--chunk-size` for splitting, which is where an export that
+ * size belongs.
  *
  * Preview shows the manifest counts, requires block, and warnings
  * without writing a zip. Build & download streams the package as a
  * BinaryFileResponse and deletes the temp file after the response
  * sends.
  *
- * Heavy exports should still go through Drush (cgxp --chunk-size=...)
- * because the form path runs in one HTTP request and is bounded by
- * the PHP execution time limit. The UI is convenient for moderate
- * closures, not bulk migrations.
+ * For packaging content already listed in a view, the bulk action in
+ * content_graph_bulk is the better route: it assembles under batch.
  */
 final class ContentGraphPromoteForm extends FormBase {
 
@@ -72,25 +76,10 @@ final class ContentGraphPromoteForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
-    $form['mode'] = [
-      '#type' => 'radios',
-      '#title' => $this->t('Selection mode'),
-      '#options' => [
-        'roots' => $this->t('Pick roots (one or more entity_type:uuid pairs)'),
-        'types' => $this->t('All entities of selected types'),
-        'all' => $this->t('Every indexed entity (whole graph)'),
-      ],
-      '#default_value' => 'roots',
-      '#required' => TRUE,
-    ];
-
     $form['picker'] = [
       '#type' => 'fieldset',
       '#title' => $this->t('Choose content'),
       '#attributes' => ['id' => 'content-graph-picker'],
-      '#states' => [
-        'visible' => [':input[name="mode"]' => ['value' => 'roots']],
-      ],
       '#tree' => TRUE,
     ];
     $form['picker']['entity_type'] = [
@@ -119,7 +108,10 @@ final class ContentGraphPromoteForm extends FormBase {
       '#type' => 'submit',
       '#value' => $this->t('Add to list'),
       '#submit' => ['::submitAddRoot'],
-      '#limit_validation_errors' => [['picker'], ['selected_roots']],
+      // Both sections are needed: 'picker' carries what was chosen, and
+      // 'roots' carries what is already in the list, which this appends
+      // to rather than replaces.
+      '#limit_validation_errors' => [['picker'], ['roots']],
       '#ajax' => [
         'callback' => '::refreshPicker',
         'wrapper' => 'content-graph-roots',
@@ -129,9 +121,6 @@ final class ContentGraphPromoteForm extends FormBase {
     $form['roots_wrapper'] = [
       '#type' => 'container',
       '#attributes' => ['id' => 'content-graph-roots'],
-      '#states' => [
-        'visible' => [':input[name="mode"]' => ['value' => 'roots']],
-      ],
     ];
     $form['roots_wrapper']['selected'] = $this->renderSelectedRoots($form_state);
 
@@ -141,15 +130,6 @@ final class ContentGraphPromoteForm extends FormBase {
       '#description' => $this->t('Comma- or newline-separated <code>entity_type:uuid</code> pairs. Filled in by the picker above; edit directly if you already have the IDs.'),
       '#rows' => 4,
       '#default_value' => $this->rootsAsText($form_state),
-    ];
-
-    $form['entity_types'] = [
-      '#type' => 'checkboxes',
-      '#title' => $this->t('Entity types'),
-      '#options' => $this->indexableEntityTypeOptions(),
-      '#states' => [
-        'visible' => [':input[name="mode"]' => ['value' => 'types']],
-      ],
     ];
 
     $form['include_private'] = [
@@ -190,7 +170,7 @@ final class ContentGraphPromoteForm extends FormBase {
    */
   public function submitPreview(array &$form, FormStateInterface $form_state): void {
     try {
-      [$roots, $entityTypes] = $this->resolveSelection($form_state);
+      $roots = $this->resolveSelection($form_state);
     }
     catch (\InvalidArgumentException $e) {
       $this->messenger()->addError($e->getMessage());
@@ -198,21 +178,11 @@ final class ContentGraphPromoteForm extends FormBase {
       return;
     }
 
-    $opts = ['include_private' => (bool) $form_state->getValue('include_private')];
-    if ($entityTypes !== NULL || $form_state->getValue('mode') === 'all') {
-      $preview = $this->packageBuilder->previewBulk(
-        entityTypes: $entityTypes,
-        operatorUuid: $this->operatorUuid(),
-        options: $opts,
-      );
-    }
-    else {
-      $preview = $this->packageBuilder->preview(
-        roots: $roots,
-        operatorUuid: $this->operatorUuid(),
-        options: $opts,
-      );
-    }
+    $preview = $this->packageBuilder->preview(
+      roots: $roots,
+      operatorUuid: $this->operatorUuid(),
+      options: ['include_private' => (bool) $form_state->getValue('include_private')],
+    );
 
     $form_state->set('preview', $preview);
     $form_state->setRebuild(TRUE);
@@ -230,7 +200,7 @@ final class ContentGraphPromoteForm extends FormBase {
    */
   public function submitBuild(array &$form, FormStateInterface $form_state): void {
     try {
-      [$roots, $entityTypes] = $this->resolveSelection($form_state);
+      $roots = $this->resolveSelection($form_state);
     }
     catch (\InvalidArgumentException $e) {
       $this->messenger()->addError($e->getMessage());
@@ -246,23 +216,12 @@ final class ContentGraphPromoteForm extends FormBase {
       return;
     }
 
-    $opts = ['include_private' => (bool) $form_state->getValue('include_private')];
-    if ($entityTypes !== NULL || $form_state->getValue('mode') === 'all') {
-      $report = $this->packageBuilder->buildBulk(
-        outputPath: $tempReal,
-        entityTypes: $entityTypes,
-        operatorUuid: $this->operatorUuid(),
-        options: $opts,
-      );
-    }
-    else {
-      $report = $this->packageBuilder->build(
-        roots: $roots,
-        outputPath: $tempReal,
-        operatorUuid: $this->operatorUuid(),
-        options: $opts,
-      );
-    }
+    $report = $this->packageBuilder->build(
+      roots: $roots,
+      outputPath: $tempReal,
+      operatorUuid: $this->operatorUuid(),
+      options: ['include_private' => (bool) $form_state->getValue('include_private')],
+    );
 
     $filename = sprintf('content-graph-%s.zip', substr($report['package_uuid'], 0, 8));
     $response = new BinaryFileResponse($tempReal);
@@ -521,51 +480,22 @@ final class ContentGraphPromoteForm extends FormBase {
   /**
    * Resolves the form's selection into [roots, ?entityTypes].
    *
-   * @return array{0: list<array{entity_type: string, uuid: string}>, 1: list<string>|null}
-   *   A tuple of the selected root descriptors and the selected entity type
-   *   list, with NULL for the list when roots mode is used.
+   * @return list<array{entity_type: string, uuid: string}>
+   *   The chosen root descriptors.
    */
   private function resolveSelection(FormStateInterface $form_state): array {
-    $mode = (string) $form_state->getValue('mode');
-    if ($mode === 'roots') {
-      $roots = [];
-      foreach ($this->parseRootTokens((string) $form_state->getValue('roots')) as $token) {
-        $parts = explode(':', $token, 2);
-        if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
-          throw new \InvalidArgumentException(sprintf('Invalid root selector "%s"; expected entity_type:uuid.', $token));
-        }
-        $roots[] = ['entity_type' => $parts[0], 'uuid' => $parts[1]];
+    $roots = [];
+    foreach ($this->parseRootTokens((string) $form_state->getValue('roots')) as $token) {
+      $parts = explode(':', $token, 2);
+      if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
+        throw new \InvalidArgumentException(sprintf('Invalid root selector "%s"; expected entity_type:uuid.', $token));
       }
-      if ($roots === []) {
-        throw new \InvalidArgumentException('At least one root selector is required.');
-      }
-      return [$roots, NULL];
+      $roots[] = ['entity_type' => $parts[0], 'uuid' => $parts[1]];
     }
-    if ($mode === 'types') {
-      $selected = array_values(array_filter((array) $form_state->getValue('entity_types')));
-      if ($selected === []) {
-        throw new \InvalidArgumentException('Pick at least one entity type.');
-      }
-      return [[], $selected];
+    if ($roots === []) {
+      throw new \InvalidArgumentException('Choose at least one piece of content.');
     }
-    return [[], NULL];
-  }
-
-  /**
-   * Builds the entity type checkbox options for content entity types.
-   *
-   * @return array<string, string>
-   *   Option labels keyed by entity type ID.
-   */
-  private function indexableEntityTypeOptions(): array {
-    $out = [];
-    foreach ($this->entityTypeManager->getDefinitions() as $id => $definition) {
-      if ($definition->entityClassImplements(ContentEntityInterface::class)) {
-        $out[$id] = $definition->getLabel() . ' (' . $id . ')';
-      }
-    }
-    asort($out);
-    return $out;
+    return $roots;
   }
 
   /**
