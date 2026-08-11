@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Form;
 
+use Drupal\Component\Utility\NestedArray;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
@@ -91,32 +92,27 @@ final class ContentGraphPromoteForm extends FormBase {
    * {@inheritdoc}
    */
   public function buildForm(array $form, FormStateInterface $form_state): array {
+    $options = $this->graphedEntityTypeOptions();
+
+    if ($options === []) {
+      $form['none'] = [
+        '#markup' => '<p>' . $this->t('No entity types are available to package. Every type is either excluded from the graph or cannot be searched by name.') . '</p>',
+      ];
+
+      return $form;
+    }
+
     $form['picker'] = [
       '#type' => 'fieldset',
       '#title' => $this->t('Choose content'),
-      '#attributes' => ['id' => 'content-graph-picker'],
       '#tree' => TRUE,
     ];
-    $form['picker']['entity_type'] = [
-      '#type' => 'select',
-      '#title' => $this->t('Type'),
-      '#options' => $this->autocompletableEntityTypeOptions(),
-      '#default_value' => $this->selectedPickerType($form_state),
-      // Changing the type has to rebuild the autocomplete beside it,
-      // since #target_type is fixed at build time.
-      '#ajax' => [
-        'callback' => '::refreshPickerControls',
-        'wrapper' => 'content-graph-picker',
-      ],
-    ];
-    // entity_autocomplete binds to one target type, so the select above
-    // drives it. Rebuilt on every AJAX round trip so #target_type
-    // follows whatever the operator picked.
-    $selectedType = $this->selectedPickerType($form_state);
-    // One autocomplete per row with an Add button, the multi-value
-    // widget editors already know. The row count lives in form storage
-    // because it has to survive the AJAX rebuild that grows it.
-    $rowCount = $this->rowCount($form_state, $selectedType);
+
+    // One row per root, each carrying its own type. Scoping the type to
+    // the row rather than the form lets one package mix nodes, media and
+    // terms, and means changing one row cannot invalidate the IDs
+    // already chosen in another.
+    $rowCount = $this->rowCountValue($form_state);
 
     $form['picker']['entities'] = [
       '#type' => 'container',
@@ -125,15 +121,31 @@ final class ContentGraphPromoteForm extends FormBase {
     ];
 
     for ($delta = 0; $delta < $rowCount; $delta++) {
+      $rowType = $this->rowType($form_state, $delta, $options);
+      $rowId = self::ROWS_WRAPPER_ID . '-' . $delta;
+
       $form['picker']['entities'][$delta] = [
-        '#type' => 'entity_autocomplete',
-        '#target_type' => $selectedType,
-        '#title' => $this->t('Content'),
-        // One visible label above the stack rather than one per row.
+        '#type' => 'container',
+        '#attributes' => ['id' => $rowId],
+      ];
+      $form['picker']['entities'][$delta]['entity_type'] = [
+        '#type' => 'select',
+        '#title' => $this->t('Type'),
         '#title_display' => $delta === 0 ? 'before' : 'invisible',
-        '#description' => $delta === $rowCount - 1
-          ? $this->t('Start typing a title, then pick from the list.')
-          : NULL,
+        '#options' => $options,
+        '#default_value' => $rowType,
+        // entity_autocomplete fixes #target_type at build time, so the
+        // row has to be rebuilt for the change to reach it.
+        '#ajax' => [
+          'callback' => '::refreshRow',
+          'wrapper' => $rowId,
+        ],
+      ];
+      $form['picker']['entities'][$delta]['entity'] = [
+        '#type' => 'entity_autocomplete',
+        '#target_type' => $rowType,
+        '#title' => $this->t('Content'),
+        '#title_display' => $delta === 0 ? 'before' : 'invisible',
       ];
     }
 
@@ -250,14 +262,18 @@ final class ContentGraphPromoteForm extends FormBase {
   }
 
   /**
-   * AJAX callback: re-renders the picker after a type change.
+   * AJAX callback: re-renders the row whose type just changed.
    */
-  public function refreshPickerControls(array &$form, FormStateInterface $form_state): array {
-    return $form['picker'];
+  public function refreshRow(array &$form, FormStateInterface $form_state): array {
+    $trigger = $form_state->getTriggeringElement();
+    // Drop the 'entity_type' leaf to land on the row container.
+    $parents = array_slice($trigger['#array_parents'], 0, -1);
+
+    return NestedArray::getValue($form, $parents);
   }
 
   /**
-   * AJAX callback: re-renders just the stack of autocomplete rows.
+   * AJAX callback: re-renders the whole stack after a row is added.
    */
   public function refreshRows(array &$form, FormStateInterface $form_state): array {
     return $form['picker']['entities'];
@@ -272,26 +288,38 @@ final class ContentGraphPromoteForm extends FormBase {
   }
 
   /**
-   * How many rows to render, resetting when the entity type changes.
+   * The entity type one row is bound to.
    *
-   * Rows hold IDs belonging to one entity type. Leaving them in place
-   * across a type change would submit IDs the new type's handler cannot
-   * validate, so the stack starts over instead.
+   * Recorded per row so a change can be detected: the autocomplete
+   * beside it still holds an ID belonging to the previous type, and
+   * leaving that in place submits an ID the new type's handler cannot
+   * resolve.
+   *
+   * @param \Drupal\Core\Form\FormStateInterface $form_state
+   *   The form state.
+   * @param int $delta
+   *   The row index.
+   * @param array<string, string> $options
+   *   The available entity type options.
    */
-  private function rowCount(FormStateInterface $form_state, string $selectedType): int {
-    $previousType = $form_state->get(self::ROW_TYPE_KEY);
+  private function rowType(FormStateInterface $form_state, int $delta, array $options): string {
+    $chosen = (string) ($form_state->getValue(['picker', 'entities', $delta, 'entity_type']) ?? '');
+    $type = $chosen !== '' && isset($options[$chosen])
+      ? $chosen
+      : (isset($options['node']) ? 'node' : (string) array_key_first($options));
 
-    if ($previousType !== NULL && $previousType !== $selectedType) {
-      $form_state->set(self::ROW_COUNT_KEY, 1);
+    $known = $form_state->get(self::ROW_TYPE_KEY) ?? [];
 
+    if (($known[$delta] ?? NULL) !== NULL && $known[$delta] !== $type) {
       $input = $form_state->getUserInput();
-      unset($input['picker']['entities']);
+      unset($input['picker']['entities'][$delta]['entity']);
       $form_state->setUserInput($input);
     }
 
-    $form_state->set(self::ROW_TYPE_KEY, $selectedType);
+    $known[$delta] = $type;
+    $form_state->set(self::ROW_TYPE_KEY, $known);
 
-    return $this->rowCountValue($form_state);
+    return $type;
   }
 
   /**
@@ -313,31 +341,44 @@ final class ContentGraphPromoteForm extends FormBase {
    *   The chosen root descriptors.
    */
   private function resolveSelection(FormStateInterface $form_state): array {
-    $entityType = $this->selectedPickerType($form_state);
-    $selected = $form_state->getValue(['picker', 'entities']);
-    $ids = [];
+    $rows = $form_state->getValue(['picker', 'entities']);
+    $idsByType = [];
 
-    // #tags yields a list of ['target_id' => id]; a single value can
-    // arrive bare depending on how the element was populated.
-    foreach (is_array($selected) ? $selected : [$selected] as $item) {
-      $id = is_array($item) ? ($item['target_id'] ?? NULL) : $item;
-
-      if ($id !== NULL && $id !== '') {
-        $ids[] = $id;
+    foreach (is_array($rows) ? $rows : [] as $row) {
+      if (!is_array($row)) {
+        continue;
       }
+
+      $entityType = (string) ($row['entity_type'] ?? '');
+      $id = $row['entity'] ?? NULL;
+      $id = is_array($id) ? ($id['target_id'] ?? NULL) : $id;
+
+      // An empty row is how an operator leaves a spare on the form, so
+      // it is skipped rather than treated as a mistake.
+      if ($entityType === '' || $id === NULL || $id === '') {
+        continue;
+      }
+
+      $idsByType[$entityType][] = $id;
     }
 
-    if ($ids === []) {
+    if ($idsByType === []) {
       throw new \InvalidArgumentException('Choose at least one piece of content.');
     }
 
     $roots = [];
 
-    foreach ($this->entityTypeManager->getStorage($entityType)->loadMultiple($ids) as $entity) {
-      $uuid = (string) $entity->uuid();
+    foreach ($idsByType as $entityType => $ids) {
+      if (!$this->entityTypeManager->hasDefinition($entityType)) {
+        continue;
+      }
 
-      if ($uuid !== '') {
-        $roots[] = ['entity_type' => $entityType, 'uuid' => $uuid];
+      foreach ($this->entityTypeManager->getStorage($entityType)->loadMultiple($ids) as $entity) {
+        $uuid = (string) $entity->uuid();
+
+        if ($uuid !== '') {
+          $roots[] = ['entity_type' => $entityType, 'uuid' => $uuid];
+        }
       }
     }
 
@@ -349,16 +390,24 @@ final class ContentGraphPromoteForm extends FormBase {
   }
 
   /**
-   * Entity types the autocomplete can meaningfully search.
+   * Entity types that are both graphed and searchable by name.
    *
-   * A type without a label key has nothing for the selection handler to
-   * match against, so offering it would give an autocomplete that never
-   * returns anything.
+   * Three filters, each for a different reason. Content entities only,
+   * because config ships via drush cim. A label key, because without one
+   * the autocomplete has nothing to match against and would never return
+   * a result. And not excluded from the graph: an excluded type is not
+   * indexed, so it has no projection row and cannot be a package root.
+   *
+   * Scope is read as exclusions because that is how it is stored, with
+   * an empty list meaning everything participates.
    *
    * @return array<string, string>
    *   Option labels keyed by entity type ID.
    */
-  private function autocompletableEntityTypeOptions(): array {
+  private function graphedEntityTypeOptions(): array {
+    $disabled = $this->config('content_graph.settings')->get('disabled_entity_types');
+    $disabled = is_array($disabled) ? array_flip($disabled) : [];
+
     $out = [];
 
     foreach ($this->entityTypeManager->getDefinitions() as $id => $definition) {
@@ -366,7 +415,11 @@ final class ContentGraphPromoteForm extends FormBase {
         continue;
       }
 
-      if (!$definition->hasKey('label')) {
+      if (!$definition->hasKey('label') || !$definition->hasKey('uuid')) {
+        continue;
+      }
+
+      if (isset($disabled[$id])) {
         continue;
       }
 
@@ -376,20 +429,6 @@ final class ContentGraphPromoteForm extends FormBase {
     asort($out);
 
     return $out;
-  }
-
-  /**
-   * The entity type the autocomplete is currently bound to.
-   */
-  private function selectedPickerType(FormStateInterface $form_state): string {
-    $options = $this->autocompletableEntityTypeOptions();
-    $picked = (string) ($form_state->getValue(['picker', 'entity_type']) ?? '');
-
-    if ($picked !== '' && isset($options[$picked])) {
-      return $picked;
-    }
-
-    return isset($options['node']) ? 'node' : (string) array_key_first($options);
   }
 
   /**
