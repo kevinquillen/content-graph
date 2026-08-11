@@ -83,10 +83,10 @@ final class SendToStagingAction extends ViewsBulkOperationsActionBase implements
   /**
    * {@inheritdoc}
    */
-  public function execute($entity = NULL): void {
-    if ($entity instanceof EntityInterface) {
-      $this->executeMultiple([$entity]);
-    }
+  public function execute($entity = NULL): string {
+    return $entity instanceof EntityInterface
+      ? current($this->executeMultiple([$entity])) ?: ''
+      : '';
   }
 
   /**
@@ -95,18 +95,26 @@ final class SendToStagingAction extends ViewsBulkOperationsActionBase implements
    * Stores the selection rather than acting on it. Core's BulkForm calls
    * this and then redirects to the confirm form, which is where the
    * dispatch happens.
+   *
+   * The signature follows VBO's base exactly, objects in and a result
+   * string per object out. Narrowing it to `: void` is a fatal
+   * incompatibility rather than a warning, and one that only appears
+   * once this module is enabled.
    */
-  public function executeMultiple(array $entities): void {
+  public function executeMultiple(array $objects): array {
     $roots = [];
-    foreach ($entities as $entity) {
+    $results = [];
+    foreach ($objects as $entity) {
       if ($entity instanceof EntityInterface && $entity->uuid() !== NULL) {
         $roots[] = [
           'entity_type' => $entity->getEntityTypeId(),
           'uuid' => (string) $entity->uuid(),
         ];
+        $results[] = (string) $this->t('Queued for dispatch');
       }
     }
     $this->selectionStore->set($roots);
+    return $results;
   }
 
   /**
