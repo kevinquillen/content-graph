@@ -19,14 +19,16 @@ services:
       - '@string_translation'
   Drupal\content_graph_staging\SendActionSynchronizer: '@content_graph_staging.send_actions'
 
+  # Its own collection, so a pending dispatch selection and a pending
+  # promote selection cannot be mistaken for each other.
   content_graph_staging.selection_store:
-    class: Drupal\content_graph_staging\SelectionStore
+    class: Drupal\content_graph\SelectionStore
     arguments:
       - '@tempstore.private'
       - '@current_user'
       - '@entity_type.manager'
       - '@content_graph.trash_bridge'
-  Drupal\content_graph_staging\SelectionStore: '@content_graph_staging.selection_store'
+      - 'content_graph_staging_selection'
 
   content_graph_staging.dispatcher:
     class: Drupal\content_graph_staging\Dispatch\StagingDispatcher

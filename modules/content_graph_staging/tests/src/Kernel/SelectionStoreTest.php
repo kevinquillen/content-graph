@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_staging\Kernel;
 
-use Drupal\content_graph_staging\SelectionStore;
+use Drupal\content_graph\SelectionStore;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
@@ -71,7 +71,7 @@ final class SelectionStoreTest extends KernelTestBase {
     $account->save();
     $this->container->get('current_user')->setAccount($account);
 
-    $this->store = $this->container->get(SelectionStore::class);
+    $this->store = $this->container->get('content_graph_staging.selection_store');
   }
 
   /**
@@ -276,7 +276,7 @@ final class SelectionStoreTest extends KernelTestBase {
 
     $this->assertSame(
       [['entity_type' => 'node', 'uuid' => $uuid]],
-      $this->container->get(SelectionStore::class)->get('content', 'page_1'),
+      $this->container->get('content_graph_staging.selection_store')->get('content', 'page_1'),
       'A deletion selected on a listing has to resolve, or it cannot be sent.',
     );
   }

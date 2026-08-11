@@ -8,7 +8,7 @@ use Drupal\content_graph\TrashAwareLoader;
 use Drupal\content_graph\TrashBridge;
 use Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface;
 use Drupal\content_graph_staging\Entity\StagingDestination;
-use Drupal\content_graph_staging\SelectionStore;
+use Drupal\content_graph\SelectionStore;
 use Drupal\content_graph_staging\StagingDestinationInterface;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
@@ -52,7 +52,7 @@ final class SendSelectionForm extends FormBase {
    */
   public static function create(ContainerInterface $container): static {
     return new static(
-      $container->get(SelectionStore::class),
+      $container->get('content_graph_staging.selection_store'),
       $container->get(StagingDispatcherInterface::class),
       $container->get('current_user'),
       $container->get(TrashAwareLoader::class),
