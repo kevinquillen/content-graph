@@ -6,8 +6,10 @@ namespace Drupal\content_graph\Form;
 
 use Drupal\content_graph\Import\ImportApplyReport;
 use Drupal\content_graph\Import\ImportPlan;
+use Drupal\content_graph\Import\ImportPlanItem;
 use Drupal\content_graph\Import\ImportApplierInterface;
 use Drupal\content_graph\Import\ImportPlannerInterface;
+use Drupal\content_graph\Import\PlanItemStatus;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\File\FileSystemInterface;
@@ -47,6 +49,14 @@ final class ContentGraphImportForm extends FormBase {
    * dispatcher's OUTBOUND_DIR_URI posture (ADR 0003 §5).
    */
   public const UPLOAD_BASE_URI = 'private://cg-import';
+
+  /**
+   * Cap on plan rows rendered before deferring to Drush.
+   *
+   * A whole-graph package plans thousands of creates, and a table that
+   * long is neither readable nor cheap to render.
+   */
+  private const MAX_PLAN_ROWS = 200;
 
   public function __construct(
     protected ImportPlannerInterface $planner,
@@ -446,7 +456,188 @@ final class ContentGraphImportForm extends FormBase {
         '#items' => array_map(static fn ($f) => htmlspecialchars((string) ($f['message'] ?? ''), ENT_QUOTES, 'UTF-8'), $plan->preflight['findings']),
       ];
     }
+    $build['items'] = $this->renderPlanItems($plan);
     return $build;
+  }
+
+  /**
+   * Renders the per-item detail behind the status counts.
+   *
+   * A count on its own cannot be acted on: "3 conflicts" does not say
+   * which content, nor what diverged, so the operator's next move is to
+   * leave the screen and run Drush. Every plan item already carries its
+   * entity type, bundle, UUID, reason and field-level diff, so the
+   * detail costs one render rather than any new planning work.
+   *
+   * Identical items are counted, not listed. They are the bulk of a
+   * typical plan and there is nothing to decide about them.
+   */
+  private function renderPlanItems(ImportPlan $plan): array {
+    $actionable = array_values(array_filter(
+      $plan->items,
+      static fn (ImportPlanItem $item): bool => $item->status !== PlanItemStatus::SkipIdentical,
+    ));
+    $identical = count($plan->items) - count($actionable);
+
+    if ($actionable === []) {
+      return [
+        '#markup' => '<p>' . $this->t(
+          'Every one of the @n packaged entities already matches this site.',
+          ['@n' => count($plan->items)],
+        ) . '</p>',
+      ];
+    }
+
+    // Blocking first: those decide whether the apply can run at all.
+    usort($actionable, static function (ImportPlanItem $a, ImportPlanItem $b): int {
+      return [$b->status->isBlocking(), $a->status->value, $a->entityType, $a->uuid]
+        <=> [$a->status->isBlocking(), $b->status->value, $b->entityType, $b->uuid];
+    });
+
+    $shown = array_slice($actionable, 0, self::MAX_PLAN_ROWS);
+    $labels = $this->resolveLabels($shown);
+
+    $rows = [];
+    foreach ($shown as $item) {
+      $key = $item->entityType . ':' . $item->uuid;
+      $rows[] = [
+        ['data' => $item->status->value],
+        // Unbundled types report their own id as the bundle, and
+        // "cohesion_layout / cohesion_layout" is just noise.
+        [
+          'data' => ($item->bundle !== NULL && $item->bundle !== '' && $item->bundle !== $item->entityType)
+            ? $item->entityType . ' / ' . $item->bundle
+            : $item->entityType,
+        ],
+        ['data' => $labels[$key] ?? ['#markup' => '<em>' . $this->t('not on this site') . '</em>']],
+        ['data' => ['#markup' => '<code>' . htmlspecialchars($item->uuid, ENT_QUOTES, 'UTF-8') . '</code>']],
+        ['data' => $this->describeItem($item)],
+      ];
+    }
+
+    $build = [
+      '#type' => 'table',
+      '#header' => [
+        $this->t('Status'),
+        $this->t('Type / bundle'),
+        $this->t('Content'),
+        $this->t('UUID'),
+        $this->t('What differs'),
+      ],
+      '#rows' => $rows,
+      '#caption' => $this->t('Items needing attention'),
+    ];
+
+    $notes = [];
+    if ($identical > 0) {
+      $notes[] = $this->t('@n identical item(s) not listed.', ['@n' => $identical]);
+    }
+    if (count($actionable) > self::MAX_PLAN_ROWS) {
+      $notes[] = $this->t(
+        'Showing the first @shown of @total. Run <code>drush cgip</code> on this package for the full list.',
+        ['@shown' => self::MAX_PLAN_ROWS, '@total' => count($actionable)],
+      );
+    }
+    if ($notes === []) {
+      return $build;
+    }
+    return [
+      'table' => $build,
+      'notes' => [
+        '#markup' => '<p>' . implode(' ', array_map(static fn ($n) => (string) $n, $notes)) . '</p>',
+      ],
+    ];
+  }
+
+  /**
+   * Explains one item: its reason, plus which fields diverged.
+   *
+   * The field names are what make a conflict resolvable. Without them
+   * the operator is told the target changed but not where, which is the
+   * difference between an explanation and a refusal.
+   */
+  private function describeItem(ImportPlanItem $item): array {
+    $parts = [];
+    if ($item->reason !== NULL && $item->reason !== '') {
+      $parts[] = htmlspecialchars($item->reason, ENT_QUOTES, 'UTF-8');
+    }
+    $diff = $item->detail['diff'] ?? [];
+    if (is_array($diff) && $diff !== []) {
+      $fields = [];
+      foreach ($diff as $entry) {
+        $name = (string) ($entry['field'] ?? '');
+        if ($name === '') {
+          continue;
+        }
+        // A field the hash ignores cannot be why this item diverged, so
+        // flag it rather than let it read as a cause.
+        $fields[] = empty($entry['affects_hash'])
+          ? $name . ' (not hashed)'
+          : $name;
+      }
+      if ($fields !== []) {
+        $parts[] = '<strong>' . $this->t('Fields:') . '</strong> '
+          . htmlspecialchars(implode(', ', $fields), ENT_QUOTES, 'UTF-8');
+      }
+    }
+    return ['#markup' => $parts === [] ? '' : implode('<br />', $parts)];
+  }
+
+  /**
+   * Resolves plan items to a label, linked when the entity has a URL.
+   *
+   * Loaded one query per entity type rather than one per item: a plan
+   * can carry thousands of rows and this runs on every rebuild of the
+   * form.
+   *
+   * @param list<ImportPlanItem> $items
+   *   The items to resolve.
+   *
+   * @return array<string, array>
+   *   Render arrays keyed by "entity_type:uuid".
+   */
+  private function resolveLabels(array $items): array {
+    $byType = [];
+    foreach ($items as $item) {
+      $byType[$item->entityType][] = $item->uuid;
+    }
+
+    $out = [];
+    foreach ($byType as $entityType => $uuids) {
+      if (!$this->entityTypeManager->hasDefinition($entityType)) {
+        continue;
+      }
+      try {
+        $entities = $this->entityTypeManager->getStorage($entityType)
+          ->loadByProperties(['uuid' => array_values(array_unique($uuids))]);
+      }
+      catch (\Throwable) {
+        // A type without a uuid key, or storage that cannot query it.
+        // The UUID column still identifies the row.
+        continue;
+      }
+      foreach ($entities as $entity) {
+        // Site Studio layouts and other satellite entities have no
+        // label, and a blank cell reads as a rendering failure rather
+        // than as an entity that simply has no name. The local ID at
+        // least identifies the row on this site.
+        $label = trim((string) $entity->label());
+        if ($label === '') {
+          $label = sprintf('%s %s', $entityType, (string) $entity->id());
+        }
+        $key = $entityType . ':' . (string) $entity->uuid();
+        $out[$key] = ['#markup' => htmlspecialchars($label, ENT_QUOTES, 'UTF-8')];
+        if ($entity->hasLinkTemplate('canonical')) {
+          $out[$key] = [
+            '#type' => 'link',
+            '#title' => $label,
+            '#url' => $entity->toUrl(),
+            '#attributes' => ['target' => '_blank'],
+          ];
+        }
+      }
+    }
+    return $out;
   }
 
   /**
