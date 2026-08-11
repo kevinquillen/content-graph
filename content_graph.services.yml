@@ -122,6 +122,19 @@ services:
       - '@service_container'
   Drupal\content_graph\TrashBridge: '@content_graph.trash_bridge'
 
+  # Bulk selections are carried by an instance per consumer, each with its
+  # own tempstore collection, so one pending selection cannot be picked up
+  # by another action's confirm form.
+  content_graph.selection_store:
+    class: Drupal\content_graph\SelectionStore
+    arguments:
+      - '@tempstore.private'
+      - '@current_user'
+      - '@entity_type.manager'
+      - '@content_graph.trash_bridge'
+      - 'content_graph_selection'
+  Drupal\content_graph\SelectionStore: '@content_graph.selection_store'
+
   content_graph.trash_aware_loader:
     class: Drupal\content_graph\TrashAwareLoader
     arguments:

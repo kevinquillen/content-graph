@@ -2,9 +2,8 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_staging;
+namespace Drupal\content_graph;
 
-use Drupal\content_graph\TrashBridge;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\TempStore\PrivateTempStoreFactory;
@@ -26,19 +25,20 @@ use Drupal\Core\TempStore\PrivateTempStoreFactory;
  * Reading VBO's store rather than mirroring it is deliberate: VBO owns
  * selection state including "select all across pages", and a copy would be
  * a second answer that can disagree with the first.
+ *
+ * The collection is injected rather than fixed because more than one bulk
+ * action uses this. Sharing one collection would let a pending promote
+ * selection be picked up by the remote dispatch form, and vice versa, so
+ * each consumer registers its own instance under its own name.
  */
 final class SelectionStore {
-
-  /**
-   * Collection name for this module's own tempstore.
-   */
-  private const COLLECTION = 'content_graph_staging_selection';
 
   public function __construct(
     private readonly PrivateTempStoreFactory $privateTempStoreFactory,
     private readonly AccountInterface $currentUser,
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly TrashBridge $trash,
+    private readonly string $collection,
   ) {
   }
 
@@ -49,7 +49,7 @@ final class SelectionStore {
    *   The selected entities, as package roots.
    */
   public function set(array $roots): void {
-    $this->privateTempStoreFactory->get(self::COLLECTION)->set($this->key(), $roots);
+    $this->privateTempStoreFactory->get($this->collection)->set($this->key(), $roots);
   }
 
   /**
@@ -79,7 +79,7 @@ final class SelectionStore {
       return $this->fromViewsBulkOperations($viewId, $displayId);
     }
 
-    $own = $this->privateTempStoreFactory->get(self::COLLECTION)->get($this->key());
+    $own = $this->privateTempStoreFactory->get($this->collection)->get($this->key());
 
     return is_array($own) ? $own : [];
   }
@@ -88,7 +88,7 @@ final class SelectionStore {
    * Clears the pending selection once it has been acted on.
    */
   public function clear(?string $viewId = NULL, ?string $displayId = NULL): void {
-    $this->privateTempStoreFactory->get(self::COLLECTION)->delete($this->key());
+    $this->privateTempStoreFactory->get($this->collection)->delete($this->key());
 
     // Views Bulk Operations clears its own store in its own confirm form.
     // Replacing that form with ours means its cleanup never runs, so it has

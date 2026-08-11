@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging\Plugin\Action;
 
-use Drupal\content_graph_staging\SelectionStore;
+use Drupal\content_graph\SelectionStore;
 use Drupal\views_bulk_operations\Action\ViewsBulkOperationsActionBase;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Action\Attribute\Action;
@@ -75,7 +75,7 @@ final class SendToStagingAction extends ViewsBulkOperationsActionBase implements
       $configuration,
       $plugin_id,
       $plugin_definition,
-      $container->get(SelectionStore::class),
+      $container->get('content_graph_staging.selection_store'),
       $container->get('current_user'),
     );
   }

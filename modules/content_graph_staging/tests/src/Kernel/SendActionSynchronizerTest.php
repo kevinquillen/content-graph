@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_staging\Kernel;
 
-use Drupal\content_graph_staging\SelectionStore;
+use Drupal\content_graph\SelectionStore;
 use Drupal\content_graph_staging\SendActionSynchronizer;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
@@ -164,7 +164,7 @@ final class SendActionSynchronizerTest extends KernelTestBase {
         ['entity_type' => 'node', 'uuid' => (string) $first->uuid()],
         ['entity_type' => 'node', 'uuid' => (string) $second->uuid()],
       ],
-      $this->container->get(SelectionStore::class)->get(),
+      $this->container->get('content_graph_staging.selection_store')->get(),
       'The whole selection has to reach the form, as package roots.',
     );
   }
