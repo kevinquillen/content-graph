@@ -1,8 +1,0 @@
-name: Content Graph Bulk Promote
-type: module
-description: 'Adds a bulk action that builds a promotion package from content selected in a view, assembled under batch and offered as a download.'
-package: Content
-core_version_requirement: ^11.2 || ^12
-dependencies:
-  - content_graph:content_graph
-  - views_bulk_operations:views_bulk_operations

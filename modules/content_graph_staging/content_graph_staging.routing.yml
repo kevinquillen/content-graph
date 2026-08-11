@@ -60,3 +60,22 @@ content_graph_staging.send_selection:
     display_id: NULL
   requirements:
     _permission: 'send content graph to staging'
+
+# Same optional view_id/display_id contract as send_selection above.
+content_graph_staging.promote_selection:
+  path: '/admin/content/content-graph/promote-selection/{view_id}/{display_id}'
+  defaults:
+    _form: 'Drupal\content_graph_staging\Form\PromoteSelectionForm'
+    _title: 'Build a package from the selection'
+    view_id: NULL
+    display_id: NULL
+  requirements:
+    _permission: 'export content graph packages'
+
+content_graph_staging.promote_download:
+  path: '/admin/content/content-graph/promote-selection/download'
+  defaults:
+    _controller: 'Drupal\content_graph_staging\Controller\PackageDownloadController::download'
+    _title: 'Download package'
+  requirements:
+    _permission: 'export content graph packages'

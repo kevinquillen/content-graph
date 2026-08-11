@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_bulk\Plugin\Action\Derivative;
+namespace Drupal\content_graph_staging\Plugin\Action\Derivative;
 
 use Drupal\Core\Action\Plugin\Action\Derivative\EntityActionDeriverBase;
 use Drupal\Core\Entity\ContentEntityInterface;

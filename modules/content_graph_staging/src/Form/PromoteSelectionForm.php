@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_bulk\Form;
+namespace Drupal\content_graph_staging\Form;
 
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Form\FormBase;
@@ -10,7 +10,7 @@ use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
 use Drupal\content_graph\SelectionStore;
 use Drupal\content_graph\TrashAwareLoader;
-use Drupal\content_graph_bulk\PackageBatch;
+use Drupal\content_graph_staging\PackageBatch;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
@@ -34,7 +34,7 @@ final class PromoteSelectionForm extends FormBase {
    */
   public static function create(ContainerInterface $container): static {
     return new static(
-      $container->get('content_graph_bulk.selection_store'),
+      $container->get('content_graph_staging.promote_selection_store'),
       $container->get(TrashAwareLoader::class),
       $container->get(PackageBatch::class),
     );
@@ -44,7 +44,7 @@ final class PromoteSelectionForm extends FormBase {
    * {@inheritdoc}
    */
   public function getFormId(): string {
-    return 'content_graph_bulk_promote_selection';
+    return 'content_graph_staging_promote_selection';
   }
 
   /**

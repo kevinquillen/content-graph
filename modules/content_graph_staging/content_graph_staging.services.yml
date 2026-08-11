@@ -60,3 +60,26 @@ services:
       - '@content_graph_staging.send_actions'
     tags:
       - { name: event_subscriber }
+
+  # A second selection store with its own collection. Both bulk actions
+  # in this module stash a selection before redirecting to their confirm
+  # form, and sharing one collection would let a pending promote be
+  # picked up by the dispatch form and vice versa.
+  content_graph_staging.promote_selection_store:
+    class: Drupal\content_graph\SelectionStore
+    arguments:
+      - '@tempstore.private'
+      - '@current_user'
+      - '@entity_type.manager'
+      - '@content_graph.trash_bridge'
+      - 'content_graph_staging_promote_selection'
+
+  content_graph_staging.package_batch:
+    class: Drupal\content_graph_staging\PackageBatch
+    arguments:
+      - '@content_graph.package.builder'
+      - '@file_system'
+      - '@entity_type.manager'
+      - '@current_user'
+      - '@logger.channel.content_graph'
+  Drupal\content_graph_staging\PackageBatch: '@content_graph_staging.package_batch'

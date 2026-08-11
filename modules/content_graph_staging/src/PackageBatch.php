@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_bulk;
+namespace Drupal\content_graph_staging;
 
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -41,7 +41,7 @@ final class PackageBatch {
   /**
    * Tempstore-ish key under which the finished path is handed back.
    */
-  public const RESULT_KEY = 'content_graph_bulk_package';
+  public const RESULT_KEY = 'content_graph_staging_package';
 
   public function __construct(
     private readonly ContentPackageBuilderInterface $packageBuilder,
@@ -209,7 +209,7 @@ final class PackageBatch {
       [
         '@entities' => $counts['entities'] ?? 0,
         '@assets' => $counts['assets'] ?? 0,
-        ':url' => Url::fromRoute('content_graph_bulk.download')->toString(),
+        ':url' => Url::fromRoute('content_graph_staging.promote_download')->toString(),
       ],
     ));
 

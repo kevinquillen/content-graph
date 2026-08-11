@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_bulk\Plugin\Action;
+namespace Drupal\content_graph_staging\Plugin\Action;
 
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Action\Attribute\Action;
@@ -29,11 +29,11 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * from the View UI's action list and from any view already using it.
  */
 #[Action(
-  id: 'content_graph_bulk_promote',
+  id: 'content_graph_staging_promote',
   label: new TranslatableMarkup('Build a promotion package'),
   action_label: new TranslatableMarkup('Build a promotion package'),
-  confirm_form_route_name: 'content_graph_bulk.promote_selection',
-  deriver: \Drupal\content_graph_bulk\Plugin\Action\Derivative\PromoteSelectionDeriver::class,
+  confirm_form_route_name: 'content_graph_staging.promote_selection',
+  deriver: \Drupal\content_graph_staging\Plugin\Action\Derivative\PromoteSelectionDeriver::class,
 )]
 final class PromoteSelectionAction extends ViewsBulkOperationsActionBase implements ContainerFactoryPluginInterface {
 
@@ -55,7 +55,7 @@ final class PromoteSelectionAction extends ViewsBulkOperationsActionBase impleme
       $configuration,
       $plugin_id,
       $plugin_definition,
-      $container->get('content_graph_bulk.selection_store'),
+      $container->get('content_graph_staging.promote_selection_store'),
       $container->get('current_user'),
     );
   }

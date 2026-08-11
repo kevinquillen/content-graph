@@ -2,11 +2,11 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_bulk\Controller;
+namespace Drupal\content_graph_staging\Controller;
 
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\TempStore\PrivateTempStoreFactory;
-use Drupal\content_graph_bulk\PackageBatch;
+use Drupal\content_graph_staging\PackageBatch;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
