@@ -83,3 +83,30 @@ services:
       - '@current_user'
       - '@logger.channel.content_graph'
   Drupal\content_graph_staging\PackageBatch: '@content_graph_staging.package_batch'
+
+  # Read half of the remote relationship: same destinations, same
+  # credentials, same trust boundary as the dispatcher, but reading.
+  content_graph_staging.remote_state_reader:
+    class: Drupal\content_graph_staging\Remote\RemoteStateReader
+    arguments:
+      - '@http_client'
+      - '@key.repository'
+      - '@current_user'
+      - '@logger.channel.content_graph'
+
+  content_graph_staging.remote_comparator:
+    class: Drupal\content_graph_staging\Remote\RemoteComparator
+    arguments:
+      - '@content_graph_staging.remote_state_reader'
+      - '@content_graph.database'
+  Drupal\content_graph_staging\Remote\RemoteComparator: '@content_graph_staging.remote_comparator'
+
+  content_graph_staging.remote_compare_element:
+    class: Drupal\content_graph_staging\Form\RemoteCompareElement
+    arguments:
+      - '@entity_type.manager'
+      - '@content_graph_staging.remote_comparator'
+      - '@content_graph.indexer'
+      - '@current_user'
+      - '@string_translation'
+  Drupal\content_graph_staging\Form\RemoteCompareElement: '@content_graph_staging.remote_compare_element'
