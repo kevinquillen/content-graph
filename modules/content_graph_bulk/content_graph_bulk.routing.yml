@@ -1,0 +1,20 @@
+content_graph_bulk.promote_selection:
+  # view_id and display_id are optional: Views Bulk Operations redirects
+  # with them and needs them to locate its tempstore, while core's bulk
+  # form redirects with neither.
+  path: '/admin/content/content-graph/promote-selection/{view_id}/{display_id}'
+  defaults:
+    _form: 'Drupal\content_graph_bulk\Form\PromoteSelectionForm'
+    _title: 'Build a package from the selection'
+    view_id: NULL
+    display_id: NULL
+  requirements:
+    _permission: 'export content graph packages'
+
+content_graph_bulk.download:
+  path: '/admin/content/content-graph/promote-selection/download'
+  defaults:
+    _controller: 'Drupal\content_graph_bulk\Controller\PackageDownloadController::download'
+    _title: 'Download package'
+  requirements:
+    _permission: 'export content graph packages'
