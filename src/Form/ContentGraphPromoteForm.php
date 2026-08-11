@@ -39,9 +39,24 @@ use Symfony\Component\HttpFoundation\ResponseHeaderBag;
  * sends.
  *
  * For packaging content already listed in a view, the bulk action in
- * content_graph_bulk is the better route: it assembles under batch.
+ * content_graph_staging is the better route: it assembles under batch.
  */
 final class ContentGraphPromoteForm extends FormBase {
+
+  /**
+   * DOM id of the container holding the autocomplete rows.
+   */
+  private const ROWS_WRAPPER_ID = 'content-graph-entity-rows';
+
+  /**
+   * Form storage key for how many rows to render.
+   */
+  private const ROW_COUNT_KEY = 'content_graph_row_count';
+
+  /**
+   * Form storage key for the entity type the rows belong to.
+   */
+  private const ROW_TYPE_KEY = 'content_graph_row_type';
 
   public function __construct(
     protected ContentPackageBuilderInterface $packageBuilder,
@@ -98,38 +113,41 @@ final class ContentGraphPromoteForm extends FormBase {
     // drives it. Rebuilt on every AJAX round trip so #target_type
     // follows whatever the operator picked.
     $selectedType = $this->selectedPickerType($form_state);
-    $form['picker']['entity'] = [
-      '#type' => 'entity_autocomplete',
-      '#title' => $this->t('Find by name'),
-      '#target_type' => $selectedType,
-      '#description' => $this->t('Start typing a title. Chosen content is listed below.'),
-    ];
-    $form['picker']['add'] = [
-      '#type' => 'submit',
-      '#value' => $this->t('Add to list'),
-      '#submit' => ['::submitAddRoot'],
-      // Both sections are needed: 'picker' carries what was chosen, and
-      // 'roots' carries what is already in the list, which this appends
-      // to rather than replaces.
-      '#limit_validation_errors' => [['picker'], ['roots']],
-      '#ajax' => [
-        'callback' => '::refreshPicker',
-        'wrapper' => 'content-graph-roots',
-      ],
-    ];
+    // One autocomplete per row with an Add button, the multi-value
+    // widget editors already know. The row count lives in form storage
+    // because it has to survive the AJAX rebuild that grows it.
+    $rowCount = $this->rowCount($form_state, $selectedType);
 
-    $form['roots_wrapper'] = [
+    $form['picker']['entities'] = [
       '#type' => 'container',
-      '#attributes' => ['id' => 'content-graph-roots'],
+      '#attributes' => ['id' => self::ROWS_WRAPPER_ID],
+      '#tree' => TRUE,
     ];
-    $form['roots_wrapper']['selected'] = $this->renderSelectedRoots($form_state);
 
-    $form['roots_wrapper']['roots'] = [
-      '#type' => 'textarea',
-      '#title' => $this->t('Root selectors'),
-      '#description' => $this->t('Comma- or newline-separated <code>entity_type:uuid</code> pairs. Filled in by the picker above; edit directly if you already have the IDs.'),
-      '#rows' => 4,
-      '#default_value' => $this->rootsAsText($form_state),
+    for ($delta = 0; $delta < $rowCount; $delta++) {
+      $form['picker']['entities'][$delta] = [
+        '#type' => 'entity_autocomplete',
+        '#target_type' => $selectedType,
+        '#title' => $this->t('Content'),
+        // One visible label above the stack rather than one per row.
+        '#title_display' => $delta === 0 ? 'before' : 'invisible',
+        '#description' => $delta === $rowCount - 1
+          ? $this->t('Start typing a title, then pick from the list.')
+          : NULL,
+      ];
+    }
+
+    $form['picker']['add_more'] = [
+      '#type' => 'submit',
+      '#value' => $this->t('Add another item'),
+      '#submit' => ['::submitAddRow'],
+      // Only the picker: adding a row must not demand the rest of the
+      // form be valid first.
+      '#limit_validation_errors' => [['picker']],
+      '#ajax' => [
+        'callback' => '::refreshRows',
+        'wrapper' => self::ROWS_WRAPPER_ID,
+      ],
     ];
 
     $form['include_private'] = [
@@ -232,13 +250,6 @@ final class ContentGraphPromoteForm extends FormBase {
   }
 
   /**
-   * AJAX callback: re-renders the selection list and the textarea.
-   */
-  public function refreshPicker(array &$form, FormStateInterface $form_state): array {
-    return $form['roots_wrapper'];
-  }
-
-  /**
    * AJAX callback: re-renders the picker after a type change.
    */
   public function refreshPickerControls(array &$form, FormStateInterface $form_state): array {
@@ -246,198 +257,95 @@ final class ContentGraphPromoteForm extends FormBase {
   }
 
   /**
-   * Adds the autocompleted entity to the selector list.
-   *
-   * The textarea stays the single source of truth. The picker only
-   * appends to it, so hand-typed selectors survive a pick and an
-   * operator who already has the IDs is never forced through the
-   * widget.
+   * AJAX callback: re-renders just the stack of autocomplete rows.
    */
-  public function submitAddRoot(array &$form, FormStateInterface $form_state): void {
+  public function refreshRows(array &$form, FormStateInterface $form_state): array {
+    return $form['picker']['entities'];
+  }
+
+  /**
+   * Appends one empty row.
+   */
+  public function submitAddRow(array &$form, FormStateInterface $form_state): void {
+    $form_state->set(self::ROW_COUNT_KEY, $this->rowCountValue($form_state) + 1);
     $form_state->setRebuild(TRUE);
-    $entityType = $this->selectedPickerType($form_state);
-    $id = $form_state->getValue(['picker', 'entity']);
-    if ($id === NULL || $id === '') {
-      $this->messenger()->addWarning($this->t('Choose a piece of content first.'));
-      return;
-    }
-    $entity = $this->entityTypeManager->getStorage($entityType)->load($id);
-    if (!$entity instanceof EntityInterface) {
-      $this->messenger()->addError($this->t('That content could not be loaded.'));
-      return;
-    }
-
-    $selector = $entityType . ':' . (string) $entity->uuid();
-    $tokens = $this->currentRootTokens($form_state);
-    if (in_array($selector, $tokens, TRUE)) {
-      $this->messenger()->addStatus($this->t('@label is already in the list.', [
-        '@label' => $entity->label(),
-      ]));
-      return;
-    }
-    $tokens[] = $selector;
-    $this->writeRootTokens($form_state, $tokens, TRUE);
   }
 
   /**
-   * Removes one selector from the list.
+   * How many rows to render, resetting when the entity type changes.
+   *
+   * Rows hold IDs belonging to one entity type. Leaving them in place
+   * across a type change would submit IDs the new type's handler cannot
+   * validate, so the stack starts over instead.
    */
-  public function submitRemoveRoot(array &$form, FormStateInterface $form_state): void {
-    $form_state->setRebuild(TRUE);
-    $trigger = $form_state->getTriggeringElement();
-    $selector = (string) ($trigger['#cg_selector'] ?? '');
-    $tokens = array_values(array_filter(
-      $this->currentRootTokens($form_state),
-      static fn (string $token): bool => $token !== $selector,
-    ));
-    $this->writeRootTokens($form_state, $tokens, FALSE);
-  }
+  private function rowCount(FormStateInterface $form_state, string $selectedType): int {
+    $previousType = $form_state->get(self::ROW_TYPE_KEY);
 
-  /**
-   * Writes the selector list back to both the values and raw input.
-   *
-   * A rebuilt textarea renders from user input, not from #default_value,
-   * so the raw input has to be updated too or the box would keep showing
-   * what was submitted rather than the new list.
-   *
-   * @param \Drupal\Core\Form\FormStateInterface $form_state
-   *   The form state to write through.
-   * @param list<string> $tokens
-   *   The selector tokens to persist.
-   * @param bool $clearAutocomplete
-   *   Whether to empty the autocomplete so the next pick starts fresh.
-   */
-  private function writeRootTokens(FormStateInterface $form_state, array $tokens, bool $clearAutocomplete): void {
-    $text = implode("\n", $tokens);
-    $form_state->setValue('roots', $text);
-    $input = $form_state->getUserInput();
-    $input['roots'] = $text;
-    if ($clearAutocomplete) {
-      $input['picker']['entity'] = '';
-    }
-    $form_state->setUserInput($input);
-  }
+    if ($previousType !== NULL && $previousType !== $selectedType) {
+      $form_state->set(self::ROW_COUNT_KEY, 1);
 
-  /**
-   * Returns the selector tokens currently in play.
-   *
-   * @return list<string>
-   *   Deduplicated `entity_type:uuid` tokens.
-   */
-  private function currentRootTokens(FormStateInterface $form_state): array {
-    $raw = $form_state->getValue('roots');
-    if (!is_string($raw)) {
       $input = $form_state->getUserInput();
-      $raw = is_string($input['roots'] ?? NULL) ? $input['roots'] : '';
+      unset($input['picker']['entities']);
+      $form_state->setUserInput($input);
     }
-    return $this->parseRootTokens($raw);
+
+    $form_state->set(self::ROW_TYPE_KEY, $selectedType);
+
+    return $this->rowCountValue($form_state);
   }
 
   /**
-   * Splits raw selector text into deduplicated tokens.
-   *
-   * @return list<string>
-   *   The non-empty tokens, in the order first seen.
+   * The stored row count, never below one.
    */
-  private function parseRootTokens(string $raw): array {
-    $out = [];
-    foreach (preg_split('/[\s,]+/', trim($raw)) ?: [] as $token) {
-      if ($token !== '' && !in_array($token, $out, TRUE)) {
-        $out[] = $token;
-      }
-    }
-    return $out;
+  private function rowCountValue(FormStateInterface $form_state): int {
+    $count = $form_state->get(self::ROW_COUNT_KEY);
+
+    return is_int($count) && $count > 0 ? $count : 1;
   }
 
   /**
-   * Renders the current selection as text for the textarea.
-   */
-  private function rootsAsText(FormStateInterface $form_state): string {
-    return implode("\n", $this->currentRootTokens($form_state));
-  }
-
-  /**
-   * Builds the table of chosen content, each row with a remove button.
-   */
-  private function renderSelectedRoots(FormStateInterface $form_state): array {
-    $tokens = $this->currentRootTokens($form_state);
-    if ($tokens === []) {
-      return ['#markup' => '<p><em>' . $this->t('Nothing chosen yet.') . '</em></p>'];
-    }
-
-    $labels = $this->resolveSelectorLabels($tokens);
-    $build = [
-      '#type' => 'table',
-      '#header' => [$this->t('Content'), $this->t('Type'), $this->t('UUID'), ''],
-    ];
-    foreach ($tokens as $index => $token) {
-      [$entityType, $uuid] = array_pad(explode(':', $token, 2), 2, '');
-      $build[$index]['label'] = [
-        '#markup' => $labels[$token] ?? '<em>' . $this->t('not found on this site') . '</em>',
-      ];
-      $build[$index]['type'] = ['#markup' => htmlspecialchars($entityType, ENT_QUOTES, 'UTF-8')];
-      $build[$index]['uuid'] = [
-        '#markup' => '<code>' . htmlspecialchars($uuid, ENT_QUOTES, 'UTF-8') . '</code>',
-      ];
-      $build[$index]['remove'] = [
-        '#type' => 'submit',
-        '#value' => $this->t('Remove'),
-        // Buttons in a repeating table need distinct names or Drupal
-        // cannot tell which one was pressed.
-        '#name' => 'cg-remove-' . $index,
-        '#cg_selector' => $token,
-        '#submit' => ['::submitRemoveRoot'],
-        '#limit_validation_errors' => [['picker'], ['roots']],
-        '#ajax' => [
-          'callback' => '::refreshPicker',
-          'wrapper' => 'content-graph-roots',
-        ],
-      ];
-    }
-    return $build;
-  }
-
-  /**
-   * Resolves selector tokens to display labels.
+   * Resolves the chosen content into package roots.
    *
-   * One query per entity type rather than one per token.
+   * The packager works in uuids while the autocomplete yields local
+   * IDs, so they are loaded to translate.
    *
-   * @param list<string> $tokens
-   *   The selector tokens to resolve.
-   *
-   * @return array<string, string>
-   *   Escaped labels keyed by selector token.
+   * @return list<array{entity_type: string, uuid: string}>
+   *   The chosen root descriptors.
    */
-  private function resolveSelectorLabels(array $tokens): array {
-    $byType = [];
-    foreach ($tokens as $token) {
-      [$entityType, $uuid] = array_pad(explode(':', $token, 2), 2, '');
-      if ($entityType !== '' && $uuid !== '') {
-        $byType[$entityType][] = $uuid;
+  private function resolveSelection(FormStateInterface $form_state): array {
+    $entityType = $this->selectedPickerType($form_state);
+    $selected = $form_state->getValue(['picker', 'entities']);
+    $ids = [];
+
+    // #tags yields a list of ['target_id' => id]; a single value can
+    // arrive bare depending on how the element was populated.
+    foreach (is_array($selected) ? $selected : [$selected] as $item) {
+      $id = is_array($item) ? ($item['target_id'] ?? NULL) : $item;
+
+      if ($id !== NULL && $id !== '') {
+        $ids[] = $id;
       }
     }
 
-    $out = [];
-    foreach ($byType as $entityType => $uuids) {
-      if (!$this->entityTypeManager->hasDefinition($entityType)) {
-        continue;
-      }
-      try {
-        $entities = $this->entityTypeManager->getStorage($entityType)
-          ->loadByProperties(['uuid' => array_values(array_unique($uuids))]);
-      }
-      catch (\Throwable) {
-        continue;
-      }
-      foreach ($entities as $entity) {
-        $label = trim((string) $entity->label());
-        if ($label === '') {
-          $label = sprintf('%s %s', $entityType, (string) $entity->id());
-        }
-        $out[$entityType . ':' . (string) $entity->uuid()] = htmlspecialchars($label, ENT_QUOTES, 'UTF-8');
+    if ($ids === []) {
+      throw new \InvalidArgumentException('Choose at least one piece of content.');
+    }
+
+    $roots = [];
+
+    foreach ($this->entityTypeManager->getStorage($entityType)->loadMultiple($ids) as $entity) {
+      $uuid = (string) $entity->uuid();
+
+      if ($uuid !== '') {
+        $roots[] = ['entity_type' => $entityType, 'uuid' => $uuid];
       }
     }
-    return $out;
+
+    if ($roots === []) {
+      throw new \InvalidArgumentException('None of the chosen content could be loaded.');
+    }
+
+    return $roots;
   }
 
   /**
@@ -452,16 +360,21 @@ final class ContentGraphPromoteForm extends FormBase {
    */
   private function autocompletableEntityTypeOptions(): array {
     $out = [];
+
     foreach ($this->entityTypeManager->getDefinitions() as $id => $definition) {
       if (!$definition->entityClassImplements(ContentEntityInterface::class)) {
         continue;
       }
+
       if (!$definition->hasKey('label')) {
         continue;
       }
+
       $out[$id] = $definition->getLabel() . ' (' . $id . ')';
     }
+
     asort($out);
+
     return $out;
   }
 
@@ -471,31 +384,12 @@ final class ContentGraphPromoteForm extends FormBase {
   private function selectedPickerType(FormStateInterface $form_state): string {
     $options = $this->autocompletableEntityTypeOptions();
     $picked = (string) ($form_state->getValue(['picker', 'entity_type']) ?? '');
+
     if ($picked !== '' && isset($options[$picked])) {
       return $picked;
     }
-    return isset($options['node']) ? 'node' : (string) array_key_first($options);
-  }
 
-  /**
-   * Resolves the form's selection into [roots, ?entityTypes].
-   *
-   * @return list<array{entity_type: string, uuid: string}>
-   *   The chosen root descriptors.
-   */
-  private function resolveSelection(FormStateInterface $form_state): array {
-    $roots = [];
-    foreach ($this->parseRootTokens((string) $form_state->getValue('roots')) as $token) {
-      $parts = explode(':', $token, 2);
-      if (count($parts) !== 2 || $parts[0] === '' || $parts[1] === '') {
-        throw new \InvalidArgumentException(sprintf('Invalid root selector "%s"; expected entity_type:uuid.', $token));
-      }
-      $roots[] = ['entity_type' => $parts[0], 'uuid' => $parts[1]];
-    }
-    if ($roots === []) {
-      throw new \InvalidArgumentException('Choose at least one piece of content.');
-    }
-    return $roots;
+    return isset($options['node']) ? 'node' : (string) array_key_first($options);
   }
 
   /**

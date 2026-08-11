@@ -80,13 +80,17 @@ final class RemoteCompareElement {
     $form['content_graph_remote_compare']['check'] = [
       '#type' => 'submit',
       '#value' => $this->t('Check for differences'),
-      '#submit' => [[$this, 'submitCheck']],
+      // Static callables, never [$this, ...]. The form array is
+      // serialized into the form cache, so an object callback drags this
+      // element in with it, and through it the comparator and the
+      // database connection, which is not serializable.
+      '#submit' => [[self::class, 'submitCheck']],
       // Nothing else on the form is validated: this reads a remote and
       // must not force an editor to fix unrelated required fields
       // before they can look.
       '#limit_validation_errors' => [['content_graph_remote_compare']],
       '#ajax' => [
-        'callback' => [$this, 'refresh'],
+        'callback' => [self::class, 'refresh'],
         'wrapper' => 'content-graph-remote-compare-result',
         'progress' => ['type' => 'throbber', 'message' => $this->t('Asking the remote...')],
       ],
@@ -104,9 +108,29 @@ final class RemoteCompareElement {
   }
 
   /**
+   * Submit entry point, resolved from the container at call time.
+   *
+   * Static so the form cache serializes a class name rather than this
+   * object and everything it holds.
+   */
+  public static function submitCheck(array &$form, FormStateInterface $form_state): void {
+    \Drupal::service('content_graph_staging.remote_compare_element')
+      ->doSubmitCheck($form, $form_state);
+  }
+
+  /**
+   * AJAX callback returning just the result container.
+   *
+   * Static for the same reason, and it needs no services anyway.
+   */
+  public static function refresh(array &$form, FormStateInterface $form_state): array {
+    return $form['content_graph_remote_compare']['result'];
+  }
+
+  /**
    * Runs the comparison and stashes it for the rebuild.
    */
-  public function submitCheck(array &$form, FormStateInterface $form_state): void {
+  public function doSubmitCheck(array &$form, FormStateInterface $form_state): void {
     $form_state->setRebuild(TRUE);
 
     $entity = $form_state->getFormObject()->getEntity();
@@ -140,13 +164,6 @@ final class RemoteCompareElement {
       'content_graph_remote_comparison',
       $this->comparator->compare($destination, $entity),
     );
-  }
-
-  /**
-   * AJAX callback returning just the result container.
-   */
-  public function refresh(array &$form, FormStateInterface $form_state): array {
-    return $form['content_graph_remote_compare']['result'];
   }
 
   /**
