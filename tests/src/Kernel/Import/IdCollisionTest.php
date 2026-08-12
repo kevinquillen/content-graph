@@ -80,8 +80,14 @@ final class IdCollisionTest extends KernelTestBase {
 
     $this->assertSame(PlanItemStatus::IdCollision, $item->status);
     $this->assertTrue($item->status->isBlocking(), 'A collision must stop the apply.');
-    $this->assertStringContainsString('already used on the target', (string) $item->reason);
+    $this->assertStringContainsString('already used on this site', (string) $item->reason);
     $this->assertSame('1', $item->detail['id'] ?? NULL);
+
+    // The occupying entity is named, not just its uuid. Resolving a
+    // collision starts with knowing what is squatting the ID, and a
+    // bare uuid means the operator's next step is a database query.
+    $this->assertStringContainsString('unrelated local term', (string) $item->reason);
+    $this->assertSame('unrelated local term', $item->detail['target_label'] ?? NULL);
   }
 
   /**

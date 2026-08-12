@@ -16,10 +16,17 @@ use Drupal\Core\Entity\ContentEntityInterface;
  * resolving one means opening two revisions and comparing them by eye,
  * which is why the block currently reads as rigid rather than informative.
  *
- * Both sides go through ContentEntitySerializer. The packaged payload was
- * produced by it on the source, so running the target through it here
- * means the two are the same shape and any difference found is a real one
- * rather than an artefact of how each side was rendered.
+ * Both sides are rendered the way a package carries them, through the
+ * provider rather than the bare serializer, so the two are the same
+ * shape and any difference found is a real one rather than an artefact
+ * of how each side was rendered.
+ *
+ * That distinction is not academic. A provider may post-process what
+ * the serializer produced, and Canvas does: it rewrites component
+ * `inputs` from local `target_id` to portable `target_uuid` on export.
+ * Comparing a packaged payload against a raw serialization compared
+ * rewritten against unrewritten, and reported `components` as changed
+ * on every canvas_page whether or not anything had.
  *
  * Two things are reported rather than filtered out.
  *
@@ -51,7 +58,7 @@ final readonly class PayloadDiffer implements PayloadDifferInterface {
    */
   public function diff(array $payload, ContentEntityInterface $target): array {
     $packagedFields = $this->fieldsOf($payload);
-    $targetFields = $this->fieldsOf($this->serializer->serialize($target));
+    $targetFields = $this->fieldsOf($this->serializeAsPackaged($target));
     $hashable = $this->hashableFields($target);
 
     $differences = [];
@@ -191,6 +198,39 @@ final readonly class PayloadDiffer implements PayloadDifferInterface {
     $hashable = $this->providerManager->getProviderForEntity($target)?->hashableFields($target);
 
     return is_array($hashable) ? $hashable : NULL;
+  }
+
+  /**
+   * Renders the target the way a package would carry it.
+   *
+   * Through the provider, not the bare serializer. A provider may
+   * post-process what the serializer produced, and Canvas does: it
+   * rewrites every component's `inputs` from local `target_id` to
+   * portable `target_uuid`, and emits the item columns in its own
+   * order. Comparing that against a raw serialization compares
+   * rewritten against unrewritten, so `components` reported as changed
+   * on every canvas_page whether or not anything had changed. Three
+   * untouched pages, three differences.
+   *
+   * Falling back to the bare serializer keeps entities with no provider
+   * working, and costs nothing for providers that do not post-process,
+   * since serializeForPackage() delegates to the same serializer.
+   *
+   * @return array<string, mixed>
+   *   The packaged-shape payload.
+   */
+  private function serializeAsPackaged(ContentEntityInterface $target): array {
+    $provider = $this->providerManager->getProviderForEntity($target);
+
+    if ($provider === NULL) {
+      return $this->serializer->serialize($target);
+    }
+
+    $payload = $provider->serializeForPackage($target);
+
+    // A provider may decline an entity it nonetheless supports, in
+    // which case there is no packaged form to compare against.
+    return $payload === [] ? $this->serializer->serialize($target) : $payload;
   }
 
 }
