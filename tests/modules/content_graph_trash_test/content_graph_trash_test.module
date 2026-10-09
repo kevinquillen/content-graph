@@ -23,39 +23,45 @@ use Drupal\Core\Entity\EntityInterface;
 /**
  * Records one hook invocation against the entity that triggered it.
  */
-function _content_graph_trash_test_record(string $hook, EntityInterface $entity): void {
+function _content_graph_trash_test_record(string $hook, EntityInterface $entity, ?array $langcodes = NULL): void {
   $state = \Drupal::state();
   $recorded = $state->get('content_graph_trash_test.hooks', []);
   $recorded[] = $hook . ':' . $entity->uuid();
   $state->set('content_graph_trash_test.hooks', $recorded);
+
+  if ($langcodes !== NULL) {
+    $received = $state->get('content_graph_trash_test.langcodes', []);
+    $received[$hook] = $langcodes;
+    $state->set('content_graph_trash_test.langcodes', $received);
+  }
 }
 
 /**
  * Implements hook_entity_pre_trash_delete().
  */
-function content_graph_trash_test_entity_pre_trash_delete(EntityInterface $entity): void {
-  _content_graph_trash_test_record('entity_pre_trash_delete', $entity);
+function content_graph_trash_test_entity_pre_trash_delete(EntityInterface $entity, array $langcodes): void {
+  _content_graph_trash_test_record('entity_pre_trash_delete', $entity, $langcodes);
 }
 
 /**
  * Implements hook_entity_trash_delete().
  */
-function content_graph_trash_test_entity_trash_delete(EntityInterface $entity): void {
-  _content_graph_trash_test_record('entity_trash_delete', $entity);
+function content_graph_trash_test_entity_trash_delete(EntityInterface $entity, array $langcodes): void {
+  _content_graph_trash_test_record('entity_trash_delete', $entity, $langcodes);
 }
 
 /**
  * Implements hook_ENTITY_TYPE_pre_trash_delete().
  */
-function content_graph_trash_test_node_pre_trash_delete(EntityInterface $entity): void {
-  _content_graph_trash_test_record('node_pre_trash_delete', $entity);
+function content_graph_trash_test_node_pre_trash_delete(EntityInterface $entity, array $langcodes): void {
+  _content_graph_trash_test_record('node_pre_trash_delete', $entity, $langcodes);
 }
 
 /**
  * Implements hook_ENTITY_TYPE_trash_delete().
  */
-function content_graph_trash_test_node_trash_delete(EntityInterface $entity): void {
-  _content_graph_trash_test_record('node_trash_delete', $entity);
+function content_graph_trash_test_node_trash_delete(EntityInterface $entity, array $langcodes): void {
+  _content_graph_trash_test_record('node_trash_delete', $entity, $langcodes);
 }
 
 /**
