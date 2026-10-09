@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph;
 
+use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\FieldableEntityInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -105,6 +106,32 @@ final class TrashBridge {
     return $this->managesDeletion($entity)
       && $entity instanceof FieldableEntityInterface
       && !$entity->get(self::DELETED_FIELD)->isEmpty();
+  }
+
+  /**
+   * The langcodes of the translations that carry a deletion time.
+   *
+   * Trash 3.1 trashes per translation, and passes the affected langcodes
+   * to its handlers and hooks as a required argument. Older versions take
+   * only the entity, and PHP ignores the extra argument there, so passing
+   * these is correct for both.
+   *
+   * @return list<string>
+   *   The trashed langcodes; empty when Trash does not manage the entity.
+   */
+  public function trashedLangcodes(EntityInterface $entity): array {
+    if (!$this->managesDeletion($entity) || !$entity instanceof ContentEntityInterface) {
+      return [];
+    }
+
+    $langcodes = [];
+    foreach (array_keys($entity->getTranslationLanguages()) as $langcode) {
+      if (!$entity->getTranslation($langcode)->get(self::DELETED_FIELD)->isEmpty()) {
+        $langcodes[] = $langcode;
+      }
+    }
+
+    return $langcodes;
   }
 
   /**

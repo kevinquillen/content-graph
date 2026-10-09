@@ -304,7 +304,10 @@ final class TrashIntegrationTest extends KernelTestBase {
     $package = $this->buildPackage($uuid);
     try {
       Trash::restoreEntity($loader->loadByUuid('node', $uuid));
-      $this->container->get('state')->delete('content_graph_trash_test.hooks');
+      $this->container->get('state')->deleteMultiple([
+        'content_graph_trash_test.hooks',
+        'content_graph_trash_test.langcodes',
+      ]);
 
       $report = $this->container->get(ImportApplierInterface::class)->apply($package);
       $this->assertTrue($report->completed, $report->abortReason ?? 'apply should complete');
@@ -318,6 +321,18 @@ final class TrashIntegrationTest extends KernelTestBase {
         ],
         $this->recordedHooks(),
         'A promoted trash must fire the same hooks, in the same order, as a local one.',
+      );
+
+      // Trash 3.1 hooks require the trashed langcodes; a promoted trash
+      // must pass them just as a local one does.
+      $this->assertSame(
+        [
+          'node_pre_trash_delete' => ['en'],
+          'entity_pre_trash_delete' => ['en'],
+          'node_trash_delete' => ['en'],
+          'entity_trash_delete' => ['en'],
+        ],
+        $this->container->get('state')->get('content_graph_trash_test.langcodes', []),
       );
     }
     finally {

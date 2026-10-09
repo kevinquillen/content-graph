@@ -95,9 +95,13 @@ final readonly class TrashStateApplier {
     $handler = $this->trash->handlerFor($entity->getEntityTypeId());
     $trashing = !$wasTrashed && $willBeTrashed;
 
+    // The payload is already applied, so the translations carrying a
+    // deletion time are the ones this save is about to trash.
+    $langcodes = $trashing ? $this->trash->trashedLangcodes($entity) : [];
+
     if ($trashing) {
-      $handler?->preTrashDelete($entity);
-      $this->invokeHook($entity, 'pre_trash_delete');
+      $handler?->preTrashDelete($entity, $langcodes);
+      $this->invokeHook($entity, 'pre_trash_delete', $langcodes);
     }
 
     // A target that is already trashed has to be saved with Trash's query
@@ -106,8 +110,8 @@ final readonly class TrashStateApplier {
     $wasTrashed ? $this->trash->executeIgnoringTrash($save) : $save();
 
     if ($trashing) {
-      $handler?->postTrashDelete($entity);
-      $this->invokeHook($entity, 'trash_delete');
+      $handler?->postTrashDelete($entity, $langcodes);
+      $this->invokeHook($entity, 'trash_delete', $langcodes);
       return [];
     }
 
@@ -146,13 +150,20 @@ final readonly class TrashStateApplier {
   /**
    * Invokes one of Trash's storage hooks.
    *
-   * Mirrors EntityStorageBase::invokeHook(), which is protected, so the
+   * Mirrors Trash's own invokeTrashHooks(), which is private, so the
    * modules implementing hook_ENTITY_TYPE_trash_delete() see a promoted
-   * trash the same way they see a local one.
+   * trash the same way they see a local one, langcodes included.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The entity being trashed.
+   * @param string $hook
+   *   The hook name without its entity type or `entity_` prefix.
+   * @param list<string> $langcodes
+   *   The langcodes of the translations being trashed.
    */
-  private function invokeHook(EntityInterface $entity, string $hook): void {
-    $this->moduleHandler->invokeAll($entity->getEntityTypeId() . '_' . $hook, [$entity]);
-    $this->moduleHandler->invokeAll('entity_' . $hook, [$entity]);
+  private function invokeHook(EntityInterface $entity, string $hook, array $langcodes): void {
+    $this->moduleHandler->invokeAll($entity->getEntityTypeId() . '_' . $hook, [$entity, $langcodes]);
+    $this->moduleHandler->invokeAll('entity_' . $hook, [$entity, $langcodes]);
   }
 
 }
