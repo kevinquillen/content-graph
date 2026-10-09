@@ -112,9 +112,8 @@ final class TrashBridge {
    * The langcodes of the translations that carry a deletion time.
    *
    * Trash 3.1 trashes per translation, and passes the affected langcodes
-   * to its handlers and hooks as a required argument. Older versions take
-   * only the entity, and PHP ignores the extra argument there, so passing
-   * these is correct for both.
+   * to its handlers and hooks as a required argument. The promotion
+   * modules require Trash 3.1 or later for this reason.
    *
    * @return list<string>
    *   The trashed langcodes; empty when Trash does not manage the entity.

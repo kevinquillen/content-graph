@@ -6,5 +6,5 @@ core_version_requirement: ^11.2 || ^12
 dependencies:
   - content_graph:content_graph
   - key:key
-  - trash:trash
+  - trash:trash (>=3.1.0)
   - views_bulk_operations:views_bulk_operations
