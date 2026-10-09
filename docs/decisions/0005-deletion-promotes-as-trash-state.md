@@ -107,6 +107,12 @@ serve promotion is the wrong trade. Requiring it on the promotion
 modules gets the property that matters: no site can install promotion
 and then silently ignore incoming deletions.
 
+The dependency is `trash:trash (>=3.1.0)`. Trash 3.1 trashes per
+translation and passes the affected langcodes to its handlers and hooks
+as a required argument, which the applier invokes directly. Against
+3.0.x the calls do not match, so promotion targets the current stable
+release rather than straddling both.
+
 ## Consequences
 
 ### Positive
