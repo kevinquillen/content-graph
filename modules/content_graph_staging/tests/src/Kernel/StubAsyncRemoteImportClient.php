@@ -156,10 +156,18 @@ final class StubAsyncRemoteImportClient implements AsyncRemoteImportClientInterf
   }
 
   /**
+   * Job UUIDs cancelJob() was asked to cancel, in call order.
+   *
+   * @var list<string>
+   */
+  public array $cancelledJobs = [];
+
+  /**
    * {@inheritdoc}
    */
   public function cancelJob(string $remoteBaseUrl, string $jobUuid, string $statusToken, string $username, string $password, float $timeoutSeconds = 30.0): array {
-    return [];
+    $this->cancelledJobs[] = $jobUuid;
+    return ['status' => 'cancelled'];
   }
 
   /**
