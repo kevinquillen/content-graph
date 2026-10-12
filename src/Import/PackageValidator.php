@@ -6,6 +6,7 @@ namespace Drupal\content_graph\Import;
 
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\content_graph\Package\PackageChecksumInterface;
+use Drupal\content_graph\Package\PackageEntryTooLargeException;
 use Drupal\content_graph\Package\PackageManifestBuilderInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 
@@ -276,6 +277,9 @@ final readonly class PackageValidator implements PackageValidatorInterface {
     }
     catch (\JsonException $e) {
       $errors[] = sprintf('Entity payload JSON could not be decoded: %s', $e->getMessage());
+    }
+    catch (PackageEntryTooLargeException $e) {
+      $errors[] = $e->getMessage();
     }
 
     return $this->result($errors, $warnings);

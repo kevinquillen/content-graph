@@ -29,3 +29,9 @@ content_graph.async:
     package_max_compression_ratio:
       type: integer
       label: 'Maximum allowed compression ratio per entry'
+    package_max_control_file_bytes:
+      type: integer
+      label: 'Maximum uncompressed size of a package control file, in bytes'
+    package_max_entity_file_bytes:
+      type: integer
+      label: 'Maximum uncompressed size of one packaged entity payload, in bytes'

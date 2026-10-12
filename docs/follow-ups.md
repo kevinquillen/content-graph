@@ -25,14 +25,22 @@ stale.
 
 ### 1.1 Zip-bomb mitigations ✓ DONE
 
-`PackageValidator` enforces all four limits (`maxTotalBytes`,
-`maxEntryBytes`, `maxFileCount`, `maxCompressionRatio`) via the
-central directory before any decompression. Defaults match the
-ADR: 2 GB / 2 GB / 50,000 / 1000:1. Operator-overridable through
+`PackageValidator` checks file count and compression ratio from the
+central directory, then measures `maxTotalBytes` and `maxEntryBytes`
+while streaming each entry for its checksum. Defaults match the ADR:
+2 GB / 2 GB / 50,000 / 1000:1. Operator-overridable through
 `content_graph.async` config keys `package_max_file_count` and
 `package_max_compression_ratio`. Covered by
 `testZipBombHighCompressionRatioIsRejected` and
 `testZipBombHighFileCountIsRejected` in PackageValidatorTest.
+
+Those checks run after `ZipPackageReader::open()` has already decoded
+the control files, and the validator's own entity pass decodes every
+entity payload, so the reader caps both from the central directory
+before inflating them: 128 MiB per control file and 32 MiB per entity
+payload by default (`package_max_control_file_bytes`,
+`package_max_entity_file_bytes`). Covered by ZipPackageReaderLimitsTest
+and `testOversizedEntityPayloadIsReportedAsAnError`.
 
 ### 1.2 Path traversal canonicalization ✓ DONE
 

@@ -9,6 +9,7 @@ use Drupal\content_graph\Import\PackageValidator;
 use Drupal\content_graph\Import\PackageValidatorInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
+use Drupal\content_graph\Package\ZipPackageReader;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
@@ -257,6 +258,45 @@ final class PackageValidatorTest extends KernelTestBase {
         $reader->close();
       }
     } finally {
+      if (file_exists($path)) {
+        unlink($path);
+      }
+    }
+  }
+
+  /**
+   * An entity payload over the reader's cap is a validation error, not a crash.
+   *
+   * The reader refuses it from the central directory, and the validator
+   * has to turn that into one more error on the report: an exception
+   * escaping validate() would abort the job with nothing an operator can
+   * read. The payload is random so its ratio stays well under the
+   * compression check, which would otherwise refuse it first.
+   */
+  public function testOversizedEntityPayloadIsReportedAsAnError(): void {
+    $path = $this->buildPackage();
+    try {
+      $zip = new \ZipArchive();
+      $this->assertTrue($zip->open($path) === TRUE);
+      $zip->addFromString('entities/node/zzzz-oversized.json', base64_encode(random_bytes(48 * 1024)));
+      $zip->close();
+
+      $reader = new ZipPackageReader(maxEntityFileBytes: 16 * 1024);
+      $reader->open($path);
+      try {
+        $result = $this->container->get(PackageValidatorInterface::class)->validate($reader);
+      }
+      finally {
+        $reader->close();
+      }
+
+      $this->assertFalse($result['valid']);
+      $this->assertNotEmpty(
+        array_filter($result['errors'], static fn (string $e): bool => str_contains($e, 'entities/node/zzzz-oversized.json declares')),
+        'The oversized payload must be named in the report.',
+      );
+    }
+    finally {
       if (file_exists($path)) {
         unlink($path);
       }
