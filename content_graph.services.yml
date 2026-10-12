@@ -158,6 +158,7 @@ services:
       - '@content_graph.field_type_classifier'
       - '@content_graph.sensitive_field_redactor'
       - '@content_graph.trash_aware_loader'
+      - '@content_graph.database'
   Drupal\content_graph\Access\GraphAccessWrapper: '@content_graph.access_wrapper'
 
   content_graph.import.trash_state_applier:

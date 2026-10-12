@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Access;
 
 use Drupal\content_graph\Field\FieldTypeClassifier;
+use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\SensitiveFieldRedactor;
 use Drupal\content_graph\TrashAwareLoader;
+use Drupal\Core\Access\AccessibleInterface;
 use Drupal\Core\Access\AccessResult;
 use Drupal\Core\Access\AccessResultInterface;
+use Drupal\Core\Access\RefinableDependentAccessInterface;
 use Drupal\Core\Cache\RefinableCacheableDependencyInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -17,6 +20,9 @@ use Drupal\Core\Session\AccountInterface;
 
 /**
  * Filters a graph closure to only what the caller can see.
+ *
+ * Shared by the Content Graph API and the admin graph previews, so every
+ * surface that shows projection data to a person applies the same rules.
  *
  * Information disclosure boundary: when an entity fails access, BOTH
  * its row AND every edge that references it are removed. The
@@ -95,6 +101,7 @@ final class GraphAccessWrapper {
     private readonly FieldTypeClassifier $fieldTypeClassifier,
     private readonly SensitiveFieldRedactor $redactor,
     private readonly TrashAwareLoader $loader,
+    private readonly GraphDatabaseInterface $graphDatabase,
   ) {
   }
 
@@ -114,6 +121,62 @@ final class GraphAccessWrapper {
    */
   public function hasBypass(AccountInterface $account): bool {
     return $account->hasPermission('view all content graph entities');
+  }
+
+  /**
+   * Returns whether the account may view one entity.
+   *
+   * The single-entity form of the check filterClosure() applies per row,
+   * including the bypass and the access-dependency resolution, for callers
+   * that start from a loaded entity rather than projection rows.
+   */
+  public function canViewEntity(
+    EntityInterface $entity,
+    AccountInterface $account,
+    ?RefinableCacheableDependencyInterface $cacheability = NULL,
+  ): bool {
+    if ($this->hasBypass($account)) {
+      $cacheability?->addCacheContexts(['user.permissions']);
+      return TRUE;
+    }
+
+    $row = [
+      'entity_type' => $entity->getEntityTypeId(),
+      'uuid' => (string) $entity->uuid(),
+      'langcode' => $entity->language()->getId(),
+    ];
+
+    return $this->canView($row, $entity, $account, $cacheability);
+  }
+
+  /**
+   * Returns whether the account may view one field of an entity.
+   *
+   * Entity access is not implied: callers check the entity first. A field
+   * the entity does not have is reported as not viewable, so a caller
+   * cannot use this to learn which fields a bundle carries.
+   */
+  public function canViewField(
+    ContentEntityInterface $entity,
+    string $fieldName,
+    AccountInterface $account,
+    ?RefinableCacheableDependencyInterface $cacheability = NULL,
+  ): bool {
+    if (!$entity->hasField($fieldName)) {
+      return FALSE;
+    }
+
+    if ($this->hasBypass($account)) {
+      $cacheability?->addCacheContexts(['user.permissions']);
+      return TRUE;
+    }
+
+    $result = $entity->get($fieldName)->access('view', $account, TRUE);
+    if ($cacheability !== NULL && $result instanceof AccessResultInterface) {
+      $cacheability->addCacheableDependency($result);
+    }
+
+    return !$result instanceof AccessResultInterface || $result->isAllowed();
   }
 
   /**
@@ -140,6 +203,13 @@ final class GraphAccessWrapper {
    *   an access check per unwanted field. A name that does not exist is
    *   simply absent rather than an error, so the API never confirms which
    *   fields a bundle has.
+   * @param list<array{entity_type: string, uuid: string}>|null $roots
+   *   The roots the closure was walked from. When given, rows no longer
+   *   reachable from a root through what survived filtering are dropped
+   *   too, and counted as redacted. Without this, an entity reachable only
+   *   through a hidden one, or only through a field the caller may not
+   *   read, stayed in the result as a disconnected row, which disclosed the
+   *   relationship the filtering had just removed.
    *
    * @return array{
    *   entities: list<array>,
@@ -155,6 +225,7 @@ final class GraphAccessWrapper {
     ?RefinableCacheableDependencyInterface $cacheability = NULL,
     bool $includeFields = FALSE,
     ?array $fieldNames = NULL,
+    ?array $roots = NULL,
   ): array {
     $rows = $closure['entities'] ?? [];
     // One query per entity type rather than one per entity. Populates the
@@ -187,8 +258,8 @@ final class GraphAccessWrapper {
 
     $filteredEdges = [];
     foreach ($closure['edges'] ?? [] as $edge) {
-      $sourceKey = (string) ($edge['source_entity_type'] ?? '') . ':' . (string) ($edge['source_uuid'] ?? '');
-      $targetKey = (string) ($edge['target_entity_type'] ?? '') . ':' . (string) ($edge['target_uuid'] ?? '');
+      $sourceKey = $this->edgeEndKey($edge, 'source');
+      $targetKey = $this->edgeEndKey($edge, 'target');
       if (!isset($visible[$sourceKey]) || !isset($visible[$targetKey])) {
         continue;
       }
@@ -198,21 +269,117 @@ final class GraphAccessWrapper {
       $filteredEdges[] = $edge;
     }
 
+    if ($roots !== NULL && !$bypass) {
+      $reachable = $this->reachableFrom($roots, $visible, $filteredEdges);
+      $redacted += count($visible) - count($reachable);
+      $visible = $reachable;
+      $filteredEdges = array_values(array_filter(
+        $filteredEdges,
+        fn (array $edge): bool => isset($visible[$this->edgeEndKey($edge, 'source')]),
+      ));
+    }
+
     return [
       'entities' => array_values($visible),
       'edges' => $filteredEdges,
       // Missing/cycles describe upstream graph weirdness, not access. Keep
-      // them but only emit entries whose source is still visible.
+      // them but only emit entries reached through visible entities.
       'missing' => array_values(array_filter(
         $closure['missing'] ?? [],
-        function (array $m) use ($visible): bool {
-          $source = ($m['source_entity_type'] ?? '') . ':' . ($m['source_uuid'] ?? '');
-          return $source === ':' || isset($visible[$source]);
-        },
+        fn (array $m): bool => $this->missingIsDisclosable($m, $visible),
       )),
       'cycles' => $closure['cycles'] ?? [],
       'redacted_count' => $redacted,
     ];
+  }
+
+  /**
+   * Returns the visible rows reachable from a root over the given edges.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The closure's roots.
+   * @param array<string, array> $visible
+   *   Rows that passed access, keyed by "entity_type:uuid".
+   * @param list<array> $edges
+   *   Edges that passed access.
+   *
+   * @return array<string, array>
+   *   The subset of $visible a root can reach.
+   */
+  private function reachableFrom(array $roots, array $visible, array $edges): array {
+    $adjacent = [];
+    foreach ($edges as $edge) {
+      $adjacent[$this->edgeEndKey($edge, 'source')][] = $this->edgeEndKey($edge, 'target');
+    }
+
+    $queue = [];
+    foreach ($roots as $root) {
+      $key = $this->rowKey($root);
+      if (isset($visible[$key])) {
+        $queue[] = $key;
+      }
+    }
+
+    $reached = [];
+    while ($queue !== []) {
+      $key = array_shift($queue);
+      if (isset($reached[$key])) {
+        continue;
+      }
+      $reached[$key] = $visible[$key];
+      foreach ($adjacent[$key] ?? [] as $next) {
+        if (isset($visible[$next]) && !isset($reached[$next])) {
+          $queue[] = $next;
+        }
+      }
+    }
+
+    return $reached;
+  }
+
+  /**
+   * Builds the "entity_type:uuid" key for one end of an edge.
+   *
+   * @param array $edge
+   *   The edge row.
+   * @param string $end
+   *   Either 'source' or 'target'.
+   */
+  private function edgeEndKey(array $edge, string $end): string {
+    return (string) ($edge[$end . '_entity_type'] ?? '') . ':' . (string) ($edge[$end . '_uuid'] ?? '');
+  }
+
+  /**
+   * Returns whether a missing-dependency entry may be shown.
+   *
+   * The traversal's entries carry a `path` naming every entity the walk
+   * passed through to reach the missing one. Checking only a source left
+   * that path unfiltered, so an entry reached through a hidden entity still
+   * disclosed the hidden entity's UUID and what it points at. Every
+   * referrer on the path has to be visible; the last step is the missing
+   * target itself and is skipped.
+   *
+   * @param array $missing
+   *   One missing-dependency entry.
+   * @param array<string, array> $visible
+   *   Visible rows keyed by "entity_type:uuid".
+   */
+  private function missingIsDisclosable(array $missing, array $visible): bool {
+    $source = ($missing['source_entity_type'] ?? '') . ':' . ($missing['source_uuid'] ?? '');
+    if ($source !== ':' && !isset($visible[$source])) {
+      return FALSE;
+    }
+
+    $path = is_array($missing['path'] ?? NULL) ? $missing['path'] : [];
+    array_pop($path);
+    foreach ($path as $step) {
+      [$type, $uuid] = array_pad(explode(':', (string) $step, 3), 2, '');
+      if (!isset($visible[$type . ':' . $uuid])) {
+        return FALSE;
+      }
+    }
+
+    return TRUE;
   }
 
   /**
@@ -329,7 +496,7 @@ final class GraphAccessWrapper {
     $result = $this->accessCache[$accountId][$key] ?? NULL;
     if ($result === NULL) {
       $result = $entity instanceof EntityInterface
-        ? $entity->access('view', $account, TRUE)
+        ? $this->entityAccess($entity, $account)
         : $this->missingEntityResult((string) ($row['entity_type'] ?? ''));
       $this->accessCache[$accountId][$key] = $result;
     }
@@ -337,6 +504,61 @@ final class GraphAccessWrapper {
       $cacheability->addCacheableDependency($result);
     }
     return $result->isAllowed();
+  }
+
+  /**
+   * Checks view access, giving a dependent entity its parent's access.
+   *
+   * A non-reusable block_content entity, which is what a Layout Builder
+   * inline block is, has no view access of its own: core forbids it unless
+   * an access dependency is set or a subscriber supplies one, which Layout
+   * Builder does only for blocks its usage table knows about. Otherwise,
+   * loaded on its own as it is here, the block was forbidden to everyone
+   * without the bypass and disappeared from every filtered closure. The
+   * projection records what embeds it, so on a denial the first entity
+   * with an edge to it becomes the dependency and access is asked again.
+   * Only a denial triggers this, which keeps it from narrowing access for
+   * an entity type whose handler would otherwise have allowed it.
+   */
+  private function entityAccess(EntityInterface $entity, AccountInterface $account): AccessResultInterface {
+    $result = $entity->access('view', $account, TRUE);
+    if ($result->isAllowed() || !$entity instanceof RefinableDependentAccessInterface || $entity->getAccessDependency() !== NULL) {
+      return $result;
+    }
+
+    $parent = $this->embeddingEntity($entity);
+    if ($parent === NULL) {
+      return $result;
+    }
+
+    // The handler memoizes per entity, and would answer the retry with the
+    // denial it just gave.
+    $entity->setAccessDependency($parent);
+    $this->entityTypeManager->getAccessControlHandler($entity->getEntityTypeId())->resetCache();
+
+    return $entity->access('view', $account, TRUE);
+  }
+
+  /**
+   * Returns the first entity the projection says references this one.
+   */
+  private function embeddingEntity(EntityInterface $entity): ?AccessibleInterface {
+    $edges = $this->graphDatabase->rows('content_graph_edge', [
+      'target_entity_type' => $entity->getEntityTypeId(),
+      'target_uuid' => (string) $entity->uuid(),
+    ]);
+    foreach ($edges as $edge) {
+      $sourceType = (string) ($edge['source_entity_type'] ?? '');
+      if ($sourceType === '' || !$this->entityTypeManager->hasDefinition($sourceType)) {
+        continue;
+      }
+      $source = $this->loader->loadByUuid($sourceType, (string) ($edge['source_uuid'] ?? ''));
+      if ($source instanceof AccessibleInterface) {
+        return $source;
+      }
+    }
+
+    return NULL;
   }
 
   /**

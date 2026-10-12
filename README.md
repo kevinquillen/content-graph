@@ -455,7 +455,9 @@ Two permissions:
   view access still filters each row.
 - **`view all content graph entities`** — bypass per-entity access.
   Reserved for trusted service accounts (vector-DB indexers, search
-  rebuilders) that need a full view of the projection.
+  rebuilders) that need a full view of the projection. Provided by the
+  main module, because the admin graph previews apply the same filter
+  and honor the same bypass.
 
 Future commits will add server-side response caching keyed on role
 hash + graph revision, CDN Surrogate-Key emission for tag-based

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph\Form;
 
 use Drupal\Core\Url;
+use Drupal\content_graph\Access\GraphAccessWrapper;
 use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphTraversalInterface;
 use Drupal\Core\Entity\EntityInterface;
@@ -15,6 +16,11 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
  * Provides an administrative content graph dependency preview form.
+ *
+ * The root is chosen by typing an ID, so nothing upstream has checked the
+ * viewer can see it. A root they cannot view is reported exactly like one
+ * that does not exist, and the closure is filtered through the same
+ * GraphAccessWrapper as the preview endpoints and the API.
  */
 final class ContentGraphPreviewForm extends FormBase {
 
@@ -27,11 +33,14 @@ final class ContentGraphPreviewForm extends FormBase {
    *   The graph traversal service.
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
+   * @param \Drupal\content_graph\Access\GraphAccessWrapper $access
+   *   Filters the previewed closure to what the viewer may see.
    */
   public function __construct(
     protected GraphLiveIndexerInterface $graphLiveIndexer,
     protected GraphTraversalInterface $graphTraversal,
     protected EntityTypeManagerInterface $entityTypeManager,
+    protected GraphAccessWrapper $access,
   ) {
   }
 
@@ -49,6 +58,7 @@ final class ContentGraphPreviewForm extends FormBase {
       $container->get('content_graph.live_indexer'),
       $container->get('content_graph.traversal'),
       $container->get('entity_type.manager'),
+      $container->get('content_graph.access_wrapper'),
     );
   }
 
@@ -119,7 +129,7 @@ final class ContentGraphPreviewForm extends FormBase {
       $form_state->setErrorByName('entity_type', $this->t('The selected entity type does not exist.'));
       return;
     }
-    if (!$this->loadEntity($entity_type, (string) $form_state->getValue('identifier'))) {
+    if (!$this->loadViewableEntity($entity_type, (string) $form_state->getValue('identifier'))) {
       $form_state->setErrorByName('identifier', $this->t('No entity was found for the selected type and identifier.'));
     }
   }
@@ -129,7 +139,7 @@ final class ContentGraphPreviewForm extends FormBase {
    */
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     $entity_type = (string) $form_state->getValue('entity_type');
-    $entity = $this->loadEntity($entity_type, (string) $form_state->getValue('identifier'));
+    $entity = $this->loadViewableEntity($entity_type, (string) $form_state->getValue('identifier'));
     if (!$entity) {
       return;
     }
@@ -143,7 +153,11 @@ final class ContentGraphPreviewForm extends FormBase {
       'uuid' => (string) $entity->uuid(),
     ],
     ];
-    $closure = $this->graphTraversal->dependencyClosure($roots, (int) $form_state->getValue('max_depth'));
+    $closure = $this->access->filterClosure(
+      $this->graphTraversal->dependencyClosure($roots, (int) $form_state->getValue('max_depth')),
+      $this->currentUser(),
+      roots: $roots,
+    );
     $preview = [
       'schema' => 'drupal-content-graph-preview/v1',
       'roots' => $roots,
@@ -384,7 +398,27 @@ final class ContentGraphPreviewForm extends FormBase {
   }
 
   /**
-   * Loads an entity by UUID first, then by local ID.
+   * Loads the root entity, or NULL when it is missing or not viewable.
+   *
+   * The two cases are deliberately indistinguishable, so the form cannot be
+   * used to probe for content the viewer may not see.
+   *
+   * @param string $entity_type
+   *   The entity type ID.
+   * @param string $identifier
+   *   The entity UUID or local ID.
+   *
+   * @return \Drupal\Core\Entity\EntityInterface|null
+   *   The loaded entity, or NULL when none matches or it is not viewable.
+   */
+  private function loadViewableEntity(string $entity_type, string $identifier): ?EntityInterface {
+    $entity = $this->loadEntity($entity_type, $identifier);
+
+    return $entity !== NULL && $this->access->canViewEntity($entity, $this->currentUser()) ? $entity : NULL;
+  }
+
+  /**
+   * Loads an entity by UUID, falling back to its local ID.
    *
    * @param string $entity_type
    *   The entity type ID.

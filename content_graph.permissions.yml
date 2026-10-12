@@ -1,6 +1,6 @@
 view content graph:
   title: 'View content graph'
-  description: 'View graph dependency previews for indexed content.'
+  description: 'View graph dependency previews for indexed content. Each previewed entity and field is still checked against the viewer''s own access.'
 
 view all content graph entities:
   title: 'View all content graph entities (bypass entity access)'
