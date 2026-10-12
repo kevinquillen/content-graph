@@ -7,12 +7,16 @@ namespace Drupal\content_graph_staging\Form;
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph_staging\Dispatch\DispatchLogInterface;
 use Drupal\content_graph_staging\Entity\StagingDestination;
+use Drupal\Core\Access\AccessResult;
+use Drupal\Core\Access\AccessResultInterface;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
 use Drupal\key\KeyRepositoryInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -28,6 +32,13 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * If the worker has already started processing, the remote returns
  * 409 not_cancellable and we surface that inline — we don't pretend
  * we can stop work in progress.
+ *
+ * Cancelling a job on a protected destination needs the same
+ * `dispatch to protected destinations` permission as sending to it, or a
+ * holder of the basic send permission could cancel a queued production
+ * import they could never have created. Enforced on the route through
+ * access(), so the router refuses it and the dispatch log can hide the
+ * link, and again on submit against the row as it is then.
  */
 final class CancelDispatchForm extends ConfirmFormBase {
 
@@ -116,6 +127,10 @@ final class CancelDispatchForm extends ConfirmFormBase {
    */
   public function submitForm(array &$form, FormStateInterface $form_state): void {
     $this->loadRow();
+    if (!$this->access($this->currentUser(), $this->dispatchId)->isAllowed()) {
+      throw new AccessDeniedHttpException();
+    }
+
     $row = $this->row;
     $jobUuid = (string) ($row['remote_job_uuid'] ?? '');
     $statusToken = (string) ($row['status_token'] ?? '');
@@ -166,6 +181,27 @@ final class CancelDispatchForm extends ConfirmFormBase {
       $this->messenger()->addStatus($this->t('Remote responded: @body', ['@body' => json_encode($response)]));
     }
     $form_state->setRedirectUrl($this->getCancelUrl());
+  }
+
+  /**
+   * Route access: a protected destination's jobs need the protected permission.
+   *
+   * A missing row or destination is allowed here and answered by the form
+   * itself, which reports each case.
+   *
+   * @param \Drupal\Core\Session\AccountInterface $account
+   *   The account asking to cancel.
+   * @param int $dispatch_id
+   *   The dispatch log row id from the route.
+   */
+  public function access(AccountInterface $account, int $dispatch_id): AccessResultInterface {
+    $row = $this->dispatchLog->load($dispatch_id);
+    $destination = $row === NULL ? NULL : StagingDestination::load((string) ($row['destination_id'] ?? ''));
+    $protected = $destination !== NULL && $destination->isProtected();
+
+    return AccessResult::allowedIf(!$protected || $account->hasPermission('dispatch to protected destinations'))
+      ->cachePerPermissions()
+      ->setCacheMaxAge(0);
   }
 
   /**

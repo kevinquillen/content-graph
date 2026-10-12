@@ -101,12 +101,13 @@ final class DispatchLogController extends ControllerBase {
       // Cancel only makes sense when the remote actually received the
       // job; failed dispatches and dispatches missing a token are
       // not cancellable.
-      if ($jobUuid !== '' && $statusToken !== '' && ($row['status'] ?? '') === 'sent') {
+      //
+      // Offered only to those the route would let through, since a
+      // protected destination's jobs need the protected permission.
+      $cancelUrl = Url::fromRoute('content_graph_staging.dispatch_cancel', ['dispatch_id' => (int) $row['id']]);
+      if ($jobUuid !== '' && $statusToken !== '' && ($row['status'] ?? '') === 'sent' && $cancelUrl->access()) {
         $links[] = ['#markup' => ' | '];
-        $links[] = Link::fromTextAndUrl(
-          new TranslatableMarkup('Cancel'),
-          Url::fromRoute('content_graph_staging.dispatch_cancel', ['dispatch_id' => (int) $row['id']]),
-        )->toRenderable();
+        $links[] = Link::fromTextAndUrl(new TranslatableMarkup('Cancel'), $cancelUrl)->toRenderable();
       }
       $tableRows[] = [
         $this->dateFormatter->format((int) ($row['dispatched_at'] ?? 0), 'short'),
