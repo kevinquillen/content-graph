@@ -359,16 +359,22 @@ final class SendEntityForm extends FormBase {
   }
 
   /**
-   * Loads an entity by type + uuid, 404s when missing.
+   * Loads an entity by type + uuid, 404s when missing or not viewable.
    */
   private function loadEntity(string $entityType, string $uuid): EntityInterface {
     if ($entityType === '' || $uuid === '' || !$this->entityTypeManager->hasDefinition($entityType)) {
       throw new NotFoundHttpException();
     }
     $entity = $this->trashAwareLoader->loadByUuid($entityType, $uuid);
-    if (!$entity instanceof EntityInterface) {
+
+    // The route takes any type and UUID, and the form prints the label, so
+    // an entity the sender cannot view is answered exactly like a missing
+    // one. The dispatcher refuses it on submit anyway; this keeps the label
+    // and the fact that it exists off the page.
+    if (!$entity instanceof EntityInterface || !$entity->access('view', $this->currentUser)) {
       throw new NotFoundHttpException();
     }
+
     return $entity;
   }
 
