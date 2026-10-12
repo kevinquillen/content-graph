@@ -151,6 +151,15 @@ services:
       - '@content_graph.trash_bridge'
   Drupal\content_graph\TrashAwareLoader: '@content_graph.trash_aware_loader'
 
+  content_graph.access_wrapper:
+    class: Drupal\content_graph\Access\GraphAccessWrapper
+    arguments:
+      - '@entity_type.manager'
+      - '@content_graph.field_type_classifier'
+      - '@content_graph.sensitive_field_redactor'
+      - '@content_graph.trash_aware_loader'
+  Drupal\content_graph\Access\GraphAccessWrapper: '@content_graph.access_wrapper'
+
   content_graph.import.trash_state_applier:
     class: Drupal\content_graph\Import\TrashStateApplier
     arguments:

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Drupal\Tests\content_graph_api\Kernel;
 
 use Drupal\content_graph\SensitiveFieldRedactor;
-use Drupal\content_graph_api\Access\GraphAccessWrapper;
+use Drupal\content_graph\Access\GraphAccessWrapper;
 use Drupal\content_graph_api_test\Hook\TestFieldAccessHooks;
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Database\Database;

@@ -2,6 +2,11 @@ view content graph:
   title: 'View content graph'
   description: 'View graph dependency previews for indexed content.'
 
+view all content graph entities:
+  title: 'View all content graph entities (bypass entity access)'
+  description: 'Skip per-entity and per-field access checks in graph previews and the Content Graph API. Reserved for trusted service accounts (vector-DB indexers, search index rebuilders). Equivalent to admin visibility into the projection.'
+  restrict access: true
+
 administer content graph:
   title: 'Administer content graph'
   description: 'Administer content graph indexing and previews.'

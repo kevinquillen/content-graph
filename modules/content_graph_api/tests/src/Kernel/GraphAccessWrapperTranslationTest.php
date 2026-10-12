@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_api\Kernel;
 
-use Drupal\content_graph_api\Access\GraphAccessWrapper;
+use Drupal\content_graph\Access\GraphAccessWrapper;
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
