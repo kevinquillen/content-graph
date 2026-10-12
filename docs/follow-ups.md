@@ -36,8 +36,9 @@ while streaming each entry for its checksum. Defaults match the ADR:
 
 Those checks run after `ZipPackageReader::open()` has already decoded
 the control files, and the validator's own entity pass decodes every
-entity payload, so the reader caps both from the central directory
-before inflating them: 128 MiB per control file and 32 MiB per entity
+entity payload, so the reader caps both: by declared size from the
+central directory before inflating, and by a counted read that stops one
+byte past the cap in case the declaration understates the entry: 128 MiB per control file and 32 MiB per entity
 payload by default (`package_max_control_file_bytes`,
 `package_max_entity_file_bytes`). Covered by ZipPackageReaderLimitsTest
 and `testOversizedEntityPayloadIsReportedAsAnError`.

@@ -63,9 +63,10 @@ Stream-decompress per-entry; never extract the full zip to disk in
 one shot. Validator runs before any apply work.
 
 The entries the reader decodes in memory, the control files on open()
-and each entity payload, are capped separately by the reader from the
-central directory before decompression, because that decoding happens
-ahead of the validator's checks.
+and each entity payload, are capped separately by the reader, because
+that decoding happens ahead of the validator's checks: by declared size
+from the central directory before decompression, and by a counted read
+that stops one byte past the cap whatever the archive declares.
 
 ### 4. Path traversal prevention on package contents
 
