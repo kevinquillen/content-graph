@@ -436,6 +436,11 @@ final class ContentGraphPromoteForm extends FormBase {
    *
    * One query per entity type rather than one per token.
    *
+   * Selectors can be typed in, so a token may name content the operator
+   * cannot view. Such an entity gets no label and is shown exactly like
+   * one that does not exist, so the list cannot be used to read titles or
+   * confirm that something exists.
+   *
    * @param list<string> $tokens
    *   The selector tokens to resolve.
    *
@@ -464,6 +469,10 @@ final class ContentGraphPromoteForm extends FormBase {
         continue;
       }
       foreach ($entities as $entity) {
+        if (!$entity->access('view', $this->currentUser)) {
+          continue;
+        }
+
         $label = trim((string) $entity->label());
         if ($label === '') {
           $label = sprintf('%s %s', $entityType, (string) $entity->id());

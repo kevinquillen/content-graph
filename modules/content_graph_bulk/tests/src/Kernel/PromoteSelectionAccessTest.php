@@ -16,11 +16,14 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
- * Tests that a bulk promote selection is refused when its closure is hidden.
+ * Tests the bulk promote confirmation against the operator's current access.
  *
- * The confirm form queued a batch build of whatever was selected, and the
- * builder serializes the whole closure. A refusal must leave no batch
- * behind and keep the selection, so the operator can narrow it.
+ * The selection is made on an access-filtered listing but kept in the
+ * tempstore, so it can outlive the operator's access to what it names.
+ * The confirmation must not label content the operator can no longer
+ * see, and the build must be refused when the closure carries hidden
+ * content, leaving no batch behind and the selection intact so it can be
+ * narrowed.
  */
 #[Group('content_graph')]
 #[RunTestsInSeparateProcesses]
@@ -45,9 +48,20 @@ final class PromoteSelectionAccessTest extends KernelTestBase {
   ];
 
   /**
-   * The selection is refused, kept, and no batch is queued.
+   * A published root referencing an unpublished node.
    */
-  public function testSelectionWithHiddenDependencyIsRefused(): void {
+  private Node $rootNode;
+
+  /**
+   * The unpublished node.
+   */
+  private Node $hiddenNode;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
     $this->installEntitySchema('user');
     $this->installEntitySchema('node');
     $this->installSchema('node', ['node_access']);
@@ -69,23 +83,29 @@ final class PromoteSelectionAccessTest extends KernelTestBase {
 
     $this->createUser();
     $author = $this->createUser();
-    $hidden = Node::create(['type' => 'page', 'title' => 'Unpublished', 'status' => 0, 'uid' => $author->id()]);
-    $hidden->save();
-    $root = Node::create([
+    $this->hiddenNode = Node::create(['type' => 'page', 'title' => 'Unpublished', 'status' => 0, 'uid' => $author->id()]);
+    $this->hiddenNode->save();
+    $this->rootNode = Node::create([
       'type' => 'page',
       'title' => 'Published root',
       'status' => 1,
       'uid' => $author->id(),
-      'field_related' => ['target_id' => $hidden->id()],
+      'field_related' => ['target_id' => $this->hiddenNode->id()],
     ]);
-    $root->save();
+    $this->rootNode->save();
     $indexer = $this->container->get('content_graph.indexer');
-    foreach ([$author, $hidden, $root] as $entity) {
+    foreach ([$author, $this->hiddenNode, $this->rootNode] as $entity) {
       $indexer->indexEntity($entity);
     }
 
     $this->setCurrentUser($this->createUser(['access content', 'export content graph packages']));
-    $roots = [['entity_type' => 'node', 'uuid' => (string) $root->uuid()]];
+  }
+
+  /**
+   * The selection is refused, kept, and no batch is queued.
+   */
+  public function testSelectionWithHiddenDependencyIsRefused(): void {
+    $roots = [['entity_type' => 'node', 'uuid' => (string) $this->rootNode->uuid()]];
     $store = $this->container->get('content_graph_bulk.selection_store');
     $store->set($roots);
 
@@ -97,6 +117,21 @@ final class PromoteSelectionAccessTest extends KernelTestBase {
     $this->assertStringContainsString('"Published root"', $errors[0]);
     $this->assertSame([], batch_get(), 'No build may be queued.');
     $this->assertSame($roots, $store->get(), 'The selection is kept so it can be narrowed.');
+  }
+
+  /**
+   * A stored selection naming hidden content does not show its label.
+   */
+  public function testConfirmationDoesNotLabelHiddenContent(): void {
+    $this->container->get('content_graph_bulk.selection_store')->set([
+      ['entity_type' => 'node', 'uuid' => (string) $this->hiddenNode->uuid()],
+    ]);
+
+    $form = $this->container->get('form_builder')->getForm(PromoteSelectionForm::class);
+    $html = (string) $this->container->get('renderer')->renderInIsolation($form['selection']);
+
+    $this->assertStringNotContainsString('Unpublished', $html);
+    $this->assertStringContainsString('not found on this site', $html);
   }
 
 }
