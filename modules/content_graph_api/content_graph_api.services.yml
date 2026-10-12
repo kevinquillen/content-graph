@@ -1,8 +1,4 @@
 services:
-  content_graph_api.access_wrapper:
-    class: Drupal\content_graph_api\Access\GraphAccessWrapper
-    arguments:
-      - '@entity_type.manager'
-      - '@content_graph.field_type_classifier'
-      - '@content_graph.sensitive_field_redactor'
-      - '@content_graph.trash_aware_loader'
+  # The filter moved into content_graph so the preview routes can share it.
+  # Kept under its old id for code that still asks for it by that name.
+  content_graph_api.access_wrapper: '@content_graph.access_wrapper'

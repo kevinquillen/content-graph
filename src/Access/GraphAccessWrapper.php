@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Drupal\content_graph_api\Access;
+namespace Drupal\content_graph\Access;
 
 use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\content_graph\SensitiveFieldRedactor;

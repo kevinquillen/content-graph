@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph_api\Controller;
 
 use Drupal\content_graph\GraphDatabaseInterface;
-use Drupal\content_graph_api\Access\GraphAccessWrapper;
+use Drupal\content_graph\Access\GraphAccessWrapper;
 use Drupal\Core\Cache\CacheableJsonResponse;
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Controller\ControllerBase;
