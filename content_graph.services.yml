@@ -172,6 +172,9 @@ services:
       - '@content_graph.access_wrapper'
       - '@content_graph.sensitive_field_redactor'
       - '@entity_type.manager'
+      - '@stream_wrapper_manager'
+      - '@module_handler'
+      - '@account_switcher'
   Drupal\content_graph\Access\PackageAccessChecker: '@content_graph.package_access_checker'
 
   content_graph.import.trash_state_applier:
