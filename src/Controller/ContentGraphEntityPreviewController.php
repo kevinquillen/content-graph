@@ -18,6 +18,7 @@ use Drupal\Core\Entity\EntityRepositoryInterface;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Utility\Error;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -139,12 +140,14 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       $entity = $this->loadEntityForPanel($entity_type, $uuid);
     }
     catch (\Throwable $e) {
-      // Surface the underlying error as JSON instead of letting Drupal
-      // render the HTML exception page; the panel only knows how to
-      // display JSON and otherwise gets stuck on "Loading...".
+      // Answer in JSON instead of letting Drupal render the HTML exception
+      // page; the panel only knows how to display JSON and otherwise gets
+      // stuck on "Loading...". The exception itself goes to the log only,
+      // since its message can name tables, paths and modules.
+      Error::logException($this->getLogger('content_graph'), $e);
+
       return new JsonResponse([
         'error' => 'Failed to load entity.',
-        'detail' => $e->getMessage(),
         'entity_type' => $entity_type,
         'uuid' => $uuid,
       ], 500);
@@ -178,7 +181,8 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         : NULL;
     }
     catch (\Throwable $e) {
-      $normalized = ['error' => $e->getMessage()];
+      Error::logException($this->getLogger('content_graph'), $e);
+      $normalized = ['error' => 'Failed to normalize entity.'];
     }
 
     if ($entity instanceof ContentEntityInterface && is_array($normalized['fields'] ?? NULL)) {
