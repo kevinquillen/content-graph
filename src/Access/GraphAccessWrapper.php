@@ -250,6 +250,11 @@ final class GraphAccessWrapper {
         $redacted++;
         continue;
       }
+      // A projection row read straight from content_graph_entity carries
+      // the stored document, which holds every field value filtered only by
+      // the sensitive-field denylist. Field values leave through the
+      // access-checked `fields` map below or not at all.
+      unset($row['document']);
       if ($includeFields && $entity instanceof ContentEntityInterface) {
         $row += $this->readableFields($entity, $account, $bypass, $cacheability, $fieldNames);
       }
