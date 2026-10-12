@@ -13,11 +13,19 @@ use Drupal\Core\StringTranslation\TranslatableMarkup;
  *
  * Users appear in promotion packages as stripped stubs by default: only
  * the identity fields needed to attribute authorship survive (uuid, name,
- * mail, preferred_langcode, timezone). Account material — pass, init,
- * roles, last login/access timestamps, and status — is omitted so a
- * package cannot exfiltrate credentials or quietly grant privileges on
- * the target. The importer is responsible for landing stubs blocked
- * until an administrator activates them.
+ * preferred_langcode, timezone). Account material — pass, init, roles,
+ * last login/access timestamps, and status — is omitted so a package
+ * cannot exfiltrate credentials or quietly grant privileges on the
+ * target. The importer is responsible for landing stubs blocked until an
+ * administrator activates them.
+ *
+ * The email address is omitted too. Packages are built for operators who
+ * usually may not see other accounts' email, and PackageAccessChecker
+ * exempts these stubs on the basis that they carry nothing such an
+ * operator could not already see. Users are matched by UUID, which the
+ * environments share as clones, so nothing on the import side needs it;
+ * an existing target account keeps its own address, because a field
+ * absent from the payload is left alone.
  *
  * Ships in the main module because user references appear on every
  * content entity (uid, revision_uid) and the scrubbing must always
@@ -34,14 +42,13 @@ final class UserProvider extends DefaultEntityProvider {
   /**
    * Identity fields kept on the packaged user payload.
    *
-   * `mail` stays so the importer can match by email when UUID lookup
-   * fails. Everything else not on this list is stripped from the
-   * `fields` map before the payload is written to the package.
+   * Everything not on this list is stripped from the `fields` map before
+   * the payload is written to the package. Do not add `mail`: see the class
+   * docblock.
    */
   private const PACKAGED_USER_FIELDS = [
     'uuid',
     'name',
-    'mail',
     'preferred_langcode',
     'preferred_admin_langcode',
     'timezone',
@@ -77,8 +84,8 @@ final class UserProvider extends DefaultEntityProvider {
    * every user login flips the hash (Drupal updates `access` and
    * `login` on each authenticated request), which makes the import
    * planner spuriously classify the user as `create_revision` even
-   * though the meaningful payload (name, mail, langcode, timezone)
-   * hasn't changed.
+   * though the meaningful payload (name, langcode, timezone) hasn't
+   * changed.
    *
    * Note: `uuid` is part of PACKAGED_USER_FIELDS but lives at the
    * top of the normalized payload (alongside entity_type, label),
@@ -88,7 +95,6 @@ final class UserProvider extends DefaultEntityProvider {
   public function hashableFields(EntityInterface $entity): ?array {
     return [
       'name',
-      'mail',
       'preferred_langcode',
       'preferred_admin_langcode',
       'timezone',

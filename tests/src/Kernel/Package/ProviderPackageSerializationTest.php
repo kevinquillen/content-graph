@@ -92,7 +92,7 @@ final class ProviderPackageSerializationTest extends KernelTestBase {
 
     $kept = array_keys($payload['fields']);
     $this->assertContains('name', $kept);
-    $this->assertContains('mail', $kept);
+    $this->assertNotContains('mail', $kept, 'Email must not travel: PackageAccessChecker exempts stubs on that basis.');
     $this->assertNotContains('pass', $kept, 'Password must not survive the user stub strip.');
     $this->assertNotContains('roles', $kept, 'Role assignments must not be packaged.');
     $this->assertNotContains('init', $kept);
