@@ -152,7 +152,14 @@ final class PromoteSelectionForm extends FormBase {
     foreach ($byType as $entityTypeId => $uuids) {
       $entities = $this->loader->loadByUuids($entityTypeId, $uuids);
       foreach ($uuids as $uuid) {
+        // Shown like a missing entity when the operator cannot view it. The
+        // selection came from an access-filtered listing, but it is stored
+        // and can outlive the operator's access to what it names.
         $entity = $entities[$uuid] ?? NULL;
+        if ($entity instanceof EntityInterface && !$entity->access('view', $this->currentUser())) {
+          $entity = NULL;
+        }
+
         $label = $entity instanceof EntityInterface ? trim((string) $entity->label()) : '';
         if ($entity instanceof EntityInterface && $label === '') {
           $label = sprintf('%s %s', $entityTypeId, (string) $entity->id());

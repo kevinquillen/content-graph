@@ -269,6 +269,10 @@ final class SendSelectionForm extends FormBase {
    * selection made on the trash listing consists entirely of entities an
    * ordinary load cannot see.
    *
+   * An entity the operator can no longer view is left out, so it is counted
+   * with the ones that failed to load rather than listed by label. The
+   * selection is stored and can outlive the access it was made with.
+   *
    * @param list<array{entity_type: string, uuid: string}> $roots
    *   The pending selection.
    *
@@ -286,7 +290,9 @@ final class SendSelectionForm extends FormBase {
 
     foreach ($byType as $entityTypeId => $uuids) {
       foreach ($this->loader->loadByUuids($entityTypeId, $uuids) as $uuid => $entity) {
-        $loaded[$entityTypeId . ':' . $uuid] = $entity;
+        if ($entity->access('view', $this->account)) {
+          $loaded[$entityTypeId . ':' . $uuid] = $entity;
+        }
       }
     }
 

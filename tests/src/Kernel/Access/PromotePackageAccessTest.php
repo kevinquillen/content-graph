@@ -49,6 +49,11 @@ final class PromotePackageAccessTest extends KernelTestBase {
   private Node $rootNode;
 
   /**
+   * The unpublished node the root references.
+   */
+  private Node $hiddenNode;
+
+  /**
    * {@inheritdoc}
    */
   protected function setUp(): void {
@@ -76,6 +81,7 @@ final class PromotePackageAccessTest extends KernelTestBase {
     $author = $this->createUser();
     $hidden = Node::create(['type' => 'page', 'title' => 'Unpublished', 'status' => 0, 'uid' => $author->id()]);
     $hidden->save();
+    $this->hiddenNode = $hidden;
     $this->rootNode = Node::create([
       'type' => 'page',
       'title' => 'Published root',
@@ -117,6 +123,29 @@ final class PromotePackageAccessTest extends KernelTestBase {
     $state = $this->submit($this->exporter(['bypass node access', 'access user profiles']), 'Build & download package');
 
     $this->assertInstanceOf(BinaryFileResponse::class, $state->getResponse());
+  }
+
+  /**
+   * A typed-in selector for hidden content is listed like a missing one.
+   *
+   * Selectors can be edited directly, so without this anyone who could
+   * export could read the title of any entity whose UUID they knew.
+   */
+  public function testSelectionListDoesNotLabelHiddenContent(): void {
+    $this->setCurrentUser($this->exporter());
+    $state = (new FormState())->setUserInput([
+      'roots' => 'node:' . $this->hiddenNode->uuid() . "\nnode:00000000-0000-4000-8000-000000000000",
+    ]);
+    $form = $this->container->get('form_builder')->buildForm(ContentGraphPromoteForm::class, $state);
+    $html = (string) $this->container->get('renderer')->renderInIsolation($form['roots_wrapper']['selected']);
+
+    $this->assertStringNotContainsString('Unpublished', $html);
+    $this->assertSame(2, substr_count($html, 'not found on this site'), 'Hidden and missing look the same.');
+
+    $this->setCurrentUser($this->exporter(['bypass node access']));
+    $state = (new FormState())->setUserInput(['roots' => 'node:' . $this->hiddenNode->uuid()]);
+    $form = $this->container->get('form_builder')->buildForm(ContentGraphPromoteForm::class, $state);
+    $this->assertStringContainsString('Unpublished', (string) $this->container->get('renderer')->renderInIsolation($form['roots_wrapper']['selected']));
   }
 
   /**
