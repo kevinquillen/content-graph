@@ -34,8 +34,8 @@ use Drupal\Core\Session\AccountInterface;
  * do in the previews, and its bypass permission applies here as well.
  *
  * User entities are exempt. They are packaged as fixed attribution stubs
- * (UserProvider): a name and display preferences, never the email
- * address, which is what core restricts. Core also denies view access to
+ * (UserProvider): a uuid and a name, never the email address or the
+ * personal settings, which core restricts. Core also denies view access to
  * other accounts to most roles, so checking stubs would refuse nearly
  * every send while protecting nothing the stub carries. The exemption
  * rests on the stub staying that small.

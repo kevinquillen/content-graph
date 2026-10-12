@@ -220,10 +220,10 @@ independently importable; a failure on chunk N only requires rerunning N,
 not the whole export. The writer refuses to overwrite existing chunks, so
 clean the output directory between runs.
 
-User entities ship as **stripped stubs**: only `uuid`, `name`, `mail`,
-`preferred_langcode`, `preferred_admin_langcode`, and `timezone` cross
-the wire. Password hashes, roles, init mail, and login/access timestamps
-are deliberately omitted. Importers should land stub users blocked until
+User entities ship as **stripped stubs**: only `uuid` and `name` cross
+the wire. Email addresses, password hashes, roles, init mail, language
+and timezone settings, and login/access timestamps are deliberately
+omitted. Importers should land stub users blocked until
 an administrator activates them.
 
 ### Importing a package

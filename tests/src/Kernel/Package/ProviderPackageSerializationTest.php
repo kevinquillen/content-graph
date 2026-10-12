@@ -82,6 +82,9 @@ final class ProviderPackageSerializationTest extends KernelTestBase {
       'name' => 'stripped user',
       'mail' => 'stripped@example.test',
       'pass' => 'should-not-leak',
+      'preferred_langcode' => 'en',
+      'preferred_admin_langcode' => 'en',
+      'timezone' => 'Pacific/Auckland',
       'status' => 1,
     ]);
     $user->save();
@@ -91,7 +94,7 @@ final class ProviderPackageSerializationTest extends KernelTestBase {
     $payload = $provider->serializeForPackage($user);
 
     $kept = array_keys($payload['fields']);
-    $this->assertContains('name', $kept);
+    $this->assertEqualsCanonicalizing(['uuid', 'name'], $kept, 'Only the identity may travel: PackageAccessChecker exempts stubs on that basis.');
     $this->assertNotContains('mail', $kept, 'Email must not travel: PackageAccessChecker exempts stubs on that basis.');
     $this->assertNotContains('pass', $kept, 'Password must not survive the user stub strip.');
     $this->assertNotContains('roles', $kept, 'Role assignments must not be packaged.');

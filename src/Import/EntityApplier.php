@@ -71,9 +71,7 @@ final readonly class EntityApplier implements EntityApplierInterface {
    *   the boundary.
    *
    * Add fields here only when their cross-environment transfer would
-   * constitute a privilege escalation vector. Content-shaped fields
-   * (timezone, preferred_langcode) DO round-trip — they're identity
-   * data, not authorization data.
+   * constitute a privilege escalation vector.
    */
   private const STRIPPED_FIELDS_BY_ENTITY_TYPE = [
     'user' => ['roles'],

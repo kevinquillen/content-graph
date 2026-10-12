@@ -17,8 +17,8 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
  * request updated a user's `access` field which fired
  * hook_entity_update and re-indexed the user with a new content_hash.
  * The import planner would then classify the user as create_revision
- * on the next apply, even though the meaningful payload (name,
- * langcode, timezone) hadn't changed. The fix scopes the hash to the
+ * on the next apply, even though the meaningful payload (the name)
+ * hadn't changed. The fix scopes the hash to the
  * same fields UserProvider ships in packages, so the hash matches what
  * the package actually carries and stays stable across login activity.
  */
@@ -122,10 +122,34 @@ final class GraphIndexerUserHashStabilityTest extends KernelTestBase {
   }
 
   /**
+   * Changing the personal settings does not move the hash either.
+   *
+   * They are not packaged, since only the account owner may view them.
+   */
+  public function testPersonalSettingsChangeDoesNotMoveUserHash(): void {
+    $user = User::create(['name' => 'settings-user', 'timezone' => 'UTC', 'preferred_langcode' => 'en', 'status' => 1]);
+    $user->save();
+
+    $indexer = $this->container->get('content_graph.indexer');
+    $database = $this->container->get('content_graph.database');
+    $indexer->indexEntity($user);
+    $hashBefore = $database->rows('content_graph_entity', ['entity_type' => 'user', 'uuid' => (string) $user->uuid()])[0]['content_hash'];
+
+    $user->set('timezone', 'Pacific/Auckland');
+    $user->set('preferred_langcode', 'de');
+    $user->set('preferred_admin_langcode', 'de');
+    $user->save();
+    $indexer->indexEntity($user);
+    $hashAfter = $database->rows('content_graph_entity', ['entity_type' => 'user', 'uuid' => (string) $user->uuid()])[0]['content_hash'];
+
+    $this->assertSame($hashBefore, $hashAfter);
+  }
+
+  /**
    * Changing a packageable field moves the user's content_hash.
    *
-   * Fields such as name, langcode, and timezone are part of the identity
-   * the package carries, so changing them moves the hash.
+   * The name is the identity the package carries, so changing it moves
+   * the hash.
    */
   public function testPackageableFieldChangesMoveUserHash(): void {
     $user = User::create([
