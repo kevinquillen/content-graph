@@ -40,14 +40,32 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
  *    bumps may also happen via legitimate redeploy — so finding is
  *    a warning, not an error.
  *
- * Both signals are `warning` severity. Operators triage the warning
- * by deploying the source's Component config via `drush cdi` (or
- * whatever workflow handles config). Apply isn't blocked because
- * the same warning will repeat next deploy until the config catches
- * up, and operators may legitimately choose to apply now and fix
- * config later.
+ * Both drift signals are `warning` severity. Operators triage them by
+ * deploying the source's Component config via `drush cdi` (or whatever
+ * workflow handles config). Apply isn't blocked because the same
+ * warning will repeat next deploy until the config catches up, and
+ * operators may legitimately choose to apply now and fix config later.
+ *
+ * 3. **Component absent from the target** — an `error`, and the one
+ *    signal that does block. This was originally skipped on the
+ *    grounds that core's config validation would report it, which is
+ *    not so: `component_id` lives in a JSON column that is never
+ *    checked against live config, which is the same reason this class
+ *    exists. Observed on a real cross-site plan, a page needing 40-odd
+ *    `sdc.haven_theme.*` components planned clean against a target
+ *    holding none of them, and would have applied and rendered empty.
+ *    Unlike drift there is nothing to weigh: the component cannot
+ *    render, and no later stage refuses on its behalf.
  */
 final readonly class CanvasComponentVersionPreflight implements ContentPreflightInterface {
+
+  /**
+   * Cap on component ids named in the missing-component finding.
+   *
+   * A page carrying a whole theme's component set would otherwise bury
+   * every other finding on the plan.
+   */
+  private const MISSING_REPORT_LIMIT = 15;
 
   public function __construct(
     private EntityTypeManagerInterface $entityTypeManager,
@@ -67,14 +85,28 @@ final readonly class CanvasComponentVersionPreflight implements ContentPreflight
     }
     $storage = $this->entityTypeManager->getStorage('component');
     $findings = [];
+    $missing = [];
+
     foreach ($observed as $componentId => $usage) {
       $target = $storage->load($componentId);
-      if ($target === NULL || !method_exists($target, 'toArray')) {
-        // No component on target — the operator will see a missing-
-        // config error from Drupal core's config validation when they
-        // try to use it; we don't pile on here.
+
+      if ($target === NULL) {
+        // Absent, not drifted. This used to be skipped on the grounds
+        // that core's config validation would report it, but there is
+        // no such validation to fall back on: component_id lives in a
+        // JSON column that is never checked against live config, which
+        // is the same reason this class exists at all. Unreported, the
+        // apply succeeds and the page renders as nothing.
+        $missing[] = $componentId;
         continue;
       }
+
+      if (!method_exists($target, 'toArray')) {
+        // Present but not inspectable, so drift cannot be judged. Not
+        // the same as absent, and not worth reporting as a problem.
+        continue;
+      }
+
       $targetArr = $target->toArray();
       $targetProps = $this->extractTargetPropNames($targetArr);
       $targetVersion = $this->extractTargetActiveVersion($targetArr);
@@ -106,6 +138,28 @@ final readonly class CanvasComponentVersionPreflight implements ContentPreflight
         ];
       }
     }
+
+    if ($missing !== []) {
+      sort($missing);
+
+      // An error, unlike the drift findings above. Drift is a judgement
+      // call an operator may accept; a component that is simply not
+      // there cannot render, and no later stage will refuse the apply
+      // on its behalf. One finding rather than one per component: a
+      // page carrying a whole theme's component set would otherwise
+      // bury every other finding on the plan.
+      $findings[] = [
+        'code' => 'canvas_component_missing',
+        'message' => sprintf(
+          '%d Canvas component(s) used by this content do not exist on the target: %s. The pages will apply and render empty until the component config is deployed here.',
+          count($missing),
+          implode(', ', array_slice($missing, 0, self::MISSING_REPORT_LIMIT))
+            . (count($missing) > self::MISSING_REPORT_LIMIT ? ', ...' : ''),
+        ),
+        'severity' => 'error',
+      ];
+    }
+
     return $findings;
   }
 

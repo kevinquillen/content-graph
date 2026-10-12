@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\content_graph_canvas\Plugin\ContentGraphProvider;
 
 use Drupal\content_graph\Field\FieldTypeClassifier;
+use Drupal\canvas\AutoSave\AutoSaveManager;
 use Drupal\content_graph\Text\RichTextEmbedWalkerInterface;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
 use Drupal\content_graph\Package\ContentEntitySerializerInterface;
@@ -82,6 +83,7 @@ final class CanvasPageProvider extends DefaultEntityProvider {
     ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
     ?FieldTypeClassifier $fieldTypeClassifier = NULL,
     ?PathValidatorInterface $pathValidator = NULL,
+    private readonly ?AutoSaveManager $autoSaveManager = NULL,
   ) {
     parent::__construct(
       $configuration,
@@ -110,6 +112,9 @@ final class CanvasPageProvider extends DefaultEntityProvider {
       $container->get(RichTextEmbedWalkerInterface::class),
       $container->get(FieldTypeClassifier::class),
       $container->get('path.validator'),
+      // Nullable so an older Canvas without the auto-save manager, or a
+      // kernel test that does not register it, still builds packages.
+      $container->has(AutoSaveManager::class) ? $container->get(AutoSaveManager::class) : NULL,
     );
   }
 
@@ -137,6 +142,9 @@ final class CanvasPageProvider extends DefaultEntityProvider {
     if (!$entity instanceof ContentEntityInterface) {
       return $payload;
     }
+
+    $this->warnOnPendingAutoSave($entity, $payload);
+
     // Rewrite the components field's per-item inputs JSON in the
     // already-serialized payload. The default serializer emits each
     // field item's columns as an array; we mutate the `inputs` key
@@ -163,7 +171,58 @@ final class CanvasPageProvider extends DefaultEntityProvider {
       // it as JSON string, not parsed array).
       $payload['fields']['components']['values'][$delta]['inputs'] = json_encode($rewritten, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
+
     return $payload;
+  }
+
+  /**
+   * Warns when the page carries Canvas edits that were never published.
+   *
+   * Canvas keeps work in progress in its own key-value store rather
+   * than on the entity, so what an editor sees in the builder can be
+   * ahead of what is saved. Packaging reads the saved field, which is
+   * the right choice: promoting someone's half-finished work by
+   * accident is worse than omitting it.
+   *
+   * Omitting it silently is the problem. Without this the package
+   * builds cleanly, reports success, and simply does not contain what
+   * the editor was looking at when they asked for it, which surfaces
+   * later as "I promoted it and my changes are missing".
+   *
+   * A warning rather than a refusal: exporting the published state is
+   * legitimate and often exactly what was wanted.
+   *
+   * @param \Drupal\Core\Entity\ContentEntityInterface $entity
+   *   The page being packaged.
+   * @param array<string, mixed> $payload
+   *   The payload to append to; the builder surfaces its `warnings`.
+   */
+  private function warnOnPendingAutoSave(ContentEntityInterface $entity, array &$payload): void {
+    if ($this->autoSaveManager === NULL) {
+      return;
+    }
+
+    try {
+      $draft = $this->autoSaveManager->getAutoSaveEntity($entity);
+    }
+    catch (\Throwable $exception) {
+      // Never fail an export over an advisory check.
+      $this->logger->warning('Could not read Canvas auto-save state for @uuid: @message', [
+        '@uuid' => (string) $entity->uuid(),
+        '@message' => $exception->getMessage(),
+      ]);
+
+      return;
+    }
+
+    if ($draft->isEmpty()) {
+      return;
+    }
+
+    $payload['warnings'][] = sprintf(
+      'Canvas page "%s" has unpublished changes in the builder. The package carries the last saved version, not those edits.',
+      (string) $entity->label(),
+    );
   }
 
   /**

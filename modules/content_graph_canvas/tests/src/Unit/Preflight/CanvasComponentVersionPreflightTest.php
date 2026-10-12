@@ -108,16 +108,28 @@ final class CanvasComponentVersionPreflightTest extends TestCase {
   }
 
   /**
-   * Returns no findings when the target Component config is missing.
+   * Reports an error when the target has no such Component config.
+   *
+   * Previously skipped, on the reasoning that core's config validation
+   * would report it. It does not: component_id sits in a JSON column
+   * that is never checked against live config. Left unreported the
+   * apply succeeded and the page rendered empty, which a real
+   * cross-site plan demonstrated against a target holding none of the
+   * source theme's components.
    */
-  public function testSkipsWhenTargetComponentMissing(): void {
+  public function testReportsMissingTargetComponentAsError(): void {
     $payload = $this->makeCanvasPagePayload([
       ['component_id' => self::COMPONENT_ID, 'component_version' => 'v', 'inputs' => ['foo' => 1]],
     ]);
     $etm = $this->makeEtm(self::COMPONENT_ID, NULL, NULL);
 
     $preflight = new CanvasComponentVersionPreflight($etm);
-    $this->assertSame([], $preflight->check($this->makeReader([$payload])));
+    $findings = $preflight->check($this->makeReader([$payload]));
+
+    $this->assertCount(1, $findings);
+    $this->assertSame('canvas_component_missing', $findings[0]['code']);
+    $this->assertSame('error', $findings[0]['severity']);
+    $this->assertStringContainsString(self::COMPONENT_ID, $findings[0]['message']);
   }
 
   /**
