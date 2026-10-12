@@ -1,6 +1,6 @@
 name: 'Content Graph access test'
 type: module
-description: 'Test fixture: restricts named fields so access filtering on previews and packages can be tested.'
+description: 'Test fixture: restricts named fields and private files so access filtering on previews and packages can be tested.'
 package: Testing
 core_version_requirement: ^11.2 || ^12
 hidden: true

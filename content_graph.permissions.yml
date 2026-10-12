@@ -4,7 +4,7 @@ view content graph:
 
 view all content graph entities:
   title: 'View all content graph entities (bypass entity access)'
-  description: 'Skip per-entity and per-field access checks in graph previews and the Content Graph API. Reserved for trusted service accounts (vector-DB indexers, search index rebuilders). Equivalent to admin visibility into the projection.'
+  description: 'Skip per-entity and per-field access checks in graph previews, the Content Graph API and package builds, including the private file download check. Reserved for trusted service accounts (vector-DB indexers, search index rebuilders). Equivalent to admin visibility into the projection.'
   restrict access: true
 
 administer content graph:
@@ -14,7 +14,7 @@ administer content graph:
 
 export content graph packages:
   title: 'Export content graph promotion packages'
-  description: 'Use the promote UI or Drush to package content for export. In the UI, every entity and field the package would carry is checked against the operator''s own view access, and the build is refused if any is hidden. Drush exports are not checked.'
+  description: 'Use the promote UI or Drush to package content for export. In the UI, every entity and field the package would carry is checked against the operator''s own view access, and the build is refused if any is hidden. With private file bytes included, each private file must also be one the operator could download. Drush exports are not checked.'
   restrict access: true
 
 apply content graph imports:

@@ -111,7 +111,8 @@ final class PromoteSelectionForm extends FormBase {
 
     // Checked before the selection is cleared, so a refused operator can
     // go back and narrow it rather than reselect from scratch.
-    $problems = $this->packageAccess->problems($roots, $this->currentUser());
+    $includePrivate = (bool) $form_state->getValue('include_private');
+    $problems = $this->packageAccess->problems($roots, $this->currentUser(), $includePrivate);
     if ($problems !== []) {
       foreach ($problems as $problem) {
         $this->messenger()->addError($problem);
@@ -124,10 +125,7 @@ final class PromoteSelectionForm extends FormBase {
       $this->routeString('display_id'),
     );
 
-    batch_set($this->packageBatch->definition(
-      $roots,
-      (bool) $form_state->getValue('include_private'),
-    ));
+    batch_set($this->packageBatch->definition($roots, $includePrivate));
     $form_state->setRedirectUrl($this->cancelUrl());
   }
 

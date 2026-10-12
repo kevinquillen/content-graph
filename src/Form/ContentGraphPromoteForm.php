@@ -181,7 +181,7 @@ final class ContentGraphPromoteForm extends FormBase {
       return;
     }
 
-    if (!$this->packageAllowed($roots)) {
+    if (!$this->packageAllowed($roots, (bool) $form_state->getValue('include_private'))) {
       $form_state->setRebuild(TRUE);
       return;
     }
@@ -216,7 +216,7 @@ final class ContentGraphPromoteForm extends FormBase {
       return;
     }
 
-    if (!$this->packageAllowed($roots)) {
+    if (!$this->packageAllowed($roots, (bool) $form_state->getValue('include_private'))) {
       $form_state->setRebuild(TRUE);
       return;
     }
@@ -252,12 +252,14 @@ final class ContentGraphPromoteForm extends FormBase {
    *
    * @param list<array{entity_type: string, uuid: string}> $roots
    *   The selected roots.
+   * @param bool $includePrivate
+   *   Whether the package will carry private:// file bytes.
    *
    * @return bool
    *   TRUE when the package may be built.
    */
-  private function packageAllowed(array $roots): bool {
-    $problems = $this->packageAccess->problems($roots, $this->currentUser);
+  private function packageAllowed(array $roots, bool $includePrivate): bool {
+    $problems = $this->packageAccess->problems($roots, $this->currentUser, $includePrivate);
     foreach ($problems as $problem) {
       $this->messenger()->addError($problem);
     }
