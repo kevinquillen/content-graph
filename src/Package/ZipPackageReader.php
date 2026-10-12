@@ -4,14 +4,27 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Package;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
+
 /**
  * ZIP-based promotion package reader.
  *
  * Parses manifest.json, graph.json, and checksums.json eagerly on open()
- * because the planner/validator always read them and they are small. Entity
- * payloads are streamed via iterateEntities() so a 50k-entity package
- * never holds every payload in memory at once. Asset bytes are streamed
- * on demand via extractAssetTo() or openAssetStream().
+ * because the planner/validator always read them. Entity payloads are
+ * streamed via iterateEntities() so a 50k-entity package never holds every
+ * payload in memory at once. Asset bytes are streamed on demand via
+ * extractAssetTo() or openAssetStream().
+ *
+ * Every entry this class decodes in memory is size-capped before it is
+ * inflated, because the decoding happens before PackageValidator gets to
+ * run its zip-bomb checks: open() reads the control files, and the
+ * validator itself iterates the entities. A small control file declaring
+ * gigabytes would otherwise exhaust PHP memory first. The check reads the
+ * declared size from the central directory, which is enough: libzip never
+ * inflates an entry past its declared size, so an archive that understates
+ * one gets a truncated read rather than a larger one. Assets are streamed,
+ * never decoded, so they are bounded by the validator's per-entry limit
+ * instead.
  *
  * Path-traversal defense lives in PackageValidator, not here. The reader
  * exposes raw entry names; validation refuses unsafe ones. Keep this
@@ -20,6 +33,26 @@ namespace Drupal\content_graph\Package;
 final class ZipPackageReader implements PackageReaderInterface {
 
   private const CONTROL_FILES = ['manifest.json', 'graph.json', 'checksums.json', 'assets.json'];
+
+  /**
+   * Default cap on a control file's uncompressed size (128 MiB).
+   *
+   * The graph.json file is the large one: it lists every entity and edge,
+   * which on a package at the 50,000-entry cap reaches tens of megabytes.
+   * Decoding JSON takes several times its size in memory, so far beyond
+   * this the process would run out of memory anyway; failing on the cap
+   * says why.
+   */
+  public const DEFAULT_MAX_CONTROL_FILE_BYTES = 128 * 1024 * 1024;
+
+  /**
+   * Default cap on one entity payload's uncompressed size (32 MiB).
+   *
+   * One entity's fields, including a large Layout Builder or Canvas tree,
+   * are far below this. Before it existed the only bound was the
+   * validator's 2 GiB per-entry limit, which exists for assets.
+   */
+  public const DEFAULT_MAX_ENTITY_FILE_BYTES = 32 * 1024 * 1024;
 
   /**
    * Active archive handle, or NULL when not in an open() session.
@@ -74,6 +107,29 @@ final class ZipPackageReader implements PackageReaderInterface {
    * @var list<string>|null
    */
   private ?array $assetPaths = NULL;
+
+  public function __construct(
+    private readonly int $maxControlFileBytes = self::DEFAULT_MAX_CONTROL_FILE_BYTES,
+    private readonly int $maxEntityFileBytes = self::DEFAULT_MAX_ENTITY_FILE_BYTES,
+  ) {
+  }
+
+  /**
+   * Service factory that reads the caps from content_graph.async config.
+   *
+   * A missing or non-positive value falls back to the default, so a site
+   * whose config predates these keys gets the defaults.
+   */
+  public static function fromConfig(ConfigFactoryInterface $configFactory): self {
+    $config = $configFactory->get('content_graph.async');
+    $control = (int) $config->get('package_max_control_file_bytes');
+    $entity = (int) $config->get('package_max_entity_file_bytes');
+
+    return new self(
+      maxControlFileBytes: $control > 0 ? $control : self::DEFAULT_MAX_CONTROL_FILE_BYTES,
+      maxEntityFileBytes: $entity > 0 ? $entity : self::DEFAULT_MAX_ENTITY_FILE_BYTES,
+    );
+  }
 
   /**
    * {@inheritdoc}
@@ -163,8 +219,8 @@ final class ZipPackageReader implements PackageReaderInterface {
   public function iterateEntities(): \Generator {
     $this->assertOpen();
     foreach ($this->entityPaths ?? [] as $path) {
-      $contents = $this->zip->getFromName($path);
-      if ($contents === FALSE) {
+      $contents = $this->readBounded($path, $this->maxEntityFileBytes);
+      if ($contents === NULL) {
         // Should not happen because indexEntries() saw it, but keep the
         // loop resilient to mid-iteration archive issues.
         continue;
@@ -259,8 +315,8 @@ final class ZipPackageReader implements PackageReaderInterface {
    * Reads and JSON-decodes a control file. Throws when the file is missing.
    */
   private function readJson(string $name): array {
-    $contents = $this->zip->getFromName($name);
-    if ($contents === FALSE) {
+    $contents = $this->readBounded($name, $this->maxControlFileBytes);
+    if ($contents === NULL) {
       throw new \RuntimeException(sprintf('Required package file %s is missing.', $name));
     }
     return json_decode($contents, TRUE, 512, JSON_THROW_ON_ERROR);
@@ -270,11 +326,46 @@ final class ZipPackageReader implements PackageReaderInterface {
    * Reads and JSON-decodes an optional control file. Returns NULL when absent.
    */
   private function readOptionalJson(string $name): ?array {
-    $contents = $this->zip->getFromName($name);
-    if ($contents === FALSE) {
+    $contents = $this->readBounded($name, $this->maxControlFileBytes);
+    if ($contents === NULL) {
       return NULL;
     }
     return json_decode($contents, TRUE, 512, JSON_THROW_ON_ERROR);
+  }
+
+  /**
+   * Reads one entry into memory, refusing it if it would exceed a cap.
+   *
+   * @param string $name
+   *   The entry name.
+   * @param int $limit
+   *   The most uncompressed bytes the entry may hold.
+   *
+   * @return string|null
+   *   The entry's contents, or NULL when the archive has no such entry.
+   *
+   * @throws \Drupal\content_graph\Package\PackageEntryTooLargeException
+   *   When the entry declares more than $limit.
+   */
+  private function readBounded(string $name, int $limit): ?string {
+    $stat = $this->zip->statName($name);
+    if ($stat === FALSE) {
+      return NULL;
+    }
+
+    $declared = (int) ($stat['size'] ?? 0);
+    if ($declared > $limit) {
+      throw new PackageEntryTooLargeException(sprintf(
+        'Package entry %s declares %d bytes uncompressed, above the %d byte limit for it; refused before decompressing.',
+        $name,
+        $declared,
+        $limit,
+      ));
+    }
+
+    $contents = $this->zip->getFromName($name);
+
+    return $contents === FALSE ? NULL : $contents;
   }
 
   /**

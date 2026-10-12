@@ -91,6 +91,9 @@ services:
 
   content_graph.package.reader:
     class: Drupal\content_graph\Package\ZipPackageReader
+    factory: ['Drupal\content_graph\Package\ZipPackageReader', 'fromConfig']
+    arguments:
+      - '@config.factory'
     shared: false
   Drupal\content_graph\Package\PackageReaderInterface: '@content_graph.package.reader'
 
