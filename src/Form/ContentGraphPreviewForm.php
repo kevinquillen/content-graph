@@ -230,10 +230,14 @@ final class ContentGraphPreviewForm extends FormBase {
         '#type' => 'details',
         '#title' => $this->t('Preview JSON'),
         '#open' => FALSE,
+        // As a child rather than #value: html_tag only admin-filters its
+        // #value, which still lets markup inside an entity label render.
         'value' => [
           '#type' => 'html_tag',
           '#tag' => 'pre',
-          '#value' => json_encode($preview, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR),
+          'json' => [
+            '#plain_text' => json_encode($preview, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR),
+          ],
         ],
       ],
     ];
