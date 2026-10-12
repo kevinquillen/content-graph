@@ -14,7 +14,7 @@ administer content graph:
 
 export content graph packages:
   title: 'Export content graph promotion packages'
-  description: 'Use the promote UI or Drush to package content for export.'
+  description: 'Use the promote UI or Drush to package content for export. In the UI, every entity and field the package would carry is checked against the operator''s own view access, and the build is refused if any is hidden. Drush exports are not checked.'
   restrict access: true
 
 apply content graph imports:

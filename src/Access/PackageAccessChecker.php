@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\content_graph\Access;
+
+use Drupal\content_graph\GraphTraversalInterface;
+use Drupal\content_graph\SensitiveFieldRedactor;
+use Drupal\content_graph\TrashAwareLoader;
+use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Session\AccountInterface;
+
+/**
+ * Decides whether an account may package a closure, before it is built.
+ *
+ * The package builder walks the whole dependency closure and serializes
+ * every stored field, because it also serves system work such as Drush
+ * exports, where there is no user to ask. Checking only the roots, as the
+ * dispatcher did, let a sender push anything a viewable root referenced
+ * and any field on it, regardless of their own access, to a destination.
+ *
+ * This fails closed. Dropping what the sender cannot see would change
+ * what a package means on the target, so instead the whole package is
+ * refused, with one line per thing that blocked it: each field the sender
+ * cannot read, and each reference, named by the visible entity and field
+ * it comes from, that leads to content they cannot view. Hidden content
+ * itself is never named.
+ *
+ * Checked per translation, since a package carries every translation and
+ * access can differ by language. Entity access goes through
+ * GraphAccessWrapper, so inline blocks take their parent's access as they
+ * do in the previews, and its bypass permission applies here as well.
+ *
+ * User entities are exempt. They are packaged as fixed attribution stubs
+ * (UserProvider), whose fields the sender does not choose, and core lets
+ * only administrators view another account's email and settings, so
+ * checking them would refuse nearly every send by anyone else.
+ */
+final readonly class PackageAccessChecker {
+
+  /**
+   * Entity types packaged as stubs rather than as content.
+   */
+  private const STUB_ENTITY_TYPES = ['user'];
+
+  public function __construct(
+    private GraphTraversalInterface $traversal,
+    private TrashAwareLoader $loader,
+    private GraphAccessWrapper $access,
+    private SensitiveFieldRedactor $redactor,
+    private EntityTypeManagerInterface $entityTypeManager,
+  ) {
+  }
+
+  /**
+   * Refuses the package when any of it is hidden from the account.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The roots the package will be built from.
+   * @param \Drupal\Core\Session\AccountInterface $account
+   *   The account the package is being built for.
+   *
+   * @throws \Drupal\content_graph\Access\PackageAccessDeniedException
+   *   Listing everything that blocked it.
+   */
+  public function assertCanPackage(array $roots, AccountInterface $account): void {
+    $problems = $this->problems($roots, $account);
+    if ($problems !== []) {
+      throw new PackageAccessDeniedException($problems);
+    }
+  }
+
+  /**
+   * Lists what would stop the account packaging these roots.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The roots the package will be built from.
+   * @param \Drupal\Core\Session\AccountInterface $account
+   *   The account the package is being built for.
+   *
+   * @return list<string>
+   *   One readable line per problem, or an empty list when it may proceed.
+   */
+  public function problems(array $roots, AccountInterface $account): array {
+    if ($this->access->hasBypass($account)) {
+      return [];
+    }
+
+    $closure = $this->traversal->dependencyClosure($roots);
+    $entities = $this->load($closure['entities'] ?? []);
+
+    $hidden = [];
+    $problems = [];
+    foreach ($entities as $key => $entity) {
+      if (in_array($entity->getEntityTypeId(), self::STUB_ENTITY_TYPES, TRUE)) {
+        continue;
+      }
+
+      if (!$this->canViewEveryTranslation($entity, $account)) {
+        $hidden[$key] = TRUE;
+        continue;
+      }
+
+      foreach ($this->unreadableFields($entity, $account) as $fieldName) {
+        $problems[] = sprintf('%s cannot be sent: you cannot view its %s field.', $this->describe($entity), $fieldName);
+      }
+    }
+
+    return array_merge($this->hiddenReferenceProblems($closure['edges'] ?? [], $entities, $hidden), $problems);
+  }
+
+  /**
+   * Loads the closure's entities, keyed by "entity_type:uuid".
+   *
+   * Trash-aware, since a trashed entity is still packaged.
+   *
+   * @return array<string, \Drupal\Core\Entity\EntityInterface>
+   *   The loaded entities. Rows with no entity behind them are omitted;
+   *   the builder reports those as missing on its own.
+   */
+  private function load(array $rows): array {
+    $uuids = [];
+    foreach ($rows as $row) {
+      $type = (string) ($row['entity_type'] ?? '');
+      if ($type !== '' && $this->entityTypeManager->hasDefinition($type)) {
+        $uuids[$type][] = (string) ($row['uuid'] ?? '');
+      }
+    }
+
+    $entities = [];
+    foreach ($uuids as $type => $list) {
+      foreach ($this->loader->loadByUuids($type, array_values(array_unique($list))) as $uuid => $entity) {
+        $entities[$type . ':' . $uuid] = $entity;
+      }
+    }
+
+    return $entities;
+  }
+
+  /**
+   * Returns whether the account may view every translation of the entity.
+   */
+  private function canViewEveryTranslation(EntityInterface $entity, AccountInterface $account): bool {
+    foreach ($this->translations($entity) as $translation) {
+      if (!$this->access->canViewEntity($translation, $account)) {
+        return FALSE;
+      }
+    }
+
+    return TRUE;
+  }
+
+  /**
+   * Returns the names of stored, non-empty fields the account cannot view.
+   *
+   * Only fields that would be serialized are checked: computed fields are
+   * not stored, empty ones are omitted from the payload, and denylisted
+   * ones are redacted whoever sends them. A field shared across
+   * translations is checked once.
+   *
+   * @return list<string>
+   *   The unreadable field names.
+   */
+  private function unreadableFields(EntityInterface $entity, AccountInterface $account): array {
+    if (!$entity instanceof ContentEntityInterface) {
+      return [];
+    }
+
+    $unreadable = [];
+    foreach ($this->translations($entity) as $translation) {
+      foreach ($translation->getFieldDefinitions() as $fieldName => $definition) {
+        if (isset($unreadable[$fieldName]) || $definition->isComputed() || $this->redactor->isRedacted($fieldName)) {
+          continue;
+        }
+        if (!$translation->isDefaultTranslation() && !$definition->isTranslatable()) {
+          continue;
+        }
+        if ($translation->get($fieldName)->isEmpty()) {
+          continue;
+        }
+        if (!$this->access->canViewField($translation, $fieldName, $account)) {
+          $unreadable[$fieldName] = $fieldName;
+        }
+      }
+    }
+
+    return array_values($unreadable);
+  }
+
+  /**
+   * Describes each reference from visible content to hidden content.
+   *
+   * Named by the visible entity and the field, never by the target, so
+   * the sender learns where the problem is without learning what it is.
+   * Hidden content reachable only through other hidden content is covered
+   * by the line for the first hidden entity on its path.
+   *
+   * @param list<array> $edges
+   *   The closure's edges.
+   * @param array<string, \Drupal\Core\Entity\EntityInterface> $entities
+   *   The loaded closure, keyed by "entity_type:uuid".
+   * @param array<string, true> $hidden
+   *   Keys of the entities the account cannot view.
+   *
+   * @return list<string>
+   *   One line per referring entity and field.
+   */
+  private function hiddenReferenceProblems(array $edges, array $entities, array $hidden): array {
+    if ($hidden === []) {
+      return [];
+    }
+
+    $problems = [];
+    foreach ($edges as $edge) {
+      $target = $edge['target_entity_type'] . ':' . $edge['target_uuid'];
+      $source = $edge['source_entity_type'] . ':' . $edge['source_uuid'];
+      if (!isset($hidden[$target]) || isset($hidden[$source]) || !isset($entities[$source])) {
+        continue;
+      }
+
+      $problems[$source . '|' . $edge['field_name']] = sprintf(
+        '%s cannot be sent: its %s field references content you cannot view.',
+        $this->describe($entities[$source]),
+        $edge['field_name'],
+      );
+    }
+
+    // Every hidden entity reachable from a visible one is covered above, so
+    // this only fires when a root itself is hidden.
+    if ($problems === []) {
+      $problems[] = 'The selection includes content you cannot view.';
+    }
+
+    return array_values($problems);
+  }
+
+  /**
+   * Returns the entity and each of its translations.
+   *
+   * @return list<\Drupal\Core\Entity\EntityInterface>
+   *   The default translation first.
+   */
+  private function translations(EntityInterface $entity): array {
+    if (!$entity instanceof ContentEntityInterface) {
+      return [$entity];
+    }
+
+    $translations = [];
+    foreach (array_keys($entity->getTranslationLanguages()) as $langcode) {
+      $translations[] = $entity->getTranslation($langcode);
+    }
+
+    return $translations;
+  }
+
+  /**
+   * Names an entity the account can see, for a problem line.
+   */
+  private function describe(EntityInterface $entity): string {
+    return sprintf(
+      '%s "%s" (%s)',
+      $entity->getEntityType()->getLabel(),
+      $entity->label() ?? $entity->uuid(),
+      $entity->uuid(),
+    );
+  }
+
+}

@@ -5,7 +5,7 @@ administer content graph staging:
 
 send content graph to staging:
   title: 'Send content to a remote destination'
-  description: 'Use the Send to remote bulk action and per-entity operation to dispatch packages to configured destinations.'
+  description: 'Use the Send to remote bulk action and per-entity operation to dispatch packages to configured destinations. Every entity and field the package would carry is checked against the sender''s own view access, and the dispatch is refused if any is hidden.'
 
 dispatch to protected destinations:
   title: 'Dispatch to protected destinations'

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_staging\Dispatch;
 
+use Drupal\content_graph\Access\PackageAccessChecker;
 use Drupal\content_graph\Import\Async\AsyncRemoteImportClientInterface;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\content_graph\TrashAwareLoader;
@@ -62,6 +63,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     private ConfigFactoryInterface $configFactory,
     private LoggerChannelInterface $logger,
     private TrashAwareLoader $trashAwareLoader,
+    private PackageAccessChecker $packageAccess,
   ) {
   }
 
@@ -113,12 +115,14 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       throw new \RuntimeException(sprintf('Key "%s" resolved to empty value — check Key module configuration.', $destination->getKeyId()));
     }
 
-    // Verify the current user has view-access to each declared root.
-    // The package builder doesn't check — it can't, since it's also
-    // used by the indexer/rebuilder which legitimately walk everything
-    // as a system task. The access gate belongs on the dispatch path,
-    // because that's where the operator's identity matters.
+    // Verify the current user can view each declared root, then all of
+    // what the package will carry. The package builder doesn't check — it
+    // can't, since it's also used by the indexer/rebuilder which
+    // legitimately walk everything as a system task. The access gate
+    // belongs on the dispatch path, because that's where the operator's
+    // identity matters.
     $this->assertRootAccess($roots);
+    $this->packageAccess->assertCanPackage($roots, $this->currentUser);
 
     $operatorUuid ??= $this->currentUserUuid();
     $packagePath = $this->reserveTempPath();
@@ -157,6 +161,7 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
       throw new \RuntimeException(sprintf('Key "%s" resolved empty.', $destination->getKeyId()));
     }
     $this->assertRootAccess($roots);
+    $this->packageAccess->assertCanPackage($roots, $this->currentUser);
 
     $operatorUuid ??= $this->currentUserUuid();
     $packagePath = $this->reserveTempPath();
