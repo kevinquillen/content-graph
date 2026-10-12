@@ -8,6 +8,7 @@ use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Url;
+use Drupal\content_graph\Access\PackageAccessChecker;
 use Drupal\content_graph\SelectionStore;
 use Drupal\content_graph\TrashAwareLoader;
 use Drupal\content_graph_bulk\PackageBatch;
@@ -26,6 +27,7 @@ final class PromoteSelectionForm extends FormBase {
     protected SelectionStore $selectionStore,
     protected TrashAwareLoader $loader,
     protected PackageBatch $packageBatch,
+    protected PackageAccessChecker $packageAccess,
   ) {
   }
 
@@ -37,6 +39,7 @@ final class PromoteSelectionForm extends FormBase {
       $container->get('content_graph_bulk.selection_store'),
       $container->get(TrashAwareLoader::class),
       $container->get(PackageBatch::class),
+      $container->get(PackageAccessChecker::class),
     );
   }
 
@@ -103,6 +106,16 @@ final class PromoteSelectionForm extends FormBase {
     $roots = $form_state->get('roots') ?? [];
     if ($roots === []) {
       $this->messenger()->addError($this->t('Nothing is selected.'));
+      return;
+    }
+
+    // Checked before the selection is cleared, so a refused operator can
+    // go back and narrow it rather than reselect from scratch.
+    $problems = $this->packageAccess->problems($roots, $this->currentUser());
+    if ($problems !== []) {
+      foreach ($problems as $problem) {
+        $this->messenger()->addError($problem);
+      }
       return;
     }
 

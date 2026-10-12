@@ -104,10 +104,19 @@ the `file` provider (reads from a path outside the repo).
   a destination is marked Protected (production-grade environments).
   Restrict to release managers / senior editors.
 
-The dispatcher also verifies the current user has `view`-access to
-each root entity before serializing. Editors with `send content
-graph to staging` but restricted view-access (e.g. department-
-scoped roles) cannot exfiltrate hidden content via Send to remote.
+Before building, the dispatcher checks the sender's own `view` access
+against everything the package would carry, not just the roots: every
+entity in the dependency closure, every translation, and every stored
+field. If any of it is hidden from the sender the dispatch is refused
+outright, with one line per problem naming the visible entity and field
+it comes from, never the hidden content itself. Editors with `send
+content graph to staging` but restricted view access (e.g.
+department-scoped roles) therefore cannot push hidden content via Send
+to remote.
+
+User entities are exempt: they travel as fixed attribution stubs, and
+core shows another account's email and settings only to administrators.
+Holders of `view all content graph entities` skip the check.
 
 ## Sensitive field handling
 

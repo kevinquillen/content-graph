@@ -164,6 +164,16 @@ services:
       - '@content_graph.database'
   Drupal\content_graph\Access\GraphAccessWrapper: '@content_graph.access_wrapper'
 
+  content_graph.package_access_checker:
+    class: Drupal\content_graph\Access\PackageAccessChecker
+    arguments:
+      - '@content_graph.traversal'
+      - '@content_graph.trash_aware_loader'
+      - '@content_graph.access_wrapper'
+      - '@content_graph.sensitive_field_redactor'
+      - '@entity_type.manager'
+  Drupal\content_graph\Access\PackageAccessChecker: '@content_graph.package_access_checker'
+
   content_graph.import.trash_state_applier:
     class: Drupal\content_graph\Import\TrashStateApplier
     arguments:

@@ -6,6 +6,7 @@ namespace Drupal\content_graph\Form;
 
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
+use Drupal\content_graph\Access\PackageAccessChecker;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -49,6 +50,7 @@ final class ContentGraphPromoteForm extends FormBase {
     protected EntityTypeBundleInfoInterface $bundleInfo,
     protected FileSystemInterface $fileSystem,
     protected AccountInterface $currentUser,
+    protected PackageAccessChecker $packageAccess,
   ) {
   }
 
@@ -62,6 +64,7 @@ final class ContentGraphPromoteForm extends FormBase {
       $container->get('entity_type.bundle.info'),
       $container->get('file_system'),
       $container->get('current_user'),
+      $container->get(PackageAccessChecker::class),
     );
   }
 
@@ -178,6 +181,11 @@ final class ContentGraphPromoteForm extends FormBase {
       return;
     }
 
+    if (!$this->packageAllowed($roots)) {
+      $form_state->setRebuild(TRUE);
+      return;
+    }
+
     $preview = $this->packageBuilder->preview(
       roots: $roots,
       operatorUuid: $this->operatorUuid(),
@@ -208,6 +216,11 @@ final class ContentGraphPromoteForm extends FormBase {
       return;
     }
 
+    if (!$this->packageAllowed($roots)) {
+      $form_state->setRebuild(TRUE);
+      return;
+    }
+
     $tempPath = $this->fileSystem->tempnam('temporary://', 'cg-package-');
     $tempReal = $tempPath === FALSE ? FALSE : $this->fileSystem->realpath($tempPath);
     if ($tempReal === FALSE) {
@@ -229,6 +242,27 @@ final class ContentGraphPromoteForm extends FormBase {
     $response->headers->set('Content-Type', 'application/zip');
     $response->deleteFileAfterSend(TRUE);
     $form_state->setResponse($response);
+  }
+
+  /**
+   * Reports each thing the operator may not package, and whether any was.
+   *
+   * The builder serializes the whole closure regardless of who asked, so
+   * a form building on someone's behalf has to ask first.
+   *
+   * @param list<array{entity_type: string, uuid: string}> $roots
+   *   The selected roots.
+   *
+   * @return bool
+   *   TRUE when the package may be built.
+   */
+  private function packageAllowed(array $roots): bool {
+    $problems = $this->packageAccess->problems($roots, $this->currentUser);
+    foreach ($problems as $problem) {
+      $this->messenger()->addError($problem);
+    }
+
+    return $problems === [];
   }
 
   /**

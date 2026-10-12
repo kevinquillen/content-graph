@@ -43,6 +43,7 @@ services:
       - '@config.factory'
       - '@logger.channel.content_graph_staging'
       - '@content_graph.trash_aware_loader'
+      - '@content_graph.package_access_checker'
   Drupal\content_graph_staging\Dispatch\StagingDispatcherInterface: '@content_graph_staging.dispatcher'
 
   content_graph_staging.retention:
