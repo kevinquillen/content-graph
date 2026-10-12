@@ -65,8 +65,9 @@ package_max_compression_ratio: 1000
 # Maximum uncompressed size, in bytes, of a control file (manifest.json,
 # graph.json, checksums.json, assets.json) and of one entity payload.
 # These entries are decoded in memory, and the reader refuses one that
-# declares more than its cap before decompressing it, since that happens
-# ahead of the validator's other zip-bomb checks. graph.json grows
+# declares more than its cap before decompressing it, or that inflates
+# past it whatever it declares, since that happens ahead of the
+# validator's other zip-bomb checks. graph.json grows
 # with the package, so the control cap is the one a very large export
 # might need raised; 128 MiB and 32 MiB by default.
 package_max_control_file_bytes: 134217728

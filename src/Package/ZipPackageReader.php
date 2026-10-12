@@ -19,11 +19,12 @@ use Drupal\Core\Config\ConfigFactoryInterface;
  * inflated, because the decoding happens before PackageValidator gets to
  * run its zip-bomb checks: open() reads the control files, and the
  * validator itself iterates the entities. A small control file declaring
- * gigabytes would otherwise exhaust PHP memory first. The check reads the
- * declared size from the central directory, which is enough: libzip never
- * inflates an entry past its declared size, so an archive that understates
- * one gets a truncated read rather than a larger one. Assets are streamed,
- * never decoded, so they are bounded by the validator's per-entry limit
+ * gigabytes would otherwise exhaust PHP memory first. Two checks, because
+ * the central directory is the archive's own claim: the declared size is
+ * refused up front, cheaply, and the read itself is a counted stream that
+ * stops one byte past the cap, so an archive understating an entry is
+ * refused on the bytes it actually inflates. Assets are streamed, never
+ * decoded, so they are bounded by the validator's per-entry limit
  * instead.
  *
  * Path-traversal defense lives in PackageValidator, not here. The reader
@@ -345,7 +346,7 @@ final class ZipPackageReader implements PackageReaderInterface {
    *   The entry's contents, or NULL when the archive has no such entry.
    *
    * @throws \Drupal\content_graph\Package\PackageEntryTooLargeException
-   *   When the entry declares more than $limit.
+   *   When the entry declares, or inflates to, more than $limit.
    */
   private function readBounded(string $name, int $limit): ?string {
     $stat = $this->zip->statName($name);
@@ -363,9 +364,32 @@ final class ZipPackageReader implements PackageReaderInterface {
       ));
     }
 
-    $contents = $this->zip->getFromName($name);
+    $stream = $this->zip->getStream($name);
+    if ($stream === FALSE) {
+      return NULL;
+    }
 
-    return $contents === FALSE ? NULL : $contents;
+    try {
+      $contents = stream_get_contents($stream, $limit + 1);
+    }
+    finally {
+      fclose($stream);
+    }
+
+    if ($contents === FALSE) {
+      return NULL;
+    }
+
+    if (strlen($contents) > $limit) {
+      throw new PackageEntryTooLargeException(sprintf(
+        'Package entry %s inflates past the %d byte limit for it, despite declaring %d bytes; refused.',
+        $name,
+        $limit,
+        $declared,
+      ));
+    }
+
+    return $contents;
   }
 
   /**

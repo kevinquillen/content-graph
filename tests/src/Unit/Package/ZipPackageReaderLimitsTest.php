@@ -142,14 +142,13 @@ final class ZipPackageReaderLimitsTest extends UnitTestCase {
   }
 
   /**
-   * An archive that understates a size cannot make the reader inflate more.
+   * An archive that understates a size is refused on the bytes it inflates.
    *
-   * The cap trusts the declared size, which would be a hole if the reader
-   * then inflated the entry's real contents. It does not: libzip stops at
-   * the declared size, so a lie yields a truncated read, which then fails
-   * to decode. This pins that behaviour, because the cap depends on it.
+   * The declared size passes the up-front check here, so only the counted
+   * read stands between the entry and memory. It stops one byte past the
+   * cap, so the refusal costs the cap, not the entry's real size.
    */
-  public function testUnderstatedSizeYieldsTruncatedRead(): void {
+  public function testUnderstatedSizeIsRefusedByTheCountedRead(): void {
     $real = $this->paddedJson(self::OVERSIZED);
     $path = $this->archive(['manifest.json' => $real] + $this->controlFiles());
     $this->falsifyDeclaredSize($path, strlen($real), 100);
@@ -159,10 +158,10 @@ final class ZipPackageReaderLimitsTest extends UnitTestCase {
     $baseline = memory_get_usage();
     try {
       $reader->open($path);
-      $this->fail('A truncated manifest decoded.');
+      $this->fail('An entry understating its size was read in full.');
     }
-    catch (\JsonException) {
-      $this->addToAssertionCount(1);
+    catch (PackageEntryTooLargeException $e) {
+      $this->assertStringContainsString('inflates past', $e->getMessage());
     }
 
     $this->assertLessThan(self::OVERSIZED / 4, memory_get_peak_usage() - $baseline);
