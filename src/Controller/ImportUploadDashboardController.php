@@ -21,7 +21,8 @@ use Drupal\Core\Database\Statement\FetchAs;
  * Operator visibility: an abandoned upload (user previewed, walked
  * away) is invisible until cron's file retention sweeps it. This
  * page surfaces what's currently parked so an operator can spot
- * stale uploads, confirm ownership, or delete manually.
+ * stale uploads, confirm ownership, or delete manually through
+ * ImportUploadDeleteForm.
  *
  * Queries `file_managed` filtered by URI prefix rather than scanning
  * the filesystem — the file entity is the source of truth for owner,
@@ -108,32 +109,6 @@ final class ImportUploadDashboardController extends ControllerBase {
         '#empty' => $this->t('No pending import uploads.'),
       ],
       '#cache' => ['max-age' => 0],
-    ];
-  }
-
-  /**
-   * Confirms + deletes a single uploaded file.
-   *
-   * Permission check on the route already gates this; we additionally
-   * scope to URIs under UPLOAD_BASE_URI so an admin can't accidentally
-   * delete an unrelated file by passing an arbitrary fid.
-   */
-  public function deleteUpload(int $fid): array {
-    $file = $this->etm->getStorage('file')->load($fid);
-    if ($file === NULL) {
-      return ['#markup' => '<p>' . $this->t('File not found.') . '</p>'];
-    }
-    $base = ContentGraphImportForm::UPLOAD_BASE_URI . '/';
-    if (!str_starts_with((string) $file->getFileUri(), $base)) {
-      // Refuse — fid points outside the upload base. The route filter
-      // catches misroutes / mistyped URLs; this catches forged ones.
-      return ['#markup' => '<p>' . $this->t('Refused: file is not an import upload.') . '</p>'];
-    }
-    $file->delete();
-    $this->messenger()->addStatus($this->t('Deleted upload @name.', ['@name' => $file->getFilename()]));
-    return [
-      '#type' => 'markup',
-      '#markup' => '<p><a href="' . Url::fromRoute('content_graph.import_upload_dashboard')->toString() . '">' . $this->t('Back to uploads') . '</a></p>',
     ];
   }
 
