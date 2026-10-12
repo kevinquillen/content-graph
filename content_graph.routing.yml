@@ -74,7 +74,7 @@ content_graph.inventory:
 content_graph.import_upload_delete:
   path: '/admin/config/content-graph/uploads/{fid}/delete'
   defaults:
-    _controller: '\Drupal\content_graph\Controller\ImportUploadDashboardController::deleteUpload'
+    _form: '\Drupal\content_graph\Form\ImportUploadDeleteForm'
     _title: 'Delete upload'
   requirements:
     _permission: 'apply content graph imports'
