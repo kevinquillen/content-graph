@@ -7,6 +7,7 @@ namespace Drupal\content_graph\Controller;
 use Drupal\Core\Url;
 use Drupal\layout_builder\Section;
 use Drupal\Core\Field\FieldItemListInterface;
+use Drupal\content_graph\Access\GraphAccessWrapper;
 use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\content_graph\GraphLiveIndexerInterface;
 use Drupal\content_graph\GraphNormalizer;
@@ -25,6 +26,13 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Renders content graph previews for entity local tasks.
+ *
+ * The JSON endpoints take an entity type and UUID straight from the path,
+ * so unlike the local-task pages they get no `_entity_access` check from
+ * the router. Every entity, field and edge they return is filtered here
+ * through the same GraphAccessWrapper the Content Graph API uses, and an
+ * entity the viewer cannot see is reported as not found rather than
+ * forbidden, so the response does not confirm that it exists.
  */
 final class ContentGraphEntityPreviewController extends ControllerBase {
 
@@ -45,6 +53,8 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
    *   The layout position cache.
    * @param \Drupal\Core\Entity\EntityRepositoryInterface $entityRepository
    *   The entity repository.
+   * @param \Drupal\content_graph\Access\GraphAccessWrapper $access
+   *   Filters entities, fields and edges to what the viewer may see.
    */
   public function __construct(
     private readonly GraphLiveIndexerInterface $graphLiveIndexer,
@@ -54,6 +64,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     private readonly SensitiveFieldRedactor $redactor,
     private readonly LayoutPositionCache $layoutCache,
     private readonly EntityRepositoryInterface $entityRepository,
+    private readonly GraphAccessWrapper $access,
   ) {
   }
 
@@ -75,6 +86,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       $container->get('content_graph.sensitive_field_redactor'),
       $container->get('content_graph.layout_position_cache'),
       $container->get('entity.repository'),
+      $container->get('content_graph.access_wrapper'),
     );
   }
 
@@ -138,13 +150,26 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       ], 500);
     }
 
+    $account = $this->currentUser();
+    if ($entity instanceof EntityInterface && !$this->access->canViewEntity($entity, $account)) {
+      throw new NotFoundHttpException();
+    }
+
     $row = $this->graphDatabase->rows('content_graph_entity', [
       'entity_type' => $entity_type,
       'uuid' => $uuid,
     ])[0] ?? NULL;
 
-    if (!$entity instanceof EntityInterface && $row === NULL) {
+    // A row with no entity behind it outlived a hard delete. There is
+    // nothing left to check access against, so only the bypass sees it.
+    if (!$entity instanceof EntityInterface && ($row === NULL || !$this->access->hasBypass($account))) {
       throw new NotFoundHttpException();
+    }
+
+    // The stored document carries every field value, unfiltered, and
+    // `normalized` below already serves the same data filtered.
+    if (is_array($row)) {
+      unset($row['document']);
     }
 
     try {
@@ -156,6 +181,14 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       $normalized = ['error' => $e->getMessage()];
     }
 
+    if ($entity instanceof ContentEntityInterface && is_array($normalized['fields'] ?? NULL)) {
+      $normalized['fields'] = array_filter(
+        $normalized['fields'],
+        fn (string $fieldName): bool => $this->access->canViewField($entity, $fieldName, $account),
+        ARRAY_FILTER_USE_KEY,
+      );
+    }
+
     $payload = [
       'schema' => 'drupal-content-graph-entity/v1',
       'entity_type' => $entity_type,
@@ -163,11 +196,7 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       'exists' => $entity instanceof EntityInterface,
       'graph_row' => $row,
       'fields' => $entity instanceof ContentEntityInterface ? $this->readableFields($entity) : NULL,
-      'outgoing_edges' => $this->graphDatabase->rows(
-        'content_graph_edge',
-        ['source_entity_type' => $entity_type, 'source_uuid' => $uuid],
-        ['field_name' => 'ASC', 'delta' => 'ASC'],
-      ),
+      'outgoing_edges' => $this->visibleOutgoingEdges($entity_type, $uuid),
       'asset' => $entity_type === 'file'
         ? ($this->graphDatabase->rows('content_graph_asset', ['file_uuid' => $uuid])[0] ?? NULL)
         : NULL,
@@ -177,6 +206,36 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
     $response = new JsonResponse($payload, 200, [], FALSE);
     $response->setEncodingOptions(JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     return $response;
+  }
+
+  /**
+   * Returns the entity's outgoing edges the viewer may see.
+   *
+   * Filtered as a one-hop closure so the rules match the graph endpoints
+   * exactly: an edge survives only when the viewer can read the field that
+   * produced it and can view the entity at its far end.
+   */
+  private function visibleOutgoingEdges(string $entityType, string $uuid): array {
+    $edges = $this->graphDatabase->rows(
+      'content_graph_edge',
+      ['source_entity_type' => $entityType, 'source_uuid' => $uuid],
+      ['field_name' => 'ASC', 'delta' => 'ASC'],
+    );
+
+    $rows = [['entity_type' => $entityType, 'uuid' => $uuid]];
+    foreach ($edges as $edge) {
+      $rows[] = [
+        'entity_type' => (string) ($edge['target_entity_type'] ?? ''),
+        'uuid' => (string) ($edge['target_uuid'] ?? ''),
+      ];
+    }
+
+    $filtered = $this->access->filterClosure(
+      ['entities' => $rows, 'edges' => $edges, 'missing' => [], 'cycles' => []],
+      $this->currentUser(),
+    );
+
+    return $filtered['edges'];
   }
 
   /**
@@ -235,6 +294,9 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
         continue;
       }
       if (in_array($definition->getType(), $reference_field_types, TRUE)) {
+        continue;
+      }
+      if (!$this->access->canViewField($entity, $field_name, $this->currentUser())) {
         continue;
       }
       if ($this->redactor->isRedacted($field_name)) {
@@ -469,16 +531,21 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       throw new NotFoundHttpException();
     }
     $entity = $this->loadEntityForPanel($entity_type, $uuid);
-    if (!$entity instanceof EntityInterface) {
+    if (!$entity instanceof EntityInterface || !$this->access->canViewEntity($entity, $this->currentUser())) {
       throw new NotFoundHttpException();
     }
+
     $this->graphLiveIndexer->indexDependencyClosure($entity);
     $roots = [[
       'entity_type' => $entity->getEntityTypeId(),
       'uuid' => (string) $entity->uuid(),
     ],
     ];
-    $closure = $this->graphTraversal->dependencyClosure($roots);
+    $closure = $this->access->filterClosure(
+      $this->graphTraversal->dependencyClosure($roots),
+      $this->currentUser(),
+      roots: $roots,
+    );
     $preview = [
       'schema' => 'drupal-content-graph-preview/v1',
       'roots' => $roots,
@@ -487,16 +554,20 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       'assets' => [],
       'missing' => $closure['missing'],
       'warnings' => [],
+      'redacted_count' => $closure['redacted_count'],
     ];
 
     // ETag is the SHA-256 of every visible content_hash, sorted. Any
     // entity in the closure mutating its hash changes the ETag, which
-    // invalidates the browser cache automatically.
+    // invalidates the browser cache automatically. The redacted count is
+    // included so two viewers whose filtered closures differ only in
+    // what was withheld never share a cached copy.
     $hashes = [];
     foreach ($preview['entities'] as $row) {
       $hashes[] = (string) ($row['content_hash'] ?? '');
     }
     sort($hashes);
+    $hashes[] = 'redacted:' . $closure['redacted_count'];
     $etag = '"' . hash('sha256', implode("\n", $hashes)) . '"';
     return [$preview, $etag];
   }

@@ -192,7 +192,7 @@ final class ClosureController extends ControllerBase {
       ));
     }
 
-    $filtered = $this->access->filterClosure($closure, $this->apiUser, $cacheability, $includeFields, $fieldNames);
+    $filtered = $this->access->filterClosure($closure, $this->apiUser, $cacheability, $includeFields, $fieldNames, $roots);
 
     $payload = [
       'roots' => $roots,
