@@ -375,6 +375,36 @@ final class PreviewAccessTest extends KernelTestBase {
   }
 
   /**
+   * Viewers who differ only in one edge never share a cached copy.
+   *
+   * The restricted target is also reached through an ordinary reference
+   * here, so it stays in both viewers' entity sets and neither has
+   * anything redacted. The only difference is the restricted edge, which
+   * is exactly what a summary-based ETag missed.
+   */
+  public function testEtagCoversEdgesNotJustEntities(): void {
+    $this->rootNode->get('field_related')->appendItem(['target_id' => $this->restrictedTarget->id()]);
+    $this->rootNode->save();
+    $this->container->get('content_graph.indexer')->indexEntity($this->rootNode);
+
+    $withEdge = $this->rawClosure($this->privileged, $this->rootNode);
+    $withoutEdge = $this->rawClosure($this->editor, $this->rootNode);
+    $this->assertSame($this->entityKeys($withEdge), $this->entityKeys($withoutEdge), 'Precondition: same entities.');
+    $this->assertSame($withEdge['redacted_count'], $withoutEdge['redacted_count'], 'Precondition: same redaction.');
+    $this->assertNotSame($this->edgeFields($withEdge), $this->edgeFields($withoutEdge), 'Precondition: different edges.');
+
+    $this->setCurrentUser($this->privileged);
+    $privilegedEtag = $this->controller()->entityClosureRawJson(new Request(), 'node', (string) $this->rootNode->uuid())->headers->get('ETag');
+
+    $this->setCurrentUser($this->editor);
+    $request = new Request();
+    $request->headers->set('If-None-Match', $privilegedEtag);
+    $response = $this->controller()->entityClosureRawJson($request, 'node', (string) $this->rootNode->uuid());
+
+    $this->assertSame(200, $response->getStatusCode(), 'A copy showing the restricted edge must not revalidate.');
+  }
+
+  /**
    * The entity panel withholds restricted fields from every place they live.
    *
    * A value can surface three ways: the readable field map, the normalized

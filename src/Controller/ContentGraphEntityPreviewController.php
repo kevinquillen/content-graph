@@ -561,18 +561,15 @@ final class ContentGraphEntityPreviewController extends ControllerBase {
       'redacted_count' => $closure['redacted_count'],
     ];
 
-    // ETag is the SHA-256 of every visible content_hash, sorted. Any
-    // entity in the closure mutating its hash changes the ETag, which
-    // invalidates the browser cache automatically. The redacted count is
-    // included so two viewers whose filtered closures differ only in
-    // what was withheld never share a cached copy.
-    $hashes = [];
-    foreach ($preview['entities'] as $row) {
-      $hashes[] = (string) ($row['content_hash'] ?? '');
-    }
-    sort($hashes);
-    $hashes[] = 'redacted:' . $closure['redacted_count'];
-    $etag = '"' . hash('sha256', implode("\n", $hashes)) . '"';
+    // ETag is the SHA-256 of the whole filtered payload. Any entity in the
+    // closure mutating its hash changes it, which invalidates the browser
+    // cache automatically. It covers the payload rather than a summary of
+    // it because what a viewer may see can change the edges or missing
+    // entries while leaving the entity set alone: hashing only the
+    // entities let a viewer who lost access to a field revalidate against
+    // a copy that still showed the edge it produced. The traversal returns
+    // everything in a stable order, so equal payloads hash equally.
+    $etag = '"' . hash('sha256', json_encode($preview, JSON_THROW_ON_ERROR)) . '"';
     return [$preview, $etag];
   }
 
