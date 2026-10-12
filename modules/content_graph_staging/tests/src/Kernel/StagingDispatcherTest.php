@@ -42,6 +42,7 @@ final class StagingDispatcherTest extends KernelTestBase {
     'node',
     'key',
     'trash',
+    'views',
     'views_bulk_operations',
     'content_graph',
     'content_graph_staging',
