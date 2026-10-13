@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph\Inventory;
 
+use Drupal\content_graph\GraphDatabaseInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\Query\SelectInterface;
+use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
-use Drupal\Core\Database\Statement\FetchAs;
 
 /**
  * Default inventory generator.
@@ -17,18 +19,16 @@ use Drupal\Core\Database\Statement\FetchAs;
  * render. The per-builder logic stays here; the surfaces (drush /
  * controller) stay thin.
  *
- * All reads go through the graph projection where possible
- * (`content_graph_entity` + `content_graph_edge`), much cheaper
- * at scale than loading every entity. Where the projection
- * doesn't carry what we need (componentId frequency from
- * json_values, for example), we sweep the stored document with
- * inline regex; same regex shape as the Site Studio preflight.
+ * Reads go through the graph projection, on whichever connection holds
+ * it, rather than loading every entity. Counts describe current content
+ * only: tombstoned and trashed entities are left out, and composite
+ * children such as paragraphs and inline blocks count only when a
+ * current revision of a live host uses them (CurrentUsageResolver).
+ * Component placements are read from the structure each page builder
+ * stores (ComponentPlacements), never by pattern-matching the JSON text.
  *
- * Fields whose own value is a JSON string (Site Studio's
- * json_values) must be decoded out of the document first. See
- * jsonValueStrings(). Fields with real columns (Canvas'
- * `components`) sit in the document as native JSON and are swept
- * directly.
+ * Site Studio's own usage index, coh_usage, lives in Drupal's default
+ * database and is read from there.
  */
 final readonly class InventoryGenerator implements InventoryGeneratorInterface {
 
@@ -53,12 +53,21 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
   ];
 
   /**
+   * Resolves which composite children current content uses.
+   */
+  private CurrentUsageResolver $usage;
+
+  /**
    * Constructs an InventoryGenerator.
    *
+   * @param \Drupal\content_graph\GraphDatabaseInterface $graphDatabase
+   *   The graph projection, possibly on its own connection.
    * @param \Drupal\Core\Database\Connection $database
-   *   The database connection.
+   *   Drupal's default database, for Site Studio's usage index.
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
+   * @param \Drupal\Core\Entity\EntityFieldManagerInterface $entityFieldManager
+   *   The entity field manager, to find Canvas component tree fields.
    * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
    *   The module handler.
    * @param object|null $customComponents
@@ -67,11 +76,14 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
    *   class only exists once Site Studio is present.
    */
   public function __construct(
+    private GraphDatabaseInterface $graphDatabase,
     private Connection $database,
     private EntityTypeManagerInterface $entityTypeManager,
+    private EntityFieldManagerInterface $entityFieldManager,
     private ModuleHandlerInterface $moduleHandler,
     private ?object $customComponents = NULL,
   ) {
+    $this->usage = new CurrentUsageResolver($graphDatabase->connection());
   }
 
   /**
@@ -140,35 +152,29 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
       }
     }
     sort($enabledBundles);
-    $sections[] = new InventorySection(
+    $summary = count($enabledBundles) . ' bundle/view-mode pairs have Layout Builder enabled.';
+
+    if ($this->entityTypeManager->hasDefinition('block_content')) {
+      $inUse = $this->usage->usedBy('block_content', 'layout_inline_block');
+      $counts = $this->countByBundle('block_content', array_keys($inUse));
+      $summary .= sprintf(
+        ' %d inline blocks are placed in current layouts, out of %d block_content entities indexed.',
+        array_sum($counts),
+        $this->countLive('block_content'),
+      );
+      $sections[] = $this->frequencySection(
+        title: 'Inline blocks by bundle',
+        counts: $counts,
+        summary: 'Inline blocks placed in the current revision of a live layout. Blocks kept only by old revisions, and reusable blocks, are not counted.',
+      );
+    }
+
+    array_unshift($sections, new InventorySection(
       title: 'Bundles with Layout Builder enabled',
       headers: ['Entity type / bundle / view mode'],
       rows: array_map(static fn ($b) => [$b], $enabledBundles),
-      summary: count($enabledBundles) . ' bundle/view-mode pairs have Layout Builder enabled.',
-    );
-
-    if ($this->entityTypeManager->hasDefinition('block_content')) {
-      $blockCount = (int) $this->database->select('content_graph_entity', 'e')
-        ->condition('entity_type', 'block_content')
-        ->countQuery()->execute()->fetchField();
-      $byBundle = $this->database->select('content_graph_entity', 'e')
-        ->fields('e', ['bundle'])
-        ->condition('entity_type', 'block_content')
-        ->execute()
-        ->fetchAll(FetchAs::Associative);
-      $counts = [];
-      foreach ($byBundle as $row) {
-        $bundle = $row['bundle'] ?: '(none)';
-        $counts[$bundle] = ($counts[$bundle] ?? 0) + 1;
-      }
-      $sections[] = $this->frequencySection('Inline blocks by bundle', $counts);
-      $sections[0] = new InventorySection(
-        title: $sections[0]->title,
-        headers: $sections[0]->headers,
-        rows: $sections[0]->rows,
-        summary: $sections[0]->summary . ' ' . $blockCount . ' block_content entities indexed.',
-      );
-    }
+      summary: $summary,
+    ));
     return $sections;
   }
 
@@ -183,39 +189,32 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     if (!$this->entityTypeManager->hasDefinition('paragraph')) {
       return [new InventorySection('Paragraphs', ['Status'], [['paragraph entity type not registered']])];
     }
-    $total = (int) $this->database->select('content_graph_entity', 'e')
-      ->condition('entity_type', 'paragraph')
-      ->countQuery()->execute()->fetchField();
-    $byBundle = $this->database->select('content_graph_entity', 'e')
-      ->fields('e', ['bundle'])
-      ->condition('entity_type', 'paragraph')
-      ->execute()
-      ->fetchAll(FetchAs::Associative);
-    $counts = [];
-    foreach ($byBundle as $row) {
-      $bundle = $row['bundle'] ?: '(none)';
-      $counts[$bundle] = ($counts[$bundle] ?? 0) + 1;
-    }
+
+    $inUse = $this->usage->usedBy('paragraph');
+    $counts = $this->countByBundle('paragraph', array_keys($inUse));
+    $indexed = $this->countLive('paragraph');
     $sections[] = $this->frequencySection(
       title: 'Paragraphs by type',
       counts: $counts,
-      summary: sprintf('%d total paragraph entities indexed across %d distinct types.', $total, count($counts)),
+      summary: sprintf(
+        '%d paragraphs are used by current content, across %d types. %d more are indexed but not used: kept by old revisions, removed from their host, held by deleted or trashed content, or nested in one of those.',
+        array_sum($counts),
+        count($counts),
+        max(0, $indexed - array_sum($counts)),
+      ),
     );
 
-    $hostRows = $this->database->select('content_graph_edge', 'e')
-      ->fields('e', ['source_entity_type', 'field_name'])
-      ->condition('target_entity_type', 'paragraph')
-      ->execute()
-      ->fetchAll(FetchAs::Associative);
     $hosts = [];
-    foreach ($hostRows as $row) {
-      $key = $row['source_entity_type'] . ':' . $row['field_name'];
-      $hosts[$key] = ($hosts[$key] ?? 0) + 1;
+    foreach ($inUse as $placements) {
+      foreach ($placements as $placement) {
+        $key = $placement['source_entity_type'] . ':' . $placement['field_name'];
+        $hosts[$key] = ($hosts[$key] ?? 0) + 1;
+      }
     }
     $sections[] = $this->frequencySection(
       title: 'Host entity types referencing paragraphs',
       counts: $hosts,
-      summary: count($hosts) . ' distinct (entity_type, field_name) pairs reference paragraphs.',
+      summary: count($hosts) . ' distinct (entity_type, field_name) pairs hold paragraphs in current content. Counts are paragraphs held, once per host however many revisions or translations it has.',
     );
     return $sections;
   }
@@ -231,32 +230,26 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     if (!$this->entityTypeManager->hasDefinition('cohesion_layout')) {
       return [new InventorySection('Site Studio', ['Status'], [['cohesion_layout entity type not registered']])];
     }
-    $layoutCount = (int) $this->database->select('content_graph_entity', 'e')
-      ->condition('entity_type', 'cohesion_layout')
-      ->countQuery()->execute()->fetchField();
-    $ccCount = $this->entityTypeManager->hasDefinition('component_content')
-      ? (int) $this->database->select('content_graph_entity', 'e')
-        ->condition('entity_type', 'component_content')
-        ->countQuery()->execute()->fetchField()
-      : 0;
 
-    $componentCounts = [];
+    // A layout counts when a current revision of a live host uses it. One
+    // left behind by an old revision or a deleted host still has its row.
+    $layouts = array_keys($this->usage->usedBy('cohesion_layout'));
+    $componentContent = $this->entityTypeManager->hasDefinition('component_content')
+      ? $this->liveUuids('component_content')
+      : [];
+
     // Both entity types carry a json_values blob in Site Studio, and the
     // preflight counts references across both. Keeping the same coverage
     // here stops the orphan diff below from reporting a component as
     // unused when its only usage sits inside a component_content.
-    $jsonValueTypes = ['cohesion_layout'];
-    if ($this->entityTypeManager->hasDefinition('component_content')) {
-      $jsonValueTypes[] = 'component_content';
-    }
-    $rows = $this->database->select('content_graph_entity', 'e')
-      ->fields('e', ['document'])
-      ->condition('entity_type', $jsonValueTypes, 'IN')
-      ->execute();
-    foreach ($rows as $row) {
-      foreach ($this->jsonValueStrings($row->document, 'json_values') as $json) {
-        preg_match_all('/"componentId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $json, $cm);
-        foreach ($cm[1] as $id) {
+    $componentCounts = [];
+    $documents = [
+      ...$this->documents('cohesion_layout', $layouts),
+      ...$this->documents('component_content', $componentContent),
+    ];
+    foreach ($documents as $document) {
+      foreach ($this->jsonValueStrings($document, 'json_values') as $json) {
+        foreach (ComponentPlacements::fromSiteStudioJsonValues($json) as $id) {
           $componentCounts[$id] = ($componentCounts[$id] ?? 0) + 1;
         }
       }
@@ -264,7 +257,7 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     $sections[] = $this->frequencySection(
       title: 'Components in use (frequency)',
       counts: $componentCounts,
-      summary: sprintf('%d cohesion_layout + %d component_content entities indexed. %d distinct components used.', $layoutCount, $ccCount, count($componentCounts)),
+      summary: sprintf('%d cohesion_layout in current content + %d component_content entities. %d distinct components placed.', count($layouts), count($componentContent), count($componentCounts)),
     );
     $sections[] = $this->cohesionUsageSection('Custom style references', ['cohesion_custom_style']);
     $sections[] = $this->cohesionUsageSection('Template references', self::TEMPLATE_USAGE_TYPES);
@@ -287,52 +280,155 @@ final readonly class InventoryGenerator implements InventoryGeneratorInterface {
     if (!$this->entityTypeManager->hasDefinition('canvas_page')) {
       return [new InventorySection('Canvas', ['Status'], [['canvas_page entity type not registered']])];
     }
-    $pageCount = (int) $this->database->select('content_graph_entity', 'e')
-      ->condition('entity_type', 'canvas_page')
-      ->countQuery()->execute()->fetchField();
     $patternCount = $this->entityTypeManager->hasDefinition('pattern')
       ? count($this->entityTypeManager->getStorage('pattern')->loadMultiple())
       : 0;
 
+    // Any entity type can carry a component tree, not only canvas_page.
+    $treeTypes = array_keys($this->entityFieldManager->getFieldMapByFieldType(ComponentPlacements::CANVAS_TREE_FIELD_TYPE));
+    if (!in_array('canvas_page', $treeTypes, TRUE)) {
+      $treeTypes[] = 'canvas_page';
+    }
+
     $componentCounts = [];
-    $versionCounts = [];
-    $rows = $this->database->select('content_graph_entity', 'e')
-      ->fields('e', ['document'])
-      ->condition('entity_type', 'canvas_page')
-      ->execute();
-    foreach ($rows as $row) {
-      $doc = $row->document;
-      if (!is_string($doc) || $doc === '') {
-        continue;
-      }
-      preg_match_all('/"component_id"\s*:\s*"([^"]+)"/', $doc, $cm);
-      foreach ($cm[1] as $id) {
-        $componentCounts[$id] = ($componentCounts[$id] ?? 0) + 1;
-      }
-      preg_match_all('/"component_version"\s*:\s*"([^"]+)"/', $doc, $vm);
-      foreach ($vm[1] as $v) {
-        $versionCounts[$v] = ($versionCounts[$v] ?? 0) + 1;
+    $versions = [];
+    $entities = 0;
+    foreach ($treeTypes as $entityTypeId) {
+      foreach ($this->documents($entityTypeId) as $document) {
+        $decoded = json_decode($document, TRUE);
+        if (!is_array($decoded)) {
+          continue;
+        }
+
+        $placements = ComponentPlacements::fromCanvasDocument($decoded);
+        $entities += $placements === [] ? 0 : 1;
+        foreach ($placements as $placement) {
+          $id = $placement['component_id'];
+          $componentCounts[$id] = ($componentCounts[$id] ?? 0) + 1;
+          if ($placement['component_version'] !== '') {
+            $versions[$id][$placement['component_version']] = TRUE;
+          }
+        }
       }
     }
+
+    $drifting = array_filter($versions, static fn (array $seen): bool => count($seen) > 1);
     $sections[] = $this->frequencySection(
       title: 'Components in use (frequency)',
       counts: $componentCounts,
-      summary: sprintf('%d canvas_page + %d Pattern entities. %d distinct components referenced. %d distinct component_versions in content.', $pageCount, $patternCount, count($componentCounts), count($versionCounts)),
+      summary: sprintf(
+        '%d entities hold component trees (%s); %d Pattern entities. %d distinct components placed. %d of them are placed at more than one version.',
+        $entities,
+        implode(', ', $treeTypes),
+        $patternCount,
+        count($componentCounts),
+        count($drifting),
+      ),
     );
 
     if ($this->entityTypeManager->hasDefinition('component')) {
-      $configured = array_keys($this->entityTypeManager->getStorage('component')->loadMultiple());
-      $referenced = array_keys($componentCounts);
-      $orphans = array_diff($configured, $referenced);
+      $configured = array_map(strval(...), array_keys($this->entityTypeManager->getStorage('component')->loadMultiple()));
+      $referenced = array_map(strval(...), array_keys($componentCounts));
+      $orphans = array_values(array_diff($configured, $referenced));
       sort($orphans);
       $sections[] = new InventorySection(
         title: 'Orphan components (configured but unused)',
         headers: ['component_id'],
         rows: array_map(static fn ($id) => [$id], $orphans),
-        summary: sprintf('%d configured, %d referenced, %d orphans.', count($configured), count($referenced), count($orphans)),
+        summary: sprintf(
+          '%d configured, %d placed in content, %d not placed in content. Measured from content only: a component used solely in a Pattern, page region or content template is listed here.',
+          count($configured),
+          count(array_intersect($configured, $referenced)),
+          count($orphans),
+        ),
       );
     }
     return $sections;
+  }
+
+  /**
+   * Counts live projection rows of a type.
+   */
+  private function countLive(string $entityTypeId): int {
+    return (int) $this->liveRows($entityTypeId)->countQuery()->execute()->fetchField();
+  }
+
+  /**
+   * Returns the UUIDs of live projection rows of a type.
+   *
+   * @return list<string>
+   *   The UUIDs.
+   */
+  private function liveUuids(string $entityTypeId): array {
+    return array_map(strval(...), $this->liveRows($entityTypeId)->fields('e', ['uuid'])->execute()->fetchCol());
+  }
+
+  /**
+   * Counts the given entities of a type by bundle.
+   *
+   * @param string $entityTypeId
+   *   The entity type.
+   * @param list<string> $uuids
+   *   The UUIDs to count.
+   *
+   * @return array<string, int>
+   *   Counts keyed by bundle.
+   */
+  private function countByBundle(string $entityTypeId, array $uuids): array {
+    $counts = [];
+    foreach (array_chunk($uuids, 1000) as $chunk) {
+      $rows = $this->liveRows($entityTypeId)
+        ->fields('e', ['bundle'])
+        ->condition('uuid', $chunk, 'IN')
+        ->execute();
+      foreach ($rows as $row) {
+        $bundle = $row->bundle ?: '(none)';
+        $counts[$bundle] = ($counts[$bundle] ?? 0) + 1;
+      }
+    }
+
+    return $counts;
+  }
+
+  /**
+   * Returns the stored documents of live rows of a type.
+   *
+   * @param string $entityTypeId
+   *   The entity type.
+   * @param list<string>|null $uuids
+   *   Only these entities, or NULL for every live row of the type.
+   *
+   * @return list<string>
+   *   The raw documents.
+   */
+  private function documents(string $entityTypeId, ?array $uuids = NULL): array {
+    $chunks = $uuids === NULL ? [NULL] : array_chunk($uuids, 1000);
+
+    $documents = [];
+    foreach ($chunks as $chunk) {
+      $query = $this->liveRows($entityTypeId)->fields('e', ['document'])->isNotNull('document');
+      if ($chunk !== NULL) {
+        $query->condition('uuid', $chunk, 'IN');
+      }
+      foreach ($query->execute()->fetchCol() as $document) {
+        $documents[] = (string) $document;
+      }
+    }
+
+    return $documents;
+  }
+
+  /**
+   * Starts a query over a type's projection rows, leaving out the dead.
+   *
+   * Tombstoned rows describe entities that no longer exist, and trashed
+   * ones content an editor has deleted. Neither is in use.
+   */
+  private function liveRows(string $entityTypeId): SelectInterface {
+    return $this->graphDatabase->connection()->select('content_graph_entity', 'e')
+      ->condition('e.entity_type', $entityTypeId)
+      ->condition('e.deleted', 0)
+      ->condition('e.trashed', 0);
   }
 
   /**

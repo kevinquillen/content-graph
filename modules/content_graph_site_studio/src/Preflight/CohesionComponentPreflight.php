@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_site_studio\Preflight;
 
+use Drupal\content_graph\Inventory\ComponentPlacements;
 use Drupal\content_graph\Import\ContentPreflightInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -110,12 +111,10 @@ final readonly class CohesionComponentPreflight implements ContentPreflightInter
       if ($jsonValues === '') {
         continue;
       }
-      // Use a regex sweep for componentId — significantly faster than
-      // parsing the whole JSON for every entity. The shape is stable:
-      // "componentId":"<machine-name>" (machine names are
-      // [a-z][a-z0-9_]* in Cohesion).
-      preg_match_all('/"componentId"\s*:\s*"([a-z][a-z0-9_]*)"/i', $jsonValues, $matches);
-      foreach ($matches[1] as $componentId) {
+      // Read from the canvas tree, the same way the inventory counts them,
+      // so a componentId key elsewhere in the blob is not mistaken for a
+      // placement and an ID of an unexpected shape is not skipped.
+      foreach (ComponentPlacements::fromSiteStudioJsonValues($jsonValues) as $componentId) {
         $ids[$componentId] = ($ids[$componentId] ?? 0) + 1;
       }
     }

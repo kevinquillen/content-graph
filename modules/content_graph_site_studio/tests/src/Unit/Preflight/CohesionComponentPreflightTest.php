@@ -82,6 +82,37 @@ final class CohesionComponentPreflightTest extends TestCase {
   }
 
   /**
+   * Only canvas placements are checked, whatever shape their IDs have.
+   *
+   * The preflight used to pattern-match the whole blob. A componentId key
+   * in the mapper was then checked as if placed, and a placed component
+   * whose ID fell outside the pattern was skipped, so a component missing
+   * from the target went unreported and rendered as nothing.
+   */
+  public function testChecksCanvasPlacementsOnly(): void {
+    $etm = $this->etmWithComponents(['cpt_hero']);
+    $jsonValues = json_encode([
+      'canvas' => [
+        ['uuid' => 'a', 'componentId' => 'cpt_hero'],
+        ['uuid' => 'b', 'componentId' => 'cpt-two-col'],
+      ],
+      'mapper' => ['a' => ['componentId' => 'cpt_not_placed']],
+      'model' => [],
+    ], JSON_UNESCAPED_SLASHES);
+    $reader = $this->makeReader([
+      [
+        'entity_type' => 'cohesion_layout',
+        'fields' => ['json_values' => ['values' => [['value' => $jsonValues]]]],
+      ],
+    ]);
+
+    $findings = (new CohesionComponentPreflight($etm))->check($reader);
+
+    $this->assertCount(1, $findings);
+    $this->assertStringContainsString('"cpt-two-col"', $findings[0]['message']);
+  }
+
+  /**
    * Skips entities that carry no json_values field.
    */
   public function testSkipsEntitiesWithoutJsonValues(): void {
