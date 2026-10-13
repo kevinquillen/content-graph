@@ -10,6 +10,7 @@ use Drupal\content_graph_site_studio\Preflight\CohesionComponentPreflight;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Covers CohesionComponentPreflight.
@@ -17,9 +18,8 @@ use PHPUnit\Framework\TestCase;
  * Pure logic — the preflight just walks payloads and consults the
  * entity-type manager. We stub both for fast unit tests rather than
  * standing up a kernel with cohesion.
- *
- * @covers \Drupal\content_graph_site_studio\Preflight\CohesionComponentPreflight
  */
+#[CoversClass(CohesionComponentPreflight::class)]
 #[Group('content_graph_site_studio')]
 final class CohesionComponentPreflightTest extends TestCase {
 

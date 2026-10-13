@@ -621,11 +621,11 @@ final class GraphIndexer implements GraphIndexerInterface {
   /**
    * Removes NUL characters from every string in a payload.
    *
-   * json_encode() writes them as \u0000, which PostgreSQL's jsonb rejects,
-   * so a stray NUL in one field would stop the whole entity being indexed.
-   * They carry no meaning in content. Done before encoding, because
-   * replacing the escape afterwards would also corrupt a literal
-   * backslash followed by "u0000".
+   * The \u0000 escape json_encode() writes for them is rejected by
+   * PostgreSQL's jsonb, so a stray NUL in one field would stop the whole
+   * entity being indexed. They carry no meaning in content. Done before
+   * encoding, because replacing the escape afterwards would also corrupt a
+   * literal backslash followed by "u0000".
    */
   private function withoutNulCharacters(array $payload): array {
     array_walk_recursive($payload, static function (mixed &$value): void {

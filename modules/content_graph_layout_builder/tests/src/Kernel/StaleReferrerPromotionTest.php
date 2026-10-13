@@ -19,6 +19,8 @@ use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Drupal\content_graph\Import\ImportPlan;
+use Drupal\content_graph\Import\ImportPlanItem;
 
 /**
  * Tests promoting entities whose pinned reference would go stale.
@@ -258,7 +260,7 @@ final class StaleReferrerPromotionTest extends KernelTestBase {
   /**
    * Helper: returns one plan item by entity type and UUID.
    */
-  private function itemFor($plan, string $entityType, string $uuid) {
+  private function itemFor(ImportPlan $plan, string $entityType, string $uuid): ImportPlanItem {
     foreach ($plan->items as $item) {
       if ($item->entityType === $entityType && $item->uuid === $uuid) {
         return $item;

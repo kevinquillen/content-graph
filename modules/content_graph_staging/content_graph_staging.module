@@ -7,6 +7,7 @@
 
 declare(strict_types=1);
 
+use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeInterface;
@@ -24,7 +25,7 @@ use Drupal\views\ViewExecutable;
  * type. Other content entity types can be added when the action is
  * extended past node-only.
  */
-function content_graph_staging_entity_operation(EntityInterface $entity): array {
+function content_graph_staging_entity_operation(EntityInterface $entity, ?CacheableMetadata $cacheability = NULL): array {
   // Any content entity with a uuid is dispatchable — the package
   // builder doesn't care about bundle/type, just that the closure
   // walker can find references. Config entities ship via drush cim,
@@ -32,9 +33,14 @@ function content_graph_staging_entity_operation(EntityInterface $entity): array 
   if (!$entity instanceof ContentEntityInterface || $entity->uuid() === NULL) {
     return [];
   }
+  // The link depends on the viewer's permissions. Drupal 11.3 and later
+  // pass the list's cacheability so implementations can say so; earlier
+  // versions pass nothing.
+  $cacheability?->addCacheContexts(['user.permissions']);
   if (!\Drupal::currentUser()->hasPermission('send content graph to staging')) {
     return [];
   }
+
   return [
     'content_graph_staging_send' => [
       'title' => t('Send to a remote destination'),

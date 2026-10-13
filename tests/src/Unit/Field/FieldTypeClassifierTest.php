@@ -12,10 +12,12 @@ use Drupal\file\Plugin\Field\FieldType\FileItem;
 use Drupal\image\Plugin\Field\FieldType\ImageItem;
 use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * @covers \Drupal\content_graph\Field\FieldTypeClassifier
+ * Tests how FieldTypeClassifier maps field types to reference shapes.
  */
+#[CoversClass(FieldTypeClassifier::class)]
 #[Group('content_graph')]
 final class FieldTypeClassifierTest extends UnitTestCase {
 

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\content_graph_staging\Kernel;
 
-use Drupal\content_graph\SelectionStore;
 use Drupal\content_graph_staging\SendActionSynchronizer;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;

@@ -18,6 +18,7 @@ use Drupal\node\Entity\NodeType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Drupal\Core\Entity\EntityInterface;
 
 /**
  * End-to-end round-trip test for Layout Builder content.
@@ -398,9 +399,10 @@ final class LayoutBuilderRoundTripTest extends KernelTestBase {
   /**
    * Loads a single entity by its UUID.
    */
-  private function loadByUuid(string $entityType, string $uuid) {
+  private function loadByUuid(string $entityType, string $uuid): ?EntityInterface {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
-    return reset($matches);
+
+    return reset($matches) ?: NULL;
   }
 
   /**

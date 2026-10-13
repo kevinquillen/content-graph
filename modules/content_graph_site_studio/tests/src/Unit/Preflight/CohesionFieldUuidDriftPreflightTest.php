@@ -10,12 +10,12 @@ use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Covers CohesionFieldUuidDriftPreflight.
- *
- * @covers \Drupal\content_graph_site_studio\Preflight\CohesionFieldUuidDriftPreflight
  */
+#[CoversClass(CohesionFieldUuidDriftPreflight::class)]
 #[Group('content_graph_site_studio')]
 final class CohesionFieldUuidDriftPreflightTest extends TestCase {
 

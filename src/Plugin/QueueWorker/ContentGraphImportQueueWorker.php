@@ -42,13 +42,13 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
   id: 'content_graph_import',
   title: new TranslatableMarkup('Content Graph async import worker'),
 )]
-class ContentGraphImportQueueWorker extends QueueWorkerBase implements ContainerFactoryPluginInterface {
+final class ContentGraphImportQueueWorker extends QueueWorkerBase implements ContainerFactoryPluginInterface {
 
   public function __construct(
     array $configuration,
     $plugin_id,
     $plugin_definition,
-    private readonly ImportJobConsumerInterface $consumer,
+    protected ImportJobConsumerInterface $consumer,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }

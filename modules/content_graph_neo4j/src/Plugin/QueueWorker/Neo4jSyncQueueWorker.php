@@ -32,8 +32,8 @@ final class Neo4jSyncQueueWorker extends QueueWorkerBase implements ContainerFac
     array $configuration,
     string $plugin_id,
     array $plugin_definition,
-    private readonly Neo4jSyncInterface $sync,
-    private readonly LoggerInterface $logger,
+    protected Neo4jSyncInterface $sync,
+    protected LoggerInterface $logger,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }

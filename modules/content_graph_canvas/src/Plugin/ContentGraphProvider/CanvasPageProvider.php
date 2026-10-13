@@ -4,17 +4,12 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_canvas\Plugin\ContentGraphProvider;
 
-use Drupal\content_graph\Field\FieldTypeClassifier;
-use Drupal\content_graph\Text\RichTextEmbedWalkerInterface;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
-use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\Plugin\ContentGraphProvider\DefaultEntityProvider;
 use Drupal\content_graph_canvas\Schema\CanvasComponentSchemaReaderInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
-use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
-use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -71,46 +66,25 @@ final class CanvasPageProvider extends DefaultEntityProvider {
    */
   private const COMPONENT_INPUTS_FIELD_TYPE = 'canvas_component_input';
 
-  public function __construct(
-    array $configuration,
-    string $plugin_id,
-    mixed $plugin_definition,
-    EntityTypeManagerInterface $entityTypeManager,
-    ContentEntitySerializerInterface $packageSerializer,
-    private readonly CanvasComponentSchemaReaderInterface $schemaReader,
-    private readonly LoggerChannelInterface $logger,
-    ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
-    ?FieldTypeClassifier $fieldTypeClassifier = NULL,
-    ?PathValidatorInterface $pathValidator = NULL,
-  ) {
-    parent::__construct(
-      $configuration,
-      $plugin_id,
-      $plugin_definition,
-      $entityTypeManager,
-      $packageSerializer,
-      $richTextEmbedWalker,
-      $fieldTypeClassifier,
-      $pathValidator,
-    );
-  }
+  /**
+   * Reads Canvas component prop schemas.
+   */
+  protected CanvasComponentSchemaReaderInterface $schemaReader;
+
+  /**
+   * The Canvas integration logger channel.
+   */
+  protected LoggerChannelInterface $logger;
 
   /**
    * {@inheritdoc}
    */
   public static function create(ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition): static {
-    return new static(
-      $configuration,
-      $plugin_id,
-      $plugin_definition,
-      $container->get('entity_type.manager'),
-      $container->get(ContentEntitySerializerInterface::class),
-      $container->get('content_graph_canvas.component_schema_reader'),
-      $container->get('logger.factory')->get('content_graph_canvas'),
-      $container->get(RichTextEmbedWalkerInterface::class),
-      $container->get(FieldTypeClassifier::class),
-      $container->get('path.validator'),
-    );
+    $instance = parent::create($container, $configuration, $plugin_id, $plugin_definition);
+    $instance->schemaReader = $container->get('content_graph_canvas.component_schema_reader');
+    $instance->logger = $container->get('logger.channel.content_graph_canvas');
+
+    return $instance;
   }
 
   /**
