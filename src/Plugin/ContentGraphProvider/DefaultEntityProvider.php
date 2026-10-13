@@ -20,7 +20,12 @@ use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
- * Provides graph support for node entities.
+ * Provides graph support for any content entity no other provider claims.
+ *
+ * Subclasses keep this constructor and take any extra services in their
+ * own create(), so the create() here can build any of them.
+ *
+ * @phpstan-consistent-constructor
  */
 #[ContentGraphProvider(
   id: 'default_entity',
@@ -64,11 +69,11 @@ class DefaultEntityProvider extends PluginBase implements ContentGraphProviderIn
     array $configuration,
     string $plugin_id,
     mixed $plugin_definition,
-    protected readonly EntityTypeManagerInterface $entityTypeManager,
-    protected readonly ContentEntitySerializerInterface $packageSerializer,
-    protected readonly ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
-    protected readonly ?FieldTypeClassifier $fieldTypeClassifier = NULL,
-    protected readonly ?PathValidatorInterface $pathValidator = NULL,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected ContentEntitySerializerInterface $packageSerializer,
+    protected ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
+    protected ?FieldTypeClassifier $fieldTypeClassifier = NULL,
+    protected ?PathValidatorInterface $pathValidator = NULL,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }

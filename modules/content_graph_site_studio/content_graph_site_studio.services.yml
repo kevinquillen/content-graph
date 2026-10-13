@@ -1,4 +1,8 @@
 services:
+  logger.channel.content_graph_site_studio:
+    parent: logger.channel_base
+    arguments: ['content_graph_site_studio']
+
   content_graph_site_studio.json_reference_walker:
     class: Drupal\content_graph_site_studio\Json\CohesionJsonReferenceWalker
 

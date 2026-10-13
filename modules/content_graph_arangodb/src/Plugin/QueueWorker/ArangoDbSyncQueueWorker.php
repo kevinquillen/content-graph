@@ -33,8 +33,8 @@ final class ArangoDbSyncQueueWorker extends QueueWorkerBase implements Container
     array $configuration,
     string $plugin_id,
     array $plugin_definition,
-    private readonly ArangoDbSyncInterface $sync,
-    private readonly LoggerInterface $logger,
+    protected ArangoDbSyncInterface $sync,
+    protected LoggerInterface $logger,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }

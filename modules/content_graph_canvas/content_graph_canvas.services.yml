@@ -1,4 +1,8 @@
 services:
+  logger.channel.content_graph_canvas:
+    parent: logger.channel_base
+    arguments: ['content_graph_canvas']
+
   content_graph_canvas.component_schema_reader:
     class: Drupal\content_graph_canvas\Schema\CanvasComponentSchemaReader
     arguments:

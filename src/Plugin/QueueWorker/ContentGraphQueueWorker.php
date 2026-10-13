@@ -6,7 +6,6 @@ namespace Drupal\content_graph\Plugin\QueueWorker;
 
 use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
-use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
 use Drupal\Core\Plugin\ContainerFactoryPluginInterface;
 use Drupal\Core\Queue\Attribute\QueueWorker;
@@ -25,11 +24,6 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 final class ContentGraphQueueWorker extends QueueWorkerBase implements ContainerFactoryPluginInterface {
 
   /**
-   * The content graph logger channel.
-   */
-  private readonly LoggerChannelInterface $logger;
-
-  /**
    * Constructs a content graph queue worker.
    *
    * @param array $configuration
@@ -42,19 +36,18 @@ final class ContentGraphQueueWorker extends QueueWorkerBase implements Container
    *   The graph indexer.
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
-   * @param \Drupal\Core\Logger\LoggerChannelFactoryInterface $loggerFactory
-   *   The logger channel factory.
+   * @param \Drupal\Core\Logger\LoggerChannelInterface $logger
+   *   The content graph logger channel.
    */
   public function __construct(
     array $configuration,
     string $plugin_id,
     mixed $plugin_definition,
-    private readonly GraphIndexerInterface $indexer,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
-    LoggerChannelFactoryInterface $loggerFactory,
+    protected GraphIndexerInterface $indexer,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected LoggerChannelInterface $logger,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
-    $this->logger = $loggerFactory->get('content_graph');
   }
 
   /**
@@ -79,7 +72,7 @@ final class ContentGraphQueueWorker extends QueueWorkerBase implements Container
           $plugin_definition,
           $container->get('content_graph.indexer'),
           $container->get('entity_type.manager'),
-          $container->get('logger.factory'),
+          $container->get('logger.channel.content_graph'),
       );
   }
 

@@ -4,17 +4,12 @@ declare(strict_types=1);
 
 namespace Drupal\content_graph_site_studio\Plugin\ContentGraphProvider;
 
-use Drupal\content_graph\Field\FieldTypeClassifier;
 use Drupal\content_graph\Attribute\ContentGraphProvider;
-use Drupal\content_graph\Package\ContentEntitySerializerInterface;
 use Drupal\content_graph\Plugin\ContentGraphProvider\DefaultEntityProvider;
-use Drupal\content_graph\Text\RichTextEmbedWalkerInterface;
 use Drupal\content_graph_site_studio\Json\CohesionJsonReferenceWalker;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
-use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelInterface;
-use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -97,46 +92,25 @@ final class CohesionLayoutProvider extends DefaultEntityProvider {
    */
   private const JSON_EMBED_FIELD_TYPE = 'cohesion_json_embed';
 
-  public function __construct(
-    array $configuration,
-    string $plugin_id,
-    mixed $plugin_definition,
-    EntityTypeManagerInterface $entityTypeManager,
-    ContentEntitySerializerInterface $packageSerializer,
-    private readonly CohesionJsonReferenceWalker $referenceWalker,
-    private readonly LoggerChannelInterface $logger,
-    ?RichTextEmbedWalkerInterface $richTextEmbedWalker = NULL,
-    ?FieldTypeClassifier $fieldTypeClassifier = NULL,
-    ?PathValidatorInterface $pathValidator = NULL,
-  ) {
-    parent::__construct(
-      $configuration,
-      $plugin_id,
-      $plugin_definition,
-      $entityTypeManager,
-      $packageSerializer,
-      $richTextEmbedWalker,
-      $fieldTypeClassifier,
-      $pathValidator,
-    );
-  }
+  /**
+   * Extracts references from json_values blobs.
+   */
+  protected CohesionJsonReferenceWalker $referenceWalker;
+
+  /**
+   * The Site Studio integration logger channel.
+   */
+  protected LoggerChannelInterface $logger;
 
   /**
    * {@inheritdoc}
    */
   public static function create(ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition): static {
-    return new static(
-      $configuration,
-      $plugin_id,
-      $plugin_definition,
-      $container->get('entity_type.manager'),
-      $container->get(ContentEntitySerializerInterface::class),
-      $container->get('content_graph_site_studio.json_reference_walker'),
-      $container->get('logger.factory')->get('content_graph_site_studio'),
-      $container->get(RichTextEmbedWalkerInterface::class),
-      $container->get(FieldTypeClassifier::class),
-      $container->get('path.validator'),
-    );
+    $instance = parent::create($container, $configuration, $plugin_id, $plugin_definition);
+    $instance->referenceWalker = $container->get('content_graph_site_studio.json_reference_walker');
+    $instance->logger = $container->get('logger.channel.content_graph_site_studio');
+
+    return $instance;
   }
 
   /**
