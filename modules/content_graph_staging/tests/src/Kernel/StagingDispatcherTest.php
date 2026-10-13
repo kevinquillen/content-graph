@@ -31,6 +31,12 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 final class StagingDispatcherTest extends KernelTestBase {
 
   /**
+   * A builder error naming a server path and leaking credentials.
+   */
+  private const BUILD_FAILURE_DETAIL = 'Failed to finalize zip at /var/www/private/content_graph_staging/outbound/pkg_1.zip.partial-ab: '
+    . 'fetch https://editor:hunter2@build.internal/zip';
+
+  /**
    * {@inheritdoc}
    */
   protected static $modules = [
@@ -490,13 +496,16 @@ final class StagingDispatcherTest extends KernelTestBase {
    * must produce a clean DispatchResult.error and a 'failed' log row.
    * No exception should escape to the caller: the dispatch contract is
    * "transport/build problems return; configuration problems throw".
+   *
+   * The builder's message names absolute paths on the server, so the
+   * operator and the dispatch log get a generic error, and the detail,
+   * with credentials scrubbed, goes only to the site log.
    */
   public function testBuildFailureWritesFailedLogRowAndScrubsMessage(): void {
+    $captured = $this->captureStagingLog();
     /** @var StubPackageBuilder $builder */
     $builder = $this->container->get(ContentPackageBuilderInterface::class);
-    $builder->setNextException(new \RuntimeException(
-      'build failed: leaked auth https://editor:hunter2@build.internal/zip'
-    ));
+    $builder->setNextException(new \RuntimeException(self::BUILD_FAILURE_DETAIL));
 
     $result = $this->container->get(StagingDispatcherInterface::class)->dispatch(
       [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
@@ -504,17 +513,54 @@ final class StagingDispatcherTest extends KernelTestBase {
     );
 
     $this->assertFalse($result->isSuccess());
-    $this->assertNotNull($result->error);
-    $this->assertStringContainsString('Package build failed', $result->error);
-    // Credential in the source error must not survive into the
-    // returned result (it would have hit the dispatch log otherwise).
-    $this->assertStringNotContainsString('hunter2', $result->error);
-    $this->assertStringContainsString('REDACTED', $result->error);
+    $this->assertSame('Package build failed. The details have been logged.', $result->error);
 
     $rows = $this->dispatchLog()->recent(5);
     $this->assertCount(1, $rows);
     $this->assertSame('failed', $rows[0]['status']);
-    $this->assertStringNotContainsString('hunter2', (string) $rows[0]['error']);
+    $this->assertSame($result->error, (string) $rows[0]['error']);
+
+    $this->assertBuildFailureLogged($captured);
+  }
+
+  /**
+   * A preview whose build fails reports the same generic error.
+   */
+  public function testPreviewBuildFailureHidesTheDetail(): void {
+    $captured = $this->captureStagingLog();
+    /** @var StubPackageBuilder $builder */
+    $builder = $this->container->get(ContentPackageBuilderInterface::class);
+    $builder->setNextException(new \RuntimeException(self::BUILD_FAILURE_DETAIL));
+
+    try {
+      $this->container->get(StagingDispatcherInterface::class)->preview(
+        [['entity_type' => 'node', 'uuid' => $this->nodeUuid]],
+        'staging_a',
+      );
+      $this->fail('A failed build previewed.');
+    }
+    catch (\RuntimeException $e) {
+      $this->assertSame('Package build failed. The details have been logged.', $e->getMessage());
+    }
+
+    $this->assertBuildFailureLogged($captured);
+  }
+
+  /**
+   * Asserts one build failure was logged in full, minus the credentials.
+   */
+  private function assertBuildFailureLogged(CapturingLogger $captured): void {
+    $logged = array_values(array_filter(
+      $captured->records,
+      static fn (array $record): bool => str_contains($record['message'], 'build failed'),
+    ));
+
+    $this->assertCount(1, $logged);
+    $this->assertSame('error', $logged[0]['level']);
+    $detail = (string) $logged[0]['context']['%msg'];
+    $this->assertStringContainsString('/var/www/private/content_graph_staging/outbound', $detail, 'The site log keeps the path.');
+    $this->assertStringContainsString('REDACTED', $detail);
+    $this->assertStringNotContainsString('hunter2', $detail);
   }
 
   /**
