@@ -11,6 +11,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\Core\Url;
+use Drupal\content_graph\Access\PackageAccessChecker;
 use Drupal\content_graph\Package\ContentPackageBuilderInterface;
 use Psr\Log\LoggerInterface;
 
@@ -28,6 +29,11 @@ use Psr\Log\LoggerInterface;
  * they contain arbitrary content, including unpublished and trashed
  * material, and public:// would expose them to anyone who guesses the
  * path.
+ *
+ * Access is checked again when the build runs, not only when the form
+ * queued it. The batch runs in a later request, possibly much later if
+ * it is resumed, and the closure is walked afresh, so references,
+ * permissions and private-file access may all have changed since.
  */
 final class PackageBatch {
 
@@ -49,6 +55,7 @@ final class PackageBatch {
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly AccountInterface $currentUser,
     private readonly LoggerInterface $logger,
+    private readonly PackageAccessChecker $packageAccess,
   ) {
   }
 
@@ -108,6 +115,17 @@ final class PackageBatch {
   public function build(array $roots, bool $includePrivate, &$context): void {
     if ($roots === []) {
       $context['results']['error'] = (string) $this->t('Nothing was selected.');
+      return;
+    }
+
+    if (!$this->currentUser->hasPermission('export content graph packages')) {
+      $context['results']['error'] = (string) $this->t('You no longer have permission to export packages.');
+      return;
+    }
+
+    $problems = $this->packageAccess->problems($roots, $this->currentUser, $includePrivate);
+    if ($problems !== []) {
+      $context['results']['error'] = implode(' ', $problems);
       return;
     }
 

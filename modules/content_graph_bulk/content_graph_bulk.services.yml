@@ -18,4 +18,5 @@ services:
       - '@entity_type.manager'
       - '@current_user'
       - '@logger.channel.content_graph'
+      - '@content_graph.package_access_checker'
   Drupal\content_graph_bulk\PackageBatch: '@content_graph_bulk.package_batch'
