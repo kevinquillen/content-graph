@@ -23,7 +23,7 @@
         "drupal/paragraphs": "Paragraphs export and rehydration with content_graph_paragraphs.",
         "drupal/entity_reference_revisions": "Required by content_graph_paragraphs and content_graph_site_studio.",
         "drupal/canvas": "Drupal Canvas export and rehydration with content_graph_canvas.",
-        "drupal/cohesion": "Acquia Site Studio export and rehydration with content_graph_site_studio.",
+        "acquia/cohesion": "Acquia Site Studio export and rehydration with content_graph_site_studio.",
         "laudis/neo4j-php-client": "Mirrors the graph to Neo4j with content_graph_neo4j.",
         "triagens/arangodb": "Mirrors the graph to ArangoDB with content_graph_arangodb."
     },
