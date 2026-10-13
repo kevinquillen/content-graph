@@ -9,14 +9,6 @@ content_graph.admin_config:
   parent: system.admin_config
   weight: 5
 
-# Operational view — stays under Content because it's not a setting.
-content_graph.preview:
-  title: 'Content graph'
-  description: 'Preview indexed content dependencies as a graph.'
-  route_name: content_graph.preview
-  parent: system.admin_content
-  weight: 50
-
 # Forms move under the Configuration section.
 content_graph.promote:
   title: 'Promote content'

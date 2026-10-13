@@ -7,9 +7,7 @@ namespace Drupal\Tests\content_graph\Kernel;
 use Drupal\content_graph\GraphIndexerInterface;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
-use Drupal\Core\Routing\RouteMatch;
 use Drupal\node\Entity\NodeType;
-use Symfony\Component\Routing\Route;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -122,36 +120,6 @@ final class GraphScopeSettingsTest extends KernelTestBase {
     $node = $this->createNode('article', 'unaffected');
 
     $this->assertSame(1, $this->indexRows($node), 'Excluding users must not stop nodes being graphed.');
-  }
-
-  /**
-   * The per-entity graph tabs are hidden for anything not graphed.
-   *
-   * The Content graph and Content JSON tabs are registered for every
-   * content entity type with a canonical link, which predates there being
-   * any way to scope the graph. Left ungated they advertise a projection
-   * row that does not exist. Drupal hides a local task whose route denies
-   * access, so gating the route is what removes the tab.
-   */
-  public function testEntityTabsAreGatedByTheSameConfiguration(): void {
-    $node = $this->createNode('article', 'tab gating');
-    $route = new Route('/node/{node}/content-graph', ['entity_type_id' => 'node']);
-    $match = new RouteMatch('entity.node.content_graph', $route, ['node' => $node], ['node' => $node->id()]);
-    $check = $this->container->get('content_graph.access.graphed_entity');
-
-    $this->assertTrue($check->access($route, $match)->isAllowed(), 'Graphed content must keep its tabs.');
-
-    $this->config('content_graph.settings')->set('disabled_entity_types', ['node'])->save();
-    $this->assertFalse($check->access($route, $match)->isAllowed(), 'An excluded entity type must lose its tabs.');
-
-    $this->config('content_graph.settings')
-      ->set('disabled_entity_types', [])
-      ->set('disabled_bundles', ['node' => ['article']])
-      ->save();
-    $this->assertFalse($check->access($route, $match)->isAllowed(), 'An excluded bundle must lose its tabs.');
-
-    $this->config('content_graph.settings')->set('disabled_bundles', ['node' => ['page']])->save();
-    $this->assertTrue($check->access($route, $match)->isAllowed(), 'Excluding a sibling bundle must not affect this one.');
   }
 
   /**

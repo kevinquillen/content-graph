@@ -42,7 +42,6 @@ final class ClusterAwareChunkingTest extends KernelTestBase {
       'content_graph_asset',
       'content_graph_snapshot',
       'content_graph_import_log',
-      'content_graph_layout_cache',
     ]);
   }
 

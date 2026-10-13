@@ -20,7 +20,7 @@ GraphIndexer
 content_graph_entity / content_graph_revision /
 content_graph_edge / content_graph_asset
   ↑ reads from
-GraphTraversal · GraphLiveIndexer · ContentGraphEntityPreviewController
+GraphTraversal · GraphLiveIndexer · Content Graph API
 ```
 
 The graph tables live on either the default Drupal database or a sidecar
@@ -456,59 +456,13 @@ Two permissions:
 - **`view all content graph entities`** — bypass per-entity access.
   Reserved for trusted service accounts (vector-DB indexers, search
   rebuilders) that need a full view of the projection. Provided by the
-  main module, because the admin graph previews apply the same filter
-  and honor the same bypass.
+  main module, because the package access check applies the same filter
+  and honors the same bypass.
 
 Future commits will add server-side response caching keyed on role
 hash + graph revision, CDN Surrogate-Key emission for tag-based
 purges, and a `/changed` feed for incremental sync. See
 `.plan/content-graph-headless-api.md` for the full design.
-
-## Per-entity preview
-
-Per-entity preview pages add a "Content graph" tab on supported entities:
-
-- `/node/{node}/content-graph`
-- `/media/{media}/content-graph`
-- `/user/{user}/content-graph`
-- `/taxonomy/term/{taxonomy_term}/content-graph`
-- `/file/{file}/content-graph`
-
-The preview page renders a small HTML shell; the closure JSON is fetched
-asynchronously (`GET /admin/content/content-graph/closure/{entity_type}/{uuid}/graph.json`)
-so the page itself stays tiny and the browser can revalidate via ETag.
-
-Rendering uses Cytoscape (or an SVG fallback when cytoscape.js is
-unavailable). The graph renderer applies three optimizations for large
-closures:
-
-- **Depth-bounded initial render.** Only the root + 1 hop draws on
-  first paint. Nodes with hidden downstream neighbors carry a
-  `(+N)` label and a doubled border; the JSON panel grows an "Expand
-  connections" button that reveals the next hop in place, and a
-  matching "Collapse connections" button when the node is expanded.
-  Adjacency is **directed (outgoing only)** so expanding a hub
-  entity (e.g. an author referenced by every page on the site)
-  surfaces only its outgoing dependencies — not everything that
-  points at it.
-- **Persistent layout cache.** Computed node positions are stored in
-  `content_graph_layout_cache` keyed by the closure's content_hash
-  digest. On a cache hit the renderer uses cytoscape's `preset`
-  layout and skips the force-directed pass entirely. Any entity
-  mutation invalidates the cache for free because the hash changes.
-- **Lazy JSON panel.** Clicking a node fetches its JSON from
-  `/admin/content/content-graph/entity/{entity_type}/{uuid}/json`.
-  An `AbortController` cancels in-flight requests when the user
-  clicks a different node, so a slow earlier fetch can never
-  overwrite a later click's panel.
-
-Inline (non-reusable) `block_content` entities deliberately have
-no "View graph from here" link — Drupal core's access handler
-denies view access on their canonical route, so following would
-land on a 403. The panel hides the affordance instead.
-
-A bulk preview form lives at `/admin/content/content-graph` for selecting
-arbitrary roots.
 
 ## Live indexer vs queue worker
 
@@ -517,11 +471,10 @@ Two paths write into the projection:
 1. **Queue worker** (`content_graph_index`) — entity lifecycle hooks queue
    one item per upsert/delete. Runs on cron (60s/run). This is the steady
    state.
-2. **Live indexer** (`GraphLiveIndexer::indexDependencyClosure`) — the
-   preview controller walks the live entity graph and indexes every
-   supported reference it encounters before reading the projection. This
-   self-heals stale or missing rows so previews stay accurate without
-   waiting on cron.
+2. **Live indexer** (`GraphLiveIndexer::indexDependencyClosure`) —
+   `drush content-graph:index --closure` walks the live entity graph and
+   indexes every supported reference it encounters. This self-heals stale
+   or missing rows without waiting on cron.
 
 Both code paths share `GraphIndexer::indexKnownRevisions()`. Non-revisionable
 entity types (file, user) are short-circuited to a single
@@ -544,7 +497,7 @@ Kernel coverage (selection — full list under `tests/src/Kernel/`):
 
 - `ContentGraphEndToEndTest` — full lifecycle: index → edges → traversal →
   revision-aware closure → delete → preview determinism
-- `ContentGraphLiveIndexerTest` — preview-time recursive indexing via
+- `ContentGraphLiveIndexerTest` — recursive closure indexing via
   provider edges
 - `ContentGraphQueueWorkerTest` — entity hook → queue → worker → projection
 - `Import/EntityApplierTest` — create / create_revision / skip_identical

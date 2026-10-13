@@ -31,14 +31,6 @@ content_graph.settings:
   requirements:
     _permission: 'administer content graph'
 
-content_graph.preview:
-  path: '/admin/content/content-graph'
-  defaults:
-    _form: '\Drupal\content_graph\Form\ContentGraphPreviewForm'
-    _title: 'Content graph'
-  requirements:
-    _permission: 'view content graph'
-
 content_graph.promote:
   path: '/admin/content/content-graph/promote'
   defaults:
@@ -79,69 +71,3 @@ content_graph.import_upload_delete:
   requirements:
     _permission: 'apply content graph imports'
     fid: '\d+'
-
-content_graph.entity_closure_graph_json:
-  path: '/admin/content/content-graph/closure/{entity_type}/{uuid}/graph.json'
-  defaults:
-    _controller: '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entityClosureGraphJson'
-    _format: 'json'
-  requirements:
-    _permission: 'view content graph'
-    entity_type: '[a-z][a-z0-9_]*'
-    uuid: '[0-9a-fA-F-]{8,36}'
-    _format: 'json'
-  methods: [GET]
-  options:
-    no_cache: TRUE
-
-content_graph.entity_closure_raw_json:
-  path: '/admin/content/content-graph/closure/{entity_type}/{uuid}/raw.json'
-  defaults:
-    _controller: '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entityClosureRawJson'
-    _format: 'json'
-  requirements:
-    _permission: 'view content graph'
-    entity_type: '[a-z][a-z0-9_]*'
-    uuid: '[0-9a-fA-F-]{8,36}'
-    _format: 'json'
-  methods: [GET]
-  options:
-    no_cache: TRUE
-
-content_graph.entity_json:
-  path: '/admin/content/content-graph/entity/{entity_type}/{uuid}/json'
-  defaults:
-    _controller: '\Drupal\content_graph\Controller\ContentGraphEntityPreviewController::entityJson'
-    _format: 'json'
-  requirements:
-    _permission: 'view content graph'
-    entity_type: '[a-z][a-z0-9_]*'
-    uuid: '[0-9a-fA-F-]{8,36}'
-    _format: 'json'
-  methods: [GET]
-  options:
-    no_cache: TRUE
-
-content_graph.layout_cache_read:
-  path: '/admin/content/content-graph/layout-cache/{hash}'
-  defaults:
-    _controller: '\Drupal\content_graph\Controller\LayoutPositionCacheController::read'
-    _format: 'json'
-  requirements:
-    _permission: 'view content graph'
-    hash: '[0-9a-f]{64}'
-    _format: 'json'
-  methods: [GET]
-  options:
-    no_cache: TRUE
-
-content_graph.layout_cache_write:
-  path: '/admin/content/content-graph/layout-cache/{hash}'
-  defaults:
-    _controller: '\Drupal\content_graph\Controller\LayoutPositionCacheController::write'
-  requirements:
-    _permission: 'view content graph'
-    hash: '[0-9a-f]{64}'
-  methods: [PUT]
-  options:
-    no_cache: TRUE
