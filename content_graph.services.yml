@@ -12,13 +12,6 @@ services:
     class: Drupal\content_graph\GraphDatabase
   Drupal\content_graph\GraphDatabaseInterface: '@content_graph.database'
 
-  content_graph.layout_position_cache:
-    class: Drupal\content_graph\LayoutPositionCache
-    arguments:
-      - '@content_graph.database'
-      - '@datetime.time'
-  Drupal\content_graph\LayoutPositionCache: '@content_graph.layout_position_cache'
-
   content_graph.field_type_classifier:
     class: Drupal\content_graph\Field\FieldTypeClassifier
     arguments:

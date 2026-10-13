@@ -199,18 +199,6 @@ function content_graph_schema(): array {
     'unique keys' => ['snapshot_uuid' => ['snapshot_uuid']],
   ];
 
-  $schema['content_graph_layout_cache'] = [
-    'description' => 'Caches computed cytoscape node positions keyed by closure hash so revisits paint instantly with the same layout.',
-    'fields' => [
-      'layout_hash' => ['type' => 'char', 'length' => 64, 'not null' => TRUE],
-      'positions' => ['type' => 'text', 'size' => 'big', 'not null' => TRUE],
-      'created' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
-      'accessed' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
-    ],
-    'primary key' => ['layout_hash'],
-    'indexes' => ['accessed' => ['accessed']],
-  ];
-
   $schema['content_graph_import_log'] = [
     'description' => 'Records every entity an import package wrote to the target. Drives conflict detection on subsequent imports.',
     'fields' => [
@@ -347,24 +335,18 @@ function content_graph_update_9001(): void {
 }
 
 /**
- * Adds the content_graph_layout_cache table.
+ * Formerly added the content_graph_layout_cache table.
  *
  * First update under the Drupal 10+ numbering convention
  * (XYYZZ — X=core major, YY=schema revision, ZZ=sequence). The
  * earlier 9001 update predates this convention; new updates from
  * here on use 1xxxx.
+ *
+ * The table backed the graph visualizer, which has been removed, so a
+ * site that has not run this yet has nothing to create. Kept as a no-op
+ * so the update numbering stays intact. See content_graph_update_10006().
  */
 function content_graph_update_10001(): void {
-  try {
-    $connection = Database::getConnection('default', 'content_graph');
-  }
-  catch (ConnectionNotDefinedException) {
-    $connection = Database::getConnection();
-  }
-  $schema = content_graph_schema();
-  if (!$connection->schema()->tableExists('content_graph_layout_cache')) {
-    $connection->schema()->createTable('content_graph_layout_cache', $schema['content_graph_layout_cache']);
-  }
 }
 
 /**
@@ -465,4 +447,23 @@ function content_graph_update_10005(): void {
     ]);
   }
   \Drupal::messenger()->addStatus(t('Added the trashed column to content_graph_entity. Run <code>drush content-graph:rebuild</code> to backfill it for existing rows.'));
+}
+
+/**
+ * Drops content_graph_layout_cache, left behind by the removed visualizer.
+ *
+ * It held cached node positions for the Cytoscape graph preview and
+ * nothing else, so there is no data to keep.
+ */
+function content_graph_update_10006(): void {
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+
+  if ($connection->schema()->tableExists('content_graph_layout_cache')) {
+    $connection->schema()->dropTable('content_graph_layout_cache');
+  }
 }
