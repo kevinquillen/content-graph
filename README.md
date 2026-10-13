@@ -1,18 +1,82 @@
 # Content Graph
 
-A sidecar graph projection of Drupal content entities. Drupal remains the
-source of truth; the projection is an indexed graph used for recursive
-dependency discovery, content packaging previews, and future
-import/export/snapshot workflows.
+A sidecar graph projection of Drupal content entities. Drupal stays the
+source of truth; the projection records every content entity and the
+references between them, so you can ask what a piece of content depends
+on, package that closure, and promote it to another environment.
 
-The full design and roadmap live in `.plan/content-graph.md` and
-`.plan/content-graph-promotion.md` at the project root.
+On top of the projection the module provides:
+
+- **Dependency discovery**: the full closure of any entity, through
+  references, media, files, rich text embeds, links, Layout Builder,
+  Paragraphs, Canvas and Site Studio.
+- **Promotion packages**: a zip of a closure that another site can
+  validate, plan and apply, through Drush, the admin UI, or a push to a
+  remote site.
+- **Deletion promotion** through the [Trash](https://www.drupal.org/project/trash)
+  module, as recoverable state rather than destructive deletes.
+- **A page-builder inventory** of Layout Builder, Paragraphs, Site Studio
+  and Canvas usage.
+- **A headless API** over the graph, filtered by the caller's access.
+- **Mirrors** of the graph to Neo4j or ArangoDB.
+
+## Requirements
+
+- Drupal `^11.2 || ^12`.
+- The main module needs nothing beyond core (and `node`). Each submodule
+  declares what it needs; see [Modules](#modules).
+
+## Installation
+
+```bash
+composer require drupal/content_graph
+drush en content_graph
+drush content-graph:rebuild
+```
+
+`content-graph:rebuild` indexes existing content. From then on, saves
+keep the projection current through the `content_graph_index` queue,
+which runs on cron.
+
+The integrations are optional and listed under `suggest` in
+`composer.json`. Require what you use before enabling its submodule, for
+example:
+
+```bash
+composer require drupal/paragraphs
+drush en content_graph_paragraphs
+
+composer require laudis/neo4j-php-client:^3
+drush en content_graph_neo4j
+```
+
+The Neo4j and ArangoDB submodules refuse to install without their client
+library, and report it on the status page if it is removed later.
+
+## Modules
+
+| Module | Purpose | Requires |
+|---|---|---|
+| `content_graph` | The projection, traversal, packaging, import, inventory and admin UI. | core |
+| `content_graph_layout_builder` | Inline blocks and block references inside Layout Builder layouts. | Layout Builder, Custom Block |
+| `content_graph_paragraphs` | Paragraph references, export and rehydration, nested included. | Paragraphs, Entity Reference Revisions |
+| `content_graph_canvas` | Drupal Canvas component trees and their inputs. | [Canvas](https://www.drupal.org/project/canvas) |
+| `content_graph_site_studio` | Acquia Site Studio layout canvases and their parent pointers. | Site Studio (`acquia/cohesion`), Entity Reference Revisions |
+| `content_graph_remote` | Receives packages from another site over HTTP, with an import log. | Basic Auth, Trash `>=3.1` |
+| `content_graph_staging` | Sends packages to configured remote destinations. | Key, Trash `>=3.1`, Views Bulk Operations |
+| `content_graph_bulk` | Builds a package from rows selected in a view. | Views Bulk Operations |
+| `content_graph_api` | Read-only JSON API over the graph. | Basic Auth |
+| `content_graph_neo4j` | Mirrors the projection to Neo4j. | `laudis/neo4j-php-client` |
+| `content_graph_arangodb` | Mirrors the projection and entity documents to ArangoDB. | `triagens/arangodb` |
+
+Most submodules have their own README under `modules/` with setup and
+operating detail.
 
 ## Architecture
 
 ```
 Drupal entity storage
-  ↓ entity_insert / entity_update / entity_delete (OOP hooks)
+  ↓ entity insert / update / delete (OOP hooks)
 ContentGraphManager → queue: content_graph_index
   ↓ ContentGraphQueueWorker
 GraphIndexer
@@ -20,45 +84,52 @@ GraphIndexer
 content_graph_entity / content_graph_revision /
 content_graph_edge / content_graph_asset
   ↑ reads from
-GraphTraversal · GraphLiveIndexer · Content Graph API
+GraphTraversal · package builder · inventory · Content Graph API · mirrors
 ```
 
-The graph tables live on either the default Drupal database or a sidecar
-connection named `content_graph` if one is declared in `settings.php` — see
-`GraphDatabase::connection()`.
+The graph tables live on the default database, or on a separate
+connection named `content_graph` if one is declared in `settings.php`
+(see `GraphDatabase::connection()`). Everything that reads the projection
+goes through that connection.
+
+### Graph scope
+
+`/admin/config/content-graph/settings` chooses which entity types and
+bundles are indexed. Nothing is excluded by default. Excluding a type also
+removes it from other entities' closures, so it stops travelling inside
+their packages: right for derived data such as path aliases, a mistake for
+anything an editor authors.
 
 ### Per-entity JSON document
 
-`content_graph_entity` also stores each entity's normalized + redacted
-payload as JSON in the `document` column. Same shape as the
+`content_graph_entity` also stores each entity's normalized and redacted
+payload in the `document` column. It has the same shape as the
 [ArangoDB submodule](modules/content_graph_arangodb/README.md)'s
-`cg_entities` document body, so parsing code that targets either
-backend works against both:
+`cg_entities` document body, so parsing code that targets either backend
+works against both:
 
 ```json
 {
   "entityType": "node",
-  "uuid": "0b6af32e-…",
+  "uuid": "0b6af32e-...",
   "drupalId": "42",
   "bundle": "article",
   "label": "Hello world",
   "langcode": "en",
-  "contentHash": "f4c1…",
+  "contentHash": "f4c1...",
   "fields": {
     "title": { "type": "string", "values": [{ "value": "Hello world" }] },
-    "field_body": { "type": "text_long", "values": [{ "value": "…" }] }
+    "field_body": { "type": "text_long", "values": [{ "value": "..." }] }
   }
 }
 ```
 
-Stored in a native JSON column: `json` on MySQL and SQLite, `jsonb` on
+It is a native JSON column: `json` on MySQL and SQLite, `jsonb` on
 PostgreSQL (on MariaDB, `JSON` is `LONGTEXT` with a validity check). Reads
-return the JSON as a string, as before. MySQL and PostgreSQL normalize what
-they hand back, reordering keys and whitespace, so compare decoded values,
-never the raw text. NUL characters are stripped from field values before
-encoding, because `jsonb` rejects them.
-
-Read pattern:
+return the JSON as a string. MySQL and PostgreSQL normalize what they hand
+back, reordering keys and whitespace, so compare decoded values, never the
+raw text. NUL characters are stripped from field values before encoding,
+because `jsonb` rejects them.
 
 ```php
 $rows = \Drupal::service('content_graph.database')
@@ -67,86 +138,71 @@ $document = json_decode($rows[0]['document'] ?? '', TRUE);
 // $document['fields']['title']['values'][0]['value'] === 'Hello world'
 ```
 
-Sensitive fields (passwords, etc.) are stripped by `SensitiveFieldRedactor`
-before the JSON is stored, so the documents are safe to expose to
-read-only consumers (the headless API submodule, downstream sync to
-Neo4j/ArangoDB, third-party adapters).
+Sensitive fields (passwords and the like) are redacted by
+`SensitiveFieldRedactor` before the document is stored. Field access is
+not applied to the stored document, so anything serving it to users must
+filter it; the API strips it and reads field values from the live entity
+instead.
 
 On existing sites, `drush updb` adds the column
 (`content_graph_update_10002`) and converts it to the JSON type
 (`content_graph_update_10007`). Run `drush content-graph:rebuild`
-afterwards to backfill rows that haven't changed since. If a database
-refuses the conversion, the update recreates the column empty and says
-so; the rebuild repopulates it.
+afterwards to backfill rows that have not changed since. If a database
+refuses the conversion, the update recreates the column empty and says so;
+the rebuild repopulates it.
 
 ### Providers
 
-Per-entity-type support is plugin-based. Each provider answers three
-questions for one entity type:
+Support for an entity type is a plugin. Each provider answers, for the
+entities it claims:
 
-- `supports()` — does this provider handle this entity?
-- `normalize()` — scalar payload contributed to the content hash
-- `discoverEdges()` — outgoing references this entity declares
+- `supports()`: does this provider handle this entity?
+- `normalize()`: the payload contributed to the content hash.
+- `discoverEdges()`: the outgoing references this entity declares.
 
-The main module ships providers for every building-block entity type
-so a fresh install can package and import content without enabling
-anything else. Submodules exist only for specialized domain field
-types that bring their own module dependencies or layered behavior.
+| Plugin ID | Entity type | Module | Notes |
+|---|---|---|---|
+| `default_entity` | any content entity | main | Catch-all for anything no other provider claims. |
+| `config_entity` | config entities | main | Stubs for config that content requires. Config itself deploys through config sync, not packages. |
+| `file_asset` | `file` | main | Asset bytes travel with the package. |
+| `user` | `user` | main | Packaged as a stub of `uuid` and `name` only; lands blocked on import. |
+| `media` | `media` | main | Dormant without core Media. |
+| `taxonomy` | `taxonomy_term` | main | Dormant without core Taxonomy. |
+| `layout_builder` | any with a layout | `content_graph_layout_builder` | Inline blocks and block references in `layout_section` fields. |
+| `paragraph` | `paragraph` | `content_graph_paragraphs` | |
+| `canvas_page` | `canvas_page` | `content_graph_canvas` | Rewrites component input references to UUIDs and back. |
+| `cohesion_layout` | `cohesion_layout` | `content_graph_site_studio` | References embedded in the layout canvas JSON. |
 
-**Built-in providers (main module):**
-
-| Plugin ID         | Entity type     | Notes |
-|-------------------|-----------------|-------|
-| `default_entity`  | (catch-all)     | Fallback for any unclaimed content entity, priority `-100`. |
-| `file_asset`      | `file`          | Asset byte handling via the package builder. |
-| `user`            | `user`          | Strips passwords/roles/login data; lands as blocked stub on import. |
-| `media`           | `media`         | Dormant when core media isn't installed. |
-| `taxonomy`        | `taxonomy_term` | Dormant when core taxonomy isn't installed. |
-
-**Opt-in submodules:**
-
-| Submodule                       | Plugin ID         | Notes |
-|---------------------------------|-------------------|-------|
-| `content_graph_layout_builder`  | `layout_builder`  | Indexes inline blocks + `block_content` references inside `layout_section` fields. Ships a matching field rehydrator — see below. |
-
-Future opt-in submodules planned for the same pattern: Paragraphs,
-Canvas, Menu Link Content, Redirect, Pathauto, Commerce.
-
-To add support for a new entity type, create a plugin class with the
-`#[ContentGraphProvider]` attribute and either implement
-`ContentGraphProviderInterface` directly or extend `DefaultEntityProvider`.
-Bundle it inside an opt-in submodule when the entity type comes from
-an outside contrib module; ship it inside the main module only for
-core building blocks.
+To support a new entity type, add a plugin with the
+`#[ContentGraphProvider]` attribute that implements
+`ContentGraphProviderInterface` or extends `DefaultEntityProvider`.
+Subclasses of `DefaultEntityProvider` keep its constructor and take any
+extra services in their own `create()`. Put providers for contrib entity
+types in an opt-in submodule, so the main module never depends on them.
 
 ### What is captured
 
-`DefaultEntityProvider::discoverEdges()` recognizes these field types:
+`DefaultEntityProvider::discoverEdges()` follows:
 
-- `entity_reference`, `entity_reference_revisions`
-- `file`, `image`
-- `link` (only when `uri` starts with `entity:` — http/mailto/internal links
-  are not graph dependencies)
+- `entity_reference` and `entity_reference_revisions` fields, and custom
+  field types that extend them.
+- `file` and `image` fields.
+- `link` fields pointing at content, as `entity:node/12` or as an
+  `internal:/node/12` path the router resolves. External, mailto and other
+  non-entity links are not dependencies.
+- Entities embedded in rich text (`text`, `text_long`,
+  `text_with_summary`): any tag carrying both `data-entity-type` and
+  `data-entity-uuid`, which covers `<drupal-media>`, `<drupal-entity>`,
+  and the `<img>` and `<a>` tags CKEditor's file upload stamps.
 
-Edges targeting **config entity types** (user roles, vocabularies, view
-modes, etc.) are intentionally dropped at insert time in
-`GraphIndexer::indexEntity()` — they belong to config deployment, not
-content packaging.
-
-`GraphLiveIndexer::walk()` follows whatever edges the matched provider
-returns from `discoverEdges()`. New field types (layout_section,
-eventually paragraphs, canvas) get indexed at preview time automatically
-as soon as their provider plugin is registered — no changes to the live
-indexer or queue worker are required.
+Edges to config entity types (roles, vocabularies, view modes) are dropped
+at index time; config belongs to config deployment, not content packaging.
 
 ### Field rehydrators (import side)
 
-Providers handle the export side: traversal, normalization, and
-package serialization. The import side has a symmetric extension point
-keyed by **field type** rather than entity type: a single
-`layout_section` rehydrator handles layouts on nodes, media, or any
-custom entity, and a future paragraphs rehydrator will handle
-`entity_reference_revisions` everywhere it appears.
+Providers handle export. Import has a matching extension point keyed by
+field type rather than entity type, so one rehydrator handles that field
+type wherever it appears:
 
 ```php
 interface FieldRehydratorInterface {
@@ -156,377 +212,428 @@ interface FieldRehydratorInterface {
 }
 ```
 
-Register tagged services with `content_graph.field_rehydrator`. The
-`EntityApplier` consults the `FieldRehydratorRegistry` before falling
-through to the generic reference/scalar logic, so each rehydrator only
-sees the field types it claims.
+Register a service tagged `content_graph.field_rehydrator`. The
+`EntityApplier` asks the `FieldRehydratorRegistry` before falling back to
+the generic reference and scalar handling. The submodules ship:
 
-The Layout Builder submodule ships `LayoutSectionRehydrator` as the
-reference implementation. It walks packaged sections back into
-`Section` + `SectionComponent` value objects, resolves inline-block
-`block_uuid` → local `block_id`/`block_revision_id` via the
-`EntityMatcher`, and degrades gracefully on missing or unknown block
-plugin ids.
+- `LayoutSectionRehydrator` (Layout Builder): resolves inline block UUIDs
+  back to local block and revision IDs.
+- `EntityReferenceRevisionsRehydrator` (Paragraphs): nested paragraph
+  trees, with parent pointers rebound.
+- `ComponentTreeFieldRehydrator` (Canvas): component input references from
+  UUIDs back to local IDs.
+- `CohesionEntityReferenceRevisionsRehydrator` (Site Studio): layout parent
+  pointers. Run `drush cohesion:rebuild` after an import so Site Studio
+  regenerates styles and templates.
 
 ## Commands
 
-All commands live under the `content-graph:` namespace. Aliases in
-parentheses.
+All commands are under `content-graph:`.
 
-| Command                       | Alias    | Purpose |
-|-------------------------------|----------|---------|
-| `content-graph:rebuild`       | `cgr`    | Reindex by entity type. Auto-discovers supported types when `--entity-types` is omitted. Scoped clear by default; pass `--truncate` for a full wipe. |
-| `content-graph:index`         | `cgi`    | Index one entity by UUID or local ID. |
-| `content-graph:backfill`      | `cgbf`   | Force-index every entity of one type, bypassing auto-discovery. |
-| `content-graph:dependencies`  | `cgd`    | Print the dependency closure for one entity. |
-| `content-graph:export-preview`| `cgep`   | Deterministic JSON preview payload for one entity. |
-| `content-graph:package-preview`| `cgpp`  | Dry-run a promotion package build. Prints manifest + report as JSON, writes nothing. |
-| `content-graph:export-package`| `cgxp`   | Build and write a promotion package zip. Requires `--output=/path/to/package.zip` (or `--chunk-size` with `--output-dir`). Pass `--all` for the whole graph, `--entity-types=node,media` for typed bulk, `--chunk-size=5000 --output-dir=/path/` for chunked output. `--include-private` ships private:// file bytes; `--no-progress` suppresses the progress bar in scripted runs. |
-| `content-graph:import-plan`   | `cgip`   | Dry-run an import: validate, preflight, plan per-entity actions. `--format=json` for machine output. Exits 0 when the plan is apply-safe, 1 otherwise. Read-only. |
-| `content-graph:import-apply`  | `cgia`   | Apply a package on this site. Refuses unless the plan is apply-safe. `--dry-run` runs the planner only (equivalent to cgip). `--no-progress` suppresses the bar. |
-| `content-graph:import-run`    | `cgir`   | Drain the async import queue and print a per-job table: status, what each job applied, and the failure reason for anything that failed. Exits non-zero if any job failed. Core's `queue:run content_graph_import` also works but reports only a count. |
-| `content-graph:jobs`          | `cgj`    | List recent async import jobs with status and failure kind. `--status=failed` to filter, `--limit=N` to widen. |
-| `content-graph:job-status`    | —        | Poll one job by uuid, locally or against a remote with `--remote=`. |
-| `content-graph:job-cancel`    | —        | Cancel a queued job by uuid. |
-| `content-graph:providers`     | `cgp`    | List registered provider plugins. |
-| `content-graph:debug`         | `cgdbg`  | Show provider registry + supports() probe per entity type + current row counts. The fastest way to triage missing dependencies. |
+| Command | Alias | Purpose |
+|---|---|---|
+| `content-graph:rebuild` | `cgr` | Reindex by entity type. Discovers supported types when `--entity-types` is omitted. Clears only the rebuilt types; `--truncate` wipes everything first. |
+| `content-graph:index` | `cgi` | Index one entity by UUID or ID. `--closure` also indexes everything it references; `--current-only` limits that to current revisions. |
+| `content-graph:backfill` | `cgbf` | Force-index every entity of one type, bypassing discovery. |
+| `content-graph:dependencies` | `cgd` | Print the dependency closure of one entity. |
+| `content-graph:export-preview` | `cgep` | Deterministic JSON preview of one entity's closure. |
+| `content-graph:package-preview` | `cgpp` | Dry-run a package build and print its manifest and report. Writes nothing. |
+| `content-graph:export-package` | `cgxp` | Build a package zip. See [Promotion packages](#promotion-packages). |
+| `content-graph:import-plan` | `cgip` | Validate, preflight and plan an import. `--format=json` for machine output. Exits 0 when the plan is apply-safe. Read-only. |
+| `content-graph:import-apply` | `cgia` | Apply a package here, or push it with `--remote`. Refuses unless the plan is apply-safe. |
+| `content-graph:import-run` | `cgir` | Drain the async import queue and print what each job did. Exits non-zero if any failed. |
+| `content-graph:jobs` | `cgj` | List recent async import jobs. `--status=failed` filters, `--limit=N` widens. |
+| `content-graph:job-status` | `cgjs` | Poll one job, locally or on a remote with `--remote=`. |
+| `content-graph:job-cancel` | `cgjc` | Cancel a queued job. |
+| `content-graph:inventory` | `cginv` | Page-builder inventory. `--builder=` skips the prompt. |
+| `content-graph:providers` | `cgp` | List registered providers. |
+| `content-graph:debug` | `cgdbg` | Provider registry, a `supports()` probe per entity type, and row counts. The fastest way to triage a missing dependency. |
+| `content-graph:dispatch` | `cgd` | (`content_graph_staging`) Send entities to a configured destination. Shares its alias with `dependencies`; use the full name. |
+| `content-graph:dispatch-log` | `cgdl` | (`content_graph_staging`) Recent dispatches. |
+| `content-graph:neo4j-status`, `-sync`, `-rebuild`, `-query` | `cgn-st`, `cgn-s`, `cgn-r`, `cgn-q` | (`content_graph_neo4j`) Check, reconcile, rebuild and query the Neo4j mirror. |
+| `content-graph:arangodb-status`, `-sync`, `-rebuild`, `-query` | `cga-st`, `cga-s`, `cga-r`, `cga-q` | (`content_graph_arangodb`) The same for ArangoDB. |
 
-### Promotion packages
+## Promotion packages
 
-`export-package` produces a zip suitable for moving content between
-environments. The archive contains:
+A package is a zip that moves content between environments:
 
 ```
 manifest.json                # source site, counts, requires
 graph.json                   # closure: entities, edges, missing, cycles
 entities/{type}/{uuid}.json  # per-entity payloads
+assets.json                  # file entity UUID to asset hash
 assets/sha256/{hash}         # content-addressed file bytes
-checksums.json               # sha256 over every other file
+checksums.json               # sha256 of every other entry
 ```
 
-Root selectors are passed as `entity_type:uuid` pairs, comma-separated:
+Roots are `entity_type:uuid` pairs, comma-separated:
 
 ```bash
-# Explicit roots + closure walk
+# Explicit roots plus their closure
 drush cgxp "node:abc,node:def" --output=/tmp/promotion.zip
 
-# Bulk modes (bypass traversal, stream directly from the projection)
+# Bulk modes stream straight from the projection
 drush cgxp --all --output=/tmp/full-graph.zip
 drush cgxp --entity-types=node,media --output=/tmp/scoped.zip
 
-# Chunked output (recommended for large bulk exports)
+# Chunked output, recommended for large bulk exports
 drush cgxp --all --chunk-size=5000 --output-dir=/tmp/packages/
 ```
 
-Chunked output writes `pkg-0001.zip`, `pkg-0002.zip`, ... Each chunk is
-independently importable; a failure on chunk N only requires rerunning N,
-not the whole export. The writer refuses to overwrite existing chunks, so
-clean the output directory between runs.
+Chunked output writes `pkg-0001.zip`, `pkg-0002.zip` and so on. Each chunk
+imports on its own, so a failure on one only means rerunning that one. The
+writer refuses to overwrite existing chunks, so clear the directory
+between runs.
 
-User entities ship as **stripped stubs**: only `uuid` and `name` cross
-the wire. Email addresses, password hashes, roles, init mail, language
-and timezone settings, and login/access timestamps are deliberately
-omitted. Importers should land stub users blocked until
-an administrator activates them.
+`private://` file bytes are left out unless asked for: `--include-private`
+on Drush, or the "Include private:// file bytes" checkbox on the forms.
+
+User entities travel as stubs of `uuid` and `name`. Email addresses,
+password hashes, roles, language and timezone settings, and login
+timestamps are never packaged, and the importer lands new stub users
+blocked.
+
+### Who may package what
+
+The package builder walks the whole closure and serializes every stored
+field, so the UI, the bulk action and staging dispatch check the operator
+first and refuse the whole package if any of it is hidden from them:
+
+- every entity in the closure, in every translation, must be viewable;
+- every stored, non-empty field on it must be viewable;
+- with private bytes included, every private file must pass
+  `hook_file_download()` for the operator, as a download would.
+
+Refusals name the visible content and field that led to the problem,
+never the hidden content itself. Bulk builds check again when the batch
+actually runs. User stubs are exempt, since they carry only a name.
+`view all content graph entities` bypasses the check. Drush exports run
+as a system task and are not checked.
 
 ### Importing a package
 
 ```bash
-# Dry-run on the target: validate, preflight, per-entity plan
+# Dry run: validate, preflight, plan each entity
 drush cgip /tmp/promotion.zip
 
-# Apply for real (refuses unless the plan is apply-safe)
+# Apply (refuses unless the plan is apply-safe)
 drush cgia /tmp/promotion.zip
 ```
 
 The importer:
 
-- Validates package integrity (schema, paths, sizes, checksums).
-- Preflights structural requires against the target (modules, bundles,
-  fields). Aborts upfront on missing surfaces with typed findings.
-- Plans every entity as `create`, `create_revision`, `skip_identical`,
-  or `conflict` (target changed independently since the last recorded
-  import — tracked in `content_graph_import_log`).
-- Topologically applies entities so prerequisites land before
-  dependents; references resolve cleanly.
-- Records every successful apply in the import log so the next planner
-  run can detect divergence.
+- Validates the package: schema, paths, entry sizes, compression ratio
+  and checksums.
+- Preflights what the content needs on this site (modules, bundles,
+  fields, and builder specifics such as Site Studio components and Canvas
+  component versions) and stops early with typed findings.
+- Plans each entity. Applicable statuses are `create`, `create_revision`,
+  `skip_identical` and `skip_absent_deletion`. Blocking ones include
+  `conflict` (changed here since the last import, tracked in
+  `content_graph_import_log`), `id_collision`, `missing_bundle`,
+  `missing_field`, `missing_dependency` and `asset_missing`.
+- Applies in dependency order, so references resolve as they land, inside
+  one transaction: a failure part way rolls back every entity write and
+  any asset bytes. `--no-rollback` keeps partial state for debugging.
+- Records each apply in the import log, so the next plan can detect
+  divergence.
 
-User entities ship as stripped stubs; the applier lands them blocked
-so an administrator must activate them.
+Writes go through the entity API (`create()`, `save()`, Trash's restore),
+so hooks, revisions, caches and path aliases behave as for any save.
+
+### Package limits
+
+`content_graph.async` bounds what a received package may contain:
+`package_max_file_count`, `package_max_compression_ratio`,
+`package_max_control_file_bytes` (manifest, graph, checksums and assets
+index; 128 MiB) and `package_max_entity_file_bytes` (any one entity
+payload; 32 MiB). Entries are refused on the bytes actually inflated, not
+only the size the archive declares. `max_package_bytes` caps the upload.
 
 ### Pushing a package to a remote site
 
-```bash
-# Build locally
-drush cgxp --all --output=/tmp/promotion.zip
+The receiving site enables `content_graph_remote`, which exposes
+`POST /content-graph/import` (synchronous) and
+`POST /content-graph/import-async` (queued, with a status endpoint). Both
+authenticate with Basic Auth and require `apply content graph imports`,
+which should go only to a trusted service account: its holder can write
+any content a package carries.
 
-# Push to a remote target site (or apply locally without --remote)
+```bash
 CONTENT_GRAPH_REMOTE_PASSWORD=... \
   drush cgia /tmp/promotion.zip \
     --remote=https://staging.example.com \
-    --user=importer-bot
+    --user=importer-bot \
+    --async --wait
 ```
 
-The remote site must have the `content_graph_remote` submodule enabled
-(`drush en content_graph_remote`). That submodule:
+`--async` returns a job immediately and survives timeouts the
+synchronous endpoint would not; `--wait` polls it to completion;
+`--request-id` makes the push idempotent. Async jobs apply when the
+receiver's `content_graph_import` queue runs. See the
+[remote README](modules/content_graph_remote/README.md) for the worker,
+quotas and replay protection.
 
-- Exposes `POST /content-graph/import` (multipart upload, form field
-  `package`).
-- Authenticates via `basic_auth` (HTTPS recommended) or session cookie.
-- Requires the `apply content graph imports` permission. Granted only to
-  trusted service accounts: a holder can write any content the package
-  contains.
-- Caps upload size at the PHP / web-server limits. For multi-GB
-  packages, raise `upload_max_filesize` and `post_max_size` on the
-  receiver, or ship chunked output via `cgxp --chunk-size=`.
-
-Pass `--no-rollback` to ask the remote to leave partial-apply state in
-place (useful for debugging). Defaults to roll back on the remote, just
-like local apply.
+For editors, `content_graph_staging` sends the same packages from the UI
+to configured destinations, with a dispatch log, retries and remote
+cancellation. Destinations can be marked protected, so that only holders
+of `dispatch to protected destinations` can send to, preview against or
+cancel jobs on them. See the
+[staging README](modules/content_graph_staging/README.md).
 
 ### Asset bytes
 
-File entity bytes ship inside the package at `assets/sha256/{hash}` and
-are correlated to File entity UUIDs via `assets.json`. The importer
-extracts them through three safety nets:
+File bytes travel at `assets/sha256/{hash}`, matched to File entities
+through `assets.json`. On import:
 
-1. **Content-addressed dedup at apply time.** If the target uri already
-   holds bytes whose SHA-256 matches the packaged hash, no write
-   happens. Identical re-imports never touch disk.
-2. **Post-extract hash verification.** Bytes are streamed to a sibling
-   temp file, re-hashed, and atomically renamed onto the destination
-   only when the digest matches. Truncated streams and tampered packages
-   fail closed.
-3. **Scheme availability check.** Packaged `private://` uris fail loudly
-   on a target with no private wrapper rather than landing in an
-   unexpected scheme.
-
-The applier wraps the entire closure in a database transaction.
-A failure mid-apply automatically rolls back every entity write
-**and** restores any asset bytes touched up to that point — partial
-state is never persisted. Pass `--no-rollback` to keep partial state
-when debugging.
+1. **Deduplicated by hash.** If the target URI already holds bytes with
+   the same SHA-256, nothing is written, so identical re-imports never
+   touch disk.
+2. **Verified after extraction.** Bytes stream to a temporary sibling, are
+   hashed again, and are renamed into place only if the hash matches.
+   Truncated or tampered packages fail closed.
+3. **Scheme checked.** A `private://` file fails loudly on a target with
+   no private file system, rather than landing somewhere unexpected.
 
 ### Deletions
 
-Deletions promote as state, not as an event, by depending on the
-[Trash](https://www.drupal.org/project/trash) module. Trash implements soft
-deletion as a `deleted` timestamp base field and leaves the entity in place,
-so a deleted entity is still there to be traversed, packaged and applied.
-The timestamp travels as an ordinary field value on the ordinary
-create/update path — there is no tombstone format, no deletion manifest and
-no destructive apply path.
+Deletions promote as state, not as an event, through the
+[Trash](https://www.drupal.org/project/trash) module. Trash soft-deletes by
+setting a `deleted` timestamp field and leaving the entity in place, so a
+deleted entity can still be traversed, packaged and applied. The timestamp
+travels as an ordinary field value on the ordinary create and update path:
+there is no tombstone format, no deletion manifest and no destructive apply
+path.
 
 That also bounds the blast radius of every bug in this area, including the
 ones not yet found. A mistake in the packager, planner or applier leaves
 content recoverable from a UI rather than gone.
 
-Trash is a hard dependency of `content_graph_remote` and
-`content_graph_staging`, not of `content_graph` itself. The projection,
-packaging and query surfaces work fine on a site that never deletes
-anything, and forcing a contrib dependency on every consumer to serve
-promotion is the wrong trade. Requiring it on the promotion modules gets the
-property that matters: no site can install promotion and then silently
-ignore incoming deletions.
+Trash is a dependency of `content_graph_remote` and
+`content_graph_staging`, not of `content_graph`. The projection, packaging
+and query features work on a site that never deletes anything, and forcing
+a contrib dependency on every user to serve promotion is the wrong trade.
+Requiring it on the promotion modules gets the property that matters: no
+site can install promotion and then silently ignore incoming deletions.
 
 #### Sending a deletion
 
-Deleted content vanishes from the lists an editor normally selects from, so
-it is dispatched from the trash listing at `/admin/content/trash`. Tick the
-rows, choose a destination from the bulk operations dropdown, and it ships
-as an ordinary package.
+Deleted content disappears from the lists an editor normally selects from,
+so it is sent from the trash listing at `/admin/content/trash`. Tick the
+rows, choose a destination from the bulk operations, and it ships as an
+ordinary package.
 
-Choosing that action does not send anything on its own — it takes you to a
-form that asks which destination, and lets you add a note. The same form
-serves `/admin/content`, so promoting live content and promoting a deletion
-are the same three steps.
+Choosing that action does not send anything yet. It opens a form asking
+which destination, with an optional note. The same form serves
+`/admin/content`, so promoting live content and promoting a deletion are
+the same three steps.
 
-Destinations appear on that form in the order they are listed on
-`/admin/config/services/content-graph/destinations`, which is drag-sortable.
-Worth ordering deliberately: the first option is the one chosen by accident.
+Destinations appear in the order listed at
+`/admin/config/services/content-graph/destinations`, which is
+drag-sortable. Order them deliberately: the first option is the one chosen
+by accident.
 
-The action itself is created for you, one per entity type that is both
-trash-enabled and indexed by content_graph. A type Trash manages but the
-graph excludes — path aliases, typically — gets none, because there would be
-nothing to package.
+The action is created for you, one per entity type that is both
+trash-enabled and indexed. A type Trash manages but the graph excludes,
+typically path aliases, gets none, because there would be nothing to
+package.
 
-Nothing is dispatched automatically. A deletion reaches another environment
+Nothing is sent automatically. A deletion reaches another environment
 because somebody selected it, the same as every other promotion.
 
 **Operators need `view deleted entities` as well as `access trash`.** The
-first puts them on the listing; the second is what actually lets them send
-from it. Trash forbids `view` on a trashed entity without it, and both the
-action and the dispatcher enforce `view` on every root — so an operator
-holding only `access trash` sees the rows but is not offered the send
-action. Granting `access trash` alone looks like the feature is broken.
+second puts them on the listing; the first is what lets them send from it.
+Trash forbids `view` on a trashed entity without it, and the action and
+dispatcher check `view` on every root, so an operator with only
+`access trash` sees the rows but is not offered the send action.
 
 Four things to know when running this:
 
 - **Both ends must enable Trash for the same entity types.**
   `trash.settings` `enabled_entity_types` decides which types get the
   `deleted` field. A source with nodes enabled pushing to a target without
-  produces a package carrying a field the target cannot store, and the
-  import is blocked at preflight with a `missing_field` finding naming the
-  remedy.
+  produces a package carrying a field the target cannot store, and
+  preflight blocks the import with a `missing_field` finding naming the
+  fix.
 - **Restoring propagates too.** A restore clears the timestamp, and the
   applier reads its absence as a restore rather than as "leave alone",
-  handing the work to Trash so its own restore handlers run.
+  handing the work to Trash so its restore handlers run.
 - **A deletion for content the target never had does nothing.** It is
-  reported as `skip_absent_deletion` rather than applied. The alternative is
-  creating the entity in order to delete it, which leaves the target holding
-  something it never had, in a bin nobody filled, restorable into existence
-  on a site where it never existed.
-- **Purging does not propagate, by design.** Emptying the trash fires a real
-  `entity_delete`, and that is the hard deletion this design exists to
-  avoid pushing between environments. Drupal has no referential integrity on
-  entity references: deleting a node, media item, file, user or block leaves
-  every reference to it dangling with no error raised anywhere, and the
-  source can only see the referrers its own graph knows about. A target
-  routinely holds content the source has never seen. So purge stays a
-  deliberate per-environment admin action, taken by someone looking at that
-  environment.
+  reported as `skip_absent_deletion`. The alternative is creating the
+  entity in order to delete it, which leaves the target holding something
+  it never had, restorable into existence on a site where it never
+  existed.
+- **Purging does not propagate, by design.** Emptying the trash fires a
+  real `entity_delete`, the hard deletion this design exists to avoid
+  pushing between environments. Drupal has no referential integrity on
+  entity references: deleting a node, media item, file, user or block
+  leaves every reference to it dangling with no error, and the source can
+  only see the referrers its own graph knows about. A target routinely
+  holds content the source has never seen. So purging stays a deliberate
+  admin action in each environment, taken by someone looking at it.
 
 The projection records the two states separately.
-`content_graph_entity.deleted` is a tombstone, meaning hard-deleted and no
-longer traversable or packageable; `trashed` means the entity is in the bin
-and still both. Closure results report both.
+`content_graph_entity.deleted` is a tombstone: hard-deleted, no longer
+traversable or packageable. `trashed` means in the bin, and still both.
 
 ## Admin UI
 
-Three browser equivalents to the Drush surface, behind their own
-permissions:
+| Page | Provided by | Permission |
+|---|---|---|
+| `/admin/config/content-graph` | main | any of the module's permissions; lists the pages below |
+| `/admin/config/content-graph/settings`: graph scope | main | `administer content graph` |
+| `/admin/content/content-graph/promote`: pick roots, preview the plan, build and download a package | main | `export content graph packages` |
+| `/admin/content/content-graph/import`: upload a package, preview the plan, apply | main | `apply content graph imports` |
+| `/admin/config/content-graph/uploads`: uploads not yet applied, with deletion | main | `apply content graph imports` |
+| `/admin/config/content-graph/inventory`: page-builder inventory | main | `view content graph` |
+| "Build a promotion package" bulk action on views | `content_graph_bulk` | `export content graph packages` |
+| `/admin/content/content-graph/import-log`: every import received, per-entity outcomes, failure reasons | `content_graph_remote` | `apply content graph imports` |
+| `/admin/config/services/content-graph/destinations`, the "Send to a remote destination" action, and the dispatch log at `/admin/content/content-graph/dispatches` | `content_graph_staging` | `send content graph to staging`, `administer content graph staging` |
+| `/admin/config/services/content-graph-neo4j`, `/admin/config/services/content-graph-arangodb` | the mirrors | `administer content graph neo4j`, `administer content graph arangodb` |
 
-- **`/admin/content/content-graph/promote`** — three selection modes
-  (pick roots / by entity type / whole graph), preview plan, build &
-  download package. Requires `export content graph packages`.
-- **`/admin/content/content-graph/import`** — upload a package zip,
-  preview the plan, apply when apply-safe. Requires `apply content
-  graph imports` (the same permission the HTTP receiver and Drush
-  cgia use).
-- **`/admin/content/content-graph/import-log`** — every import this site
-  has received, with status tabs, what each one wrote, and the failure
-  reason when one failed. Click a job for its per-entity outcome: which
-  entities were created, which were skipped and why. That last part is the
-  answer to "the import completed but nothing appeared", which is usually
-  a package whose every root was skipped — `skip_absent_deletion` on a
-  deletion for content this site never held, most often.
-
-  Read-only: retrying means re-sending from the source, since the package
-  belongs to the source and the local copy is swept on its own schedule.
+The promote form picks content by type and name, or takes pasted
+`entity_type:uuid` selectors. For thousands of entities prefer Drush or
+the bulk action: the form builds in one request, bounded by PHP's
+execution time limit. When a bulk or staging build fails, the operator
+sees a generic message and the detail goes to the site log.
 
 ### Keeping the import history
 
-`content_graph.async` `job_retention_seconds` deletes terminal job rows
-after 30 days by default. **Set it to `0` to keep them permanently** — the
-history of what arrived, when, from whom, and why it failed is an audit
+`content_graph.async` `job_retention_seconds` deletes finished job rows
+after 30 days by default. **Set it to `0` to keep them permanently.** The
+record of what arrived, when, from whom, and why it failed is an audit
 trail, and rows are cheap.
 
 Package zips are swept on the 30-day window either way. They are the bulk
 on disk, and a month-old package is rarely what anyone wants when reading
 a failure reason.
 
-For heavy exports or imports (thousands of entities), prefer Drush —
-the UI runs in one HTTP request and is bounded by the PHP execution
-time limit.
+## Page-builder inventory
 
-## Headless API (content_graph_api submodule)
+`drush cginv` or `/admin/config/content-graph/inventory` reports page
+builder usage from the projection:
 
-Optional submodule exposing the graph to Next.js, mobile apps, and
-AI/RAG consumers. Enable on the site you want to query, then use:
+- **Layout Builder**: bundles with Layout Builder enabled, and inline
+  blocks by bundle.
+- **Paragraphs**: paragraphs by type, and the host fields holding them.
+- **Site Studio**: components by placement count, custom style and
+  template references (from Site Studio's `coh_usage` index), and
+  components never referenced.
+- **Canvas**: components by placement count across every entity type with
+  a component tree, components placed at more than one version, and
+  configured components not placed in content.
+
+Counts describe current content only. Deleted and trashed content is left
+out, and paragraphs, inline blocks and Site Studio layouts count only when
+a current revision of a live host uses them, so old revisions and
+leftovers do not inflate them. Component placements are read from each
+builder's stored structure.
+
+Two limits: the Canvas "not placed" list cannot see components used only
+in Patterns, page regions or content templates, and Site Studio and Canvas
+counts come from each entity's most recently indexed revision, which may
+be a draft under content moderation.
+
+## Headless API
+
+`content_graph_api` exposes the graph to front ends, apps and AI or
+search pipelines:
 
 ```bash
-# Closure of a root, access-filtered to what the caller can view
+# Closure of one or more roots, filtered to what the caller can view
 curl -sS -u alice:secret -H 'Content-Type: application/json' \
-  -d '{"roots":[{"entity_type":"node","uuid":"…"}]}' \
+  -d '{"roots":[{"entity_type":"node","uuid":"..."}],"depth":3,"fields":["title"]}' \
   https://site.example/api/content-graph/closure
 
-# Immediate neighbors of one entity
+# Incoming and outgoing references of one entity
 curl -sS -u alice:secret \
   https://site.example/api/content-graph/entity/node/{uuid}/relations
 ```
 
-Per-entity access is enforced for every returned row; redacted rows
-are dropped entirely (no `{hidden:true}` markers — that would leak
-existence) and the response carries a `redacted_count`. ETag headers
-use the visible-entity content_hashes so `If-None-Match` enables
-cheap revalidation for Next.js ISR or CDN caching.
+- Every row is checked against the caller's entity access, and every
+  reference against field access. Hidden rows are dropped entirely, not
+  marked, so their existence does not leak, and the response carries a
+  `redacted_count`.
+- Field values are opt-in: `fields` names the ones to return, or
+  `"include_fields": true` returns every readable one. They are read from
+  the live entity and filtered by field access, never from the stored
+  document.
+- Requests are bounded by `content_graph_api.settings`: `max_roots`,
+  `max_depth`, `max_entities` and `max_edges_per_direction`, 100, 20, 100
+  and 100 by default. Exceeding one is an error, not a silent truncation.
+- Responses carry an `ETag` covering the content and the caller's access
+  contexts, so `If-None-Match` revalidates cheaply and two callers with
+  different access never share a tag.
 
-Two permissions:
+## Graph mirrors
 
-- **`access content graph api`** — gates the endpoints; per-entity
-  view access still filters each row.
-- **`view all content graph entities`** — bypass per-entity access.
-  Reserved for trusted service accounts (vector-DB indexers, search
-  rebuilders) that need a full view of the projection. Provided by the
-  main module, because the package access check applies the same filter
-  and honors the same bypass.
+`content_graph_neo4j` and `content_graph_arangodb` mirror the projection
+into a graph database for analytics and traversal queries. Each needs its
+client library from Composer and connection details in `settings.php`, and
+reconciles with its `*-sync` command. Unconfigured, each falls back to a
+client that does nothing. See the
+[Neo4j](modules/content_graph_neo4j/README.md) and
+[ArangoDB](modules/content_graph_arangodb/README.md) READMEs.
 
-Future commits will add server-side response caching keyed on role
-hash + graph revision, CDN Surrogate-Key emission for tag-based
-purges, and a `/changed` feed for incremental sync. See
-`.plan/content-graph-headless-api.md` for the full design.
+## Permissions
 
-## Live indexer vs queue worker
+| Permission | Module | Restricted | Grants |
+|---|---|---|---|
+| `view content graph` | main | | The page-builder inventory. |
+| `export content graph packages` | main | yes | Building packages in the UI, subject to the operator's own access. |
+| `apply content graph imports` | main | yes | Importing packages, in the UI and over HTTP. Its holder can write any content a package carries. |
+| `administer content graph` | main | yes | Graph scope settings. |
+| `view all content graph entities` | main | yes | Bypasses entity and field access in the API and in package checks, including the private file check. For trusted service accounts. |
+| `access content graph api` | `content_graph_api` | yes | The API endpoints; each row is still access-filtered. |
+| `send content graph to staging` | `content_graph_staging` | | Sending to destinations, subject to the sender's own access. |
+| `dispatch to protected destinations` | `content_graph_staging` | | Sending to, previewing against and cancelling jobs on protected destinations. |
+| `administer content graph staging` | `content_graph_staging` | | Managing destinations. |
+| `administer content graph neo4j`, `administer content graph arangodb` | the mirrors | yes | The mirror settings pages. |
 
-Two paths write into the projection:
+## Live indexer and queue worker
 
-1. **Queue worker** (`content_graph_index`) — entity lifecycle hooks queue
-   one item per upsert/delete. Runs on cron (60s/run). This is the steady
-   state.
-2. **Live indexer** (`GraphLiveIndexer::indexDependencyClosure`) —
+Two paths write to the projection:
+
+1. **The queue worker** (`content_graph_index`). Entity hooks queue one
+   item per save or delete, processed on cron. This is the steady state.
+2. **The live indexer** (`GraphLiveIndexer::indexDependencyClosure()`).
    `drush content-graph:index --closure` walks the live entity graph and
-   indexes every supported reference it encounters. This self-heals stale
-   or missing rows without waiting on cron.
+   indexes every supported reference it meets, repairing stale or missing
+   rows without waiting for cron.
 
-Both code paths share `GraphIndexer::indexKnownRevisions()`. Non-revisionable
-entity types (file, user) are short-circuited to a single
-`indexEntity()` call so they don't get dropped during revision walking.
+Both share `GraphIndexer::indexKnownRevisions()`. Non-revisionable entity
+types such as files and users are indexed with a single `indexEntity()`
+call so the revision walk does not drop them.
 
 ## Error handling
 
-Both `cgr` and the queue worker catch `\Throwable` per entity, log to the
-`content_graph` channel, and continue. One bad entity will not stall a
-rebuild or wedge the queue. See logs at `/admin/reports/dblog?type=content_graph`.
+`cgr` and the queue worker catch `\Throwable` per entity, log it to the
+`content_graph` channel, and carry on, so one bad entity does not stall a
+rebuild or wedge the queue. Logs are at
+`/admin/reports/dblog?type=content_graph`.
 
 ## Tests
 
+Unit and kernel tests live under `tests/src/` and each submodule's
+`tests/src/`. Installing the project with its `require-dev` dependencies
+brings in what the submodule suites need (Paragraphs, Entity Reference
+Revisions, Key, Trash, Views Bulk Operations and both graph clients). None
+of the suites needs a running Neo4j or ArangoDB. From a Drupal site with
+the module at `web/modules/contrib/content_graph`:
+
+```bash
+vendor/bin/phpunit -c web/core web/modules/contrib/content_graph
 ```
-vendor/bin/phpunit -c docroot/core/phpunit.xml.dist \
-  docroot/modules/custom/content_graph/tests/src/Kernel
-```
 
-Kernel coverage (selection — full list under `tests/src/Kernel/`):
+The drupal.org GitLab CI template runs PHPUnit, PHPCS (`Drupal` and
+`DrupalPractice`) and PHPStan against Drupal 11, and against 12 when its
+next-major jobs are enabled.
 
-- `ContentGraphEndToEndTest` — full lifecycle: index → edges → traversal →
-  revision-aware closure → delete → preview determinism
-- `ContentGraphLiveIndexerTest` — recursive closure indexing via
-  provider edges
-- `ContentGraphQueueWorkerTest` — entity hook → queue → worker → projection
-- `Import/EntityApplierTest` — create / create_revision / skip_identical
-- `Import/ImportApplierTest` — full apply pipeline, revision-on-existing
-  target, idempotent reapply
-- `Import/ImportRollbackTest` — automatic rollback on partial failure
-- Submodule kernel suites under
-  `modules/content_graph_layout_builder/tests/` cover the LB provider
-  + rehydrator + full round-trip (export → wipe → import → assert layout).
+## Further reading
 
-## Roadmap
-
-Designs for the next slices of work live in `.plan/` at the project
-root:
-
-- `content-graph-async-import.md` — async + queue-based remote imports
-  with status polling. Motivates the "Send to Staging" Views bulk
-  action; introduces a typed-message + dispatcher/consumer glue layer
-  for eventual Symfony Messenger migration.
-- `content-graph-neo4j-sync.md` — `content_graph_neo4j` submodule that
-  mirrors the projection to Neo4j via the `laudis/neo4j-php-client`
-  PHP client (not a Drupal database driver). Unlocks Cypher analytics
-  and a cross-CMS migration bridge.
-- `content-graph-headless-api.md` — server-side response caching,
-  CDN Surrogate-Key emission, and a `/changed` feed for the headless
-  API submodule.
-
-Upcoming provider work (not yet planned, follow the LB pattern):
-Paragraphs, Canvas, Menu Link Content, Redirect, Pathauto, Commerce.
+- `docs/decisions/`: architecture decision records, among them
+  out-of-band asset transfer, the async pipeline's security posture,
+  remote dispatch, deletions as Trash state, and field-level conflict
+  resolution.
+- `docs/follow-ups.md`: known gaps and planned work.
+- `docs/working-on-this.md`: operational notes for maintainers.
