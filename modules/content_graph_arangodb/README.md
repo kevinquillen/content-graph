@@ -28,11 +28,13 @@ engine). Same query can join document filters with graph traversal.
 ### 1. Install
 
 ```bash
-composer require drupal/content_graph_arangodb
+composer require drupal/content_graph triagens/arangodb:^3.8
 ddev drush en content_graph_arangodb
 ```
 
-Composer pulls in `triagens/arangodb ^3.8` transitively.
+The submodule ships inside `drupal/content_graph`, which does not require
+the client library itself, so sites that never mirror the graph do not
+install it. Require it alongside, as above.
 
 ### 2. Configure the connection in `settings.php`
 

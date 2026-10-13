@@ -1,0 +1,41 @@
+{
+    "name": "drupal/content_graph",
+    "description": "Maintains a graph projection of Drupal content entities, and packages and promotes content between environments.",
+    "keywords": ["Drupal", "content graph", "content promotion", "content staging", "dependencies"],
+    "type": "drupal-module",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "drupal/core": "^11.2 || ^12"
+    },
+    "require-dev": {
+        "drupal/entity_reference_revisions": "^1.11",
+        "drupal/key": "^1.18",
+        "drupal/paragraphs": "^1.18",
+        "drupal/trash": "^3.1",
+        "drupal/views_bulk_operations": "^4.3",
+        "laudis/neo4j-php-client": "^3.0",
+        "triagens/arangodb": "^3.8"
+    },
+    "suggest": {
+        "drupal/trash": "Soft deletes that promote as deletions. Required by content_graph_remote and content_graph_staging.",
+        "drupal/key": "Stores destination credentials for content_graph_staging.",
+        "drupal/views_bulk_operations": "Bulk send and promote actions in content_graph_staging and content_graph_bulk.",
+        "drupal/paragraphs": "Paragraphs export and rehydration with content_graph_paragraphs.",
+        "drupal/entity_reference_revisions": "Required by content_graph_paragraphs and content_graph_site_studio.",
+        "drupal/canvas": "Drupal Canvas export and rehydration with content_graph_canvas.",
+        "acquia/cohesion": "Acquia Site Studio export and rehydration with content_graph_site_studio.",
+        "laudis/neo4j-php-client": "Mirrors the graph to Neo4j with content_graph_neo4j.",
+        "triagens/arangodb": "Mirrors the graph to ArangoDB with content_graph_arangodb."
+    },
+    "homepage": "https://www.drupal.org/project/content_graph",
+    "authors": [
+        {
+            "name": "Kevin Quillen",
+            "homepage": "https://kevinquillen.com"
+        }
+    ],
+    "support": {
+        "issues": "https://www.drupal.org/project/issues/content_graph",
+        "source": "https://git.drupalcode.org/project/content_graph"
+    }
+}
