@@ -133,7 +133,6 @@ final class GraphIndexerDocumentColumnTest extends KernelTestBase {
     $this->assertStringNotContainsString($user->getPassword() ?? 'NEVER_HASHED', $serialized);
   }
 
-
   /**
    * The column is declared as the database's native JSON type.
    */

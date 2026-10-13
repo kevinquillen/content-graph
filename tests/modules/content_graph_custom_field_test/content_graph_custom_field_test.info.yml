@@ -4,5 +4,5 @@ description: 'Test fixture — declares a custom field type that extends entity_
 package: Testing
 core_version_requirement: ^11.2 || ^12
 dependencies:
-  - drupal:entity_reference_revisions
+  - entity_reference_revisions:entity_reference_revisions
 hidden: true
