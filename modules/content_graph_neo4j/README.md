@@ -23,11 +23,13 @@ Algolia. The full design rationale lives in
 ### 1. Install
 
 ```bash
-composer require drupal/content_graph_neo4j
+composer require drupal/content_graph laudis/neo4j-php-client:^3
 ddev drush en content_graph_neo4j
 ```
 
-Composer pulls in `laudis/neo4j-php-client ^3` transitively.
+The submodule ships inside `drupal/content_graph`, which does not require
+the client library itself, so sites that never mirror the graph do not
+install it. Require it alongside, as above.
 
 ### 2. Configure the connection in `settings.php`
 
