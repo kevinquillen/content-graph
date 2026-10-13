@@ -165,10 +165,10 @@ final class PackageBatch {
       );
     }
     catch (\Throwable $exception) {
+      // The detail carries absolute filesystem paths, so it goes to the
+      // log and the operator gets a generic message.
       $this->logger->error('Bulk promote failed: @message', ['@message' => $exception->getMessage()]);
-      $context['results']['error'] = (string) $this->t('The package could not be built: @message', [
-        '@message' => $exception->getMessage(),
-      ]);
+      $context['results']['error'] = (string) $this->t('The package could not be built. The details have been logged.');
       @unlink($real);
       return;
     }

@@ -52,6 +52,11 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
 
   public const OUTBOUND_DIR_URI = 'private://content_graph_staging/outbound';
 
+  /**
+   * What an operator is told when the package build fails.
+   */
+  private const BUILD_FAILED_MESSAGE = 'Package build failed. The details have been logged.';
+
   public function __construct(
     private ContentPackageBuilderInterface $builder,
     private AsyncRemoteImportClientInterface $remoteClient,
@@ -166,7 +171,13 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     $operatorUuid ??= $this->currentUserUuid();
     $packagePath = $this->reserveTempPath();
     try {
-      $this->builder->build($roots, $packagePath, $operatorUuid, []);
+      try {
+        $this->builder->build($roots, $packagePath, $operatorUuid, []);
+      }
+      catch (\Throwable $e) {
+        $this->logBuildFailure($destinationId, $e);
+        throw new \RuntimeException(self::BUILD_FAILED_MESSAGE);
+      }
       $bytes = is_file($packagePath) ? (int) filesize($packagePath) : 0;
       $maxBytes = $this->maxPackageBytes();
       if ($maxBytes > 0 && $bytes > $maxBytes) {
@@ -248,16 +259,13 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
     }
     catch (\Throwable $e) {
       $this->safeUnlink($packagePath);
-      $this->logger->error('Staging package build failed for destination %dest: %msg', [
-        '%dest' => $destinationId,
-        '%msg' => $this->scrubMessage($e->getMessage()),
-      ]);
+      $this->logBuildFailure($destinationId, $e);
       return new DispatchResult(
         destinationId: $destinationId,
         packageUuid: '',
         remoteJobUuid: NULL,
         warnings: [],
-        error: 'Package build failed: ' . $this->scrubMessage($e->getMessage()),
+        error: self::BUILD_FAILED_MESSAGE,
         bytesUploaded: 0,
       );
     }
@@ -525,6 +533,19 @@ final readonly class StagingDispatcher implements StagingDispatcherInterface {
         ));
       }
     }
+  }
+
+  /**
+   * Logs why a package build failed, for the site log only.
+   *
+   * Builder errors carry absolute filesystem paths, so operators are
+   * shown BUILD_FAILED_MESSAGE and the detail stays here.
+   */
+  private function logBuildFailure(string $destinationId, \Throwable $e): void {
+    $this->logger->error('Staging package build failed for destination %dest: %msg', [
+      '%dest' => $destinationId,
+      '%msg' => $this->scrubMessage($e->getMessage()),
+    ]);
   }
 
   /**
