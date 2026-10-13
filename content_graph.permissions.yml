@@ -1,15 +1,15 @@
 view content graph:
   title: 'View content graph'
-  description: 'View graph dependency previews for indexed content. Each previewed entity and field is still checked against the viewer''s own access.'
+  description: 'View the page-builder inventory report.'
 
 view all content graph entities:
   title: 'View all content graph entities (bypass entity access)'
-  description: 'Skip per-entity and per-field access checks in graph previews, the Content Graph API and package builds, including the private file download check. Reserved for trusted service accounts (vector-DB indexers, search index rebuilders). Equivalent to admin visibility into the projection.'
+  description: 'Skip per-entity and per-field access checks in the Content Graph API and package builds, including the private file download check. Reserved for trusted service accounts (vector-DB indexers, search index rebuilders). Equivalent to admin visibility into the projection.'
   restrict access: true
 
 administer content graph:
   title: 'Administer content graph'
-  description: 'Administer content graph indexing and previews.'
+  description: 'Administer content graph indexing and scope.'
   restrict access: true
 
 export content graph packages:

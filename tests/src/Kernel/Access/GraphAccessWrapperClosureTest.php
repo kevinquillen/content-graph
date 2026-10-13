@@ -101,7 +101,7 @@ final class GraphAccessWrapperClosureTest extends KernelTestBase {
   private AccountInterface $author;
 
   /**
-   * Holds `view content graph` and `access content` only.
+   * Holds `access content` and `access user profiles` only.
    */
   private AccountInterface $editor;
 
@@ -146,14 +146,13 @@ final class GraphAccessWrapperClosureTest extends KernelTestBase {
     // user profiles; otherwise every closure would also redact its author
     // and the counts below would be about users rather than content.
     $this->author = $this->createUser();
-    $this->editor = $this->createUser(['access content', 'access user profiles', 'view content graph']);
+    $this->editor = $this->createUser(['access content', 'access user profiles']);
     $this->privileged = $this->createUser([
       'access content',
       'access user profiles',
-      'view content graph',
       RestrictedFieldAccessHooks::PERMISSION,
     ]);
-    $this->bypass = $this->createUser(['view content graph', 'view all content graph entities']);
+    $this->bypass = $this->createUser(['view all content graph entities']);
 
     $this->grandchild = $this->createNode('Grandchild');
     $this->hiddenBlock = $this->createInlineBlock('Hidden block');
@@ -293,7 +292,7 @@ final class GraphAccessWrapperClosureTest extends KernelTestBase {
     $indexer->indexEntity($custom);
     $indexer->indexEntity($host);
 
-    $canView = $this->createUser(['access content', 'access user profiles', 'view content graph', 'view test entity']);
+    $canView = $this->createUser(['access content', 'access user profiles', 'view test entity']);
 
     $this->assertNotContains($this->key($custom), $this->entityKeys($this->filteredClosure($this->editor, $host)));
     $this->assertContains($this->key($custom), $this->entityKeys($this->filteredClosure($canView, $host)));
