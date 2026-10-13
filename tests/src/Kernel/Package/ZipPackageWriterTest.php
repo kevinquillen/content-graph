@@ -118,6 +118,51 @@ final class ZipPackageWriterTest extends KernelTestBase {
   }
 
   /**
+   * A zip that fails to finalize reports why, and the writer recovers.
+   *
+   * ZipArchive reads added files only when the archive is closed, so an
+   * asset removed in between makes close() fail. The archive is unusable
+   * after that, and the cleanup used to close it a second time, which
+   * threw "Invalid or uninitialized Zip object" in place of the real
+   * error and left the writer stuck open for the next package.
+   */
+  public function testFailedFinalizeReportsTheRealError(): void {
+    $writer = $this->container->get(PackageWriterInterface::class);
+    $output = $this->tempZipPath();
+    $assetTmp = tempnam(sys_get_temp_dir(), 'cg-vanishing-');
+    file_put_contents($assetTmp, 'gone before close');
+
+    $writer->open($output);
+    $writer->writeGraph(['roots' => []]);
+    $writer->writeAsset(new Asset(
+      fileUuid: 'file-uuid-1',
+      sha256: hash('sha256', 'gone before close'),
+      size: 17,
+      mime: 'text/plain',
+      filename: 'vanishing.txt',
+      uri: 'public://vanishing.txt',
+      realPath: $assetTmp,
+    ));
+    $writer->writeManifest(['schema' => 'manifest-schema']);
+    unlink($assetTmp);
+
+    try {
+      $writer->close();
+      $this->fail('A package with a missing asset was finalized.');
+    }
+    catch (\RuntimeException $e) {
+      $this->assertStringContainsString('Failed to finalize zip', $e->getMessage());
+      $this->assertStringContainsString('No such file', $e->getMessage(), 'The cause from libzip is kept.');
+    }
+
+    $this->assertFileDoesNotExist($output);
+    $this->assertSame([], $this->partialFiles($output), 'Partial file must be removed.');
+
+    $writer->open($output);
+    $writer->abort();
+  }
+
+  /**
    * Closing without graph.json or manifest.json must fail loudly.
    */
   public function testCloseRequiresGraphAndManifest(): void {

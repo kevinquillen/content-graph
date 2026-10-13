@@ -193,10 +193,13 @@ final class ZipPackageWriter implements PackageWriterInterface {
       );
       $this->zip->addFromString('checksums.json', $checksumJson);
 
-      if (!$this->zip->close()) {
-        throw new \RuntimeException(sprintf('Failed to finalize zip at %s.', $this->tempPath));
-      }
+      // A failed close() still releases the archive, so the handle is
+      // dropped either way; closing it again would throw a ValueError.
+      $zip = $this->zip;
       $this->zip = NULL;
+      if (!@$zip->close()) {
+        throw new \RuntimeException(sprintf('Failed to finalize zip at %s: %s', $this->tempPath, $zip->getStatusString()));
+      }
 
       if (!rename($this->tempPath, $this->outputPath)) {
         throw new \RuntimeException(sprintf('Failed to move package into place at %s.', $this->outputPath));
@@ -216,7 +219,12 @@ final class ZipPackageWriter implements PackageWriterInterface {
   public function abort(): void {
     if ($this->zip !== NULL) {
       // Best-effort close; ignore errors because we are already aborting.
-      @$this->zip->close();
+      // The @ silences warnings only, and a released archive throws.
+      try {
+        @$this->zip->close();
+      }
+      catch (\ValueError) {
+      }
       $this->zip = NULL;
     }
     if ($this->tempPath !== NULL && file_exists($this->tempPath)) {
