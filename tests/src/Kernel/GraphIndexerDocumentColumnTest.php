@@ -133,4 +133,58 @@ final class GraphIndexerDocumentColumnTest extends KernelTestBase {
     $this->assertStringNotContainsString($user->getPassword() ?? 'NEVER_HASHED', $serialized);
   }
 
+
+  /**
+   * The column is declared as the database's native JSON type.
+   */
+  public function testDocumentColumnIsNativeJson(): void {
+    $connection = $this->container->get('database');
+    $expected = match ($connection->databaseType()) {
+      'mysql' => $connection->isMariaDb() ? 'longtext' : 'json',
+      'pgsql' => 'jsonb',
+      default => 'json',
+    };
+
+    $this->assertSame($expected, DocumentColumnType::of($connection));
+  }
+
+  /**
+   * A NUL character in content does not reach the stored document.
+   *
+   * PostgreSQL's jsonb rejects the \u0000 escape json_encode() writes for
+   * it, so one stray NUL would stop the entity being indexed there. The
+   * hash is computed before the document is built and must not change.
+   */
+  public function testNulCharactersAreStrippedFromTheDocument(): void {
+    $node = Node::create(['type' => 'article', 'title' => "before\0after", 'status' => 1]);
+    $node->save();
+    $indexer = $this->container->get('content_graph.indexer');
+    $indexer->indexEntity($node);
+    $row = $this->row($node->uuid());
+
+    $this->assertStringNotContainsString('\u0000', $row['document']);
+    $decoded = json_decode($row['document'], TRUE, flags: JSON_THROW_ON_ERROR);
+    $this->assertSame('beforeafter', $decoded['label']);
+    $this->assertSame('beforeafter', $decoded['fields']['title']['values'][0]['value']);
+    $this->assertSame($decoded['contentHash'], $row['content_hash']);
+
+    $clean = Node::create(['type' => 'article', 'title' => 'beforeafter', 'status' => 1]);
+    $clean->save();
+    $indexer->indexEntity($clean);
+    $this->assertNotSame($row['content_hash'], $this->row($clean->uuid())['content_hash'], 'The hash still sees the original title.');
+  }
+
+  /**
+   * Returns the projection row for a node.
+   */
+  private function row(string $uuid): array {
+    return $this->container->get('database')
+      ->select('content_graph_entity', 'e')
+      ->fields('e', ['document', 'content_hash'])
+      ->condition('entity_type', 'node')
+      ->condition('uuid', $uuid)
+      ->execute()
+      ->fetchAssoc();
+  }
+
 }

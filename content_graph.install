@@ -93,15 +93,10 @@ function content_graph_schema(): array {
       'trashed' => ['type' => 'int', 'size' => 'tiny', 'not null' => TRUE, 'default' => 0],
       'created_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
       'updated_at' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE],
-      // The full normalized + redacted entity payload as JSON. Lets
-      // consumers fetch the entity body from the projection without
-      // round-tripping through Drupal's entity API. Stored as text
-      // (size: 'big' → longtext on MySQL, text on PostgreSQL/SQLite)
-      // for portability across every database Drupal supports.
-      // Sites that want JSON path indexing can ALTER the column to
-      // MySQL's native JSON type (or PostgreSQL jsonb) post-install
-      // — the stored payload is valid JSON either way.
-      'document' => ['type' => 'text', 'size' => 'big'],
+      // The full normalized + redacted entity payload. Lets consumers
+      // fetch the entity body from the projection without round-tripping
+      // through Drupal's entity API.
+      'document' => _content_graph_document_field_spec(),
     ],
     'primary key' => ['id'],
     'unique keys' => ['entity_uuid' => ['entity_type', 'uuid']],
@@ -319,6 +314,28 @@ function content_graph_schema(): array {
 }
 
 /**
+ * Returns the schema for content_graph_entity.document.
+ *
+ * A native JSON column on every database Drupal supports, so the
+ * database itself holds JSON rather than text that happens to contain
+ * it, and JSON functions and path indexes work against it. PostgreSQL
+ * gets jsonb, which rejects the \u0000 escape; GraphIndexer strips NUL
+ * characters from the payload before encoding for that reason.
+ *
+ * @return array<string, mixed>
+ *   The Schema API field specification.
+ */
+function _content_graph_document_field_spec(): array {
+  return [
+    'type' => 'json',
+    'mysql_type' => 'json',
+    'pgsql_type' => 'jsonb',
+    'sqlite_type' => 'json',
+    'description' => 'Normalized and redacted entity payload.',
+  ];
+}
+
+/**
  * Adds the content_graph_import_log table.
  */
 function content_graph_update_9001(): void {
@@ -465,5 +482,45 @@ function content_graph_update_10006(): void {
 
   if ($connection->schema()->tableExists('content_graph_layout_cache')) {
     $connection->schema()->dropTable('content_graph_layout_cache');
+  }
+}
+
+/**
+ * Converts content_graph_entity.document from text to a native JSON type.
+ *
+ * Every stored value is JSON written by json_encode(), so the conversion
+ * normally keeps every row. If the database refuses it, for example a
+ * PostgreSQL row holding the \u0000 escape jsonb rejects, the column is
+ * dropped and re-added empty instead. The projection is derived from
+ * Drupal's own storage, so nothing is lost for good: run
+ * `drush content-graph:rebuild` to repopulate it.
+ */
+function content_graph_update_10007(): void {
+  try {
+    $connection = Database::getConnection('default', 'content_graph');
+  }
+  catch (ConnectionNotDefinedException) {
+    $connection = Database::getConnection();
+  }
+  $schemaApi = $connection->schema();
+  if (!$schemaApi->tableExists('content_graph_entity') || !$schemaApi->fieldExists('content_graph_entity', 'document')) {
+    return;
+  }
+
+  // An empty string is not JSON and would fail the conversion. The indexer
+  // stored one whenever an encode failed.
+  $connection->update('content_graph_entity')
+    ->fields(['document' => NULL])
+    ->condition('document', '')
+    ->execute();
+
+  $spec = _content_graph_document_field_spec();
+  try {
+    $schemaApi->changeField('content_graph_entity', 'document', 'document', $spec);
+  }
+  catch (\Exception $e) {
+    $schemaApi->dropField('content_graph_entity', 'document');
+    $schemaApi->addField('content_graph_entity', 'document', $spec);
+    \Drupal::messenger()->addWarning(t('The document column could not be converted in place (@message), so it was recreated empty. Run <code>drush content-graph:rebuild</code> to repopulate it.', ['@message' => $e->getMessage()]));
   }
 }

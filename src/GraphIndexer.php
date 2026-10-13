@@ -590,14 +590,15 @@ final class GraphIndexer implements GraphIndexerInterface {
    * downstream consumers can hit either backend with the same
    * parsing code. The `fields` block goes through the same
    * SensitiveFieldRedactor the package builder uses, so passwords
-   * and other secrets never land in the projection table.
+   * and other secrets never land in the projection table. NULL when the
+   * payload cannot be encoded at all.
    */
   private function buildDocumentJson(
     EntityInterface $entity,
     array $normalized,
     string $contentHash,
     ?string $langcode,
-  ): string {
+  ): ?string {
     $redacted = $this->redactor->redactNormalizedPayload($normalized);
     $document = [
       'entityType' => $entity->getEntityTypeId(),
@@ -609,7 +610,31 @@ final class GraphIndexer implements GraphIndexerInterface {
       'contentHash' => $contentHash,
       'fields' => $redacted['fields'] ?? [],
     ];
-    return (string) json_encode($document, JSON_UNESCAPED_SLASHES);
+
+    // NULL rather than the empty string a failed encode cast to, which a
+    // JSON column rejects.
+    $json = json_encode($this->withoutNulCharacters($document), JSON_UNESCAPED_SLASHES);
+
+    return $json === FALSE ? NULL : $json;
+  }
+
+  /**
+   * Removes NUL characters from every string in a payload.
+   *
+   * json_encode() writes them as \u0000, which PostgreSQL's jsonb rejects,
+   * so a stray NUL in one field would stop the whole entity being indexed.
+   * They carry no meaning in content. Done before encoding, because
+   * replacing the escape afterwards would also corrupt a literal
+   * backslash followed by "u0000".
+   */
+  private function withoutNulCharacters(array $payload): array {
+    array_walk_recursive($payload, static function (mixed &$value): void {
+      if (is_string($value) && str_contains($value, "\0")) {
+        $value = str_replace("\0", '', $value);
+      }
+    });
+
+    return $payload;
   }
 
 }

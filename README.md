@@ -51,12 +51,12 @@ backend works against both:
 }
 ```
 
-Stored as `text` size `big` (`longtext` on MySQL, `text` on PostgreSQL/SQLite)
-for portability. Sites that want JSON path indexing on MySQL can run
-`ALTER TABLE content_graph_entity MODIFY document JSON;` post-install —
-the payload format doesn't change. On PostgreSQL, `ALTER COLUMN
-document TYPE jsonb USING document::jsonb;` gives you `jsonb` semantics
-with the same trick.
+Stored in a native JSON column: `json` on MySQL and SQLite, `jsonb` on
+PostgreSQL (on MariaDB, `JSON` is `LONGTEXT` with a validity check). Reads
+return the JSON as a string, as before. MySQL and PostgreSQL normalize what
+they hand back, reordering keys and whitespace, so compare decoded values,
+never the raw text. NUL characters are stripped from field values before
+encoding, because `jsonb` rejects them.
 
 Read pattern:
 
@@ -72,9 +72,12 @@ before the JSON is stored, so the documents are safe to expose to
 read-only consumers (the headless API submodule, downstream sync to
 Neo4j/ArangoDB, third-party adapters).
 
-On existing sites, run `drush updb` to add the column
-(`content_graph_update_10002`), then `drush content-graph:rebuild` to
-backfill it for rows that haven't changed since the update.
+On existing sites, `drush updb` adds the column
+(`content_graph_update_10002`) and converts it to the JSON type
+(`content_graph_update_10007`). Run `drush content-graph:rebuild`
+afterwards to backfill rows that haven't changed since. If a database
+refuses the conversion, the update recreates the column empty and says
+so; the rebuild repopulates it.
 
 ### Providers
 
