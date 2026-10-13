@@ -16,6 +16,7 @@ use Drupal\paragraphs\Entity\ParagraphsType;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Drupal\Core\Entity\EntityInterface;
 
 /**
  * Round-trip kernel test for exporting and importing paragraph trees.
@@ -343,7 +344,7 @@ final class ParagraphRoundTripTest extends KernelTestBase {
   /**
    * Helper: load an entity by UUID across any entity type.
    */
-  private function loadByUuid(string $entityType, string $uuid) {
+  private function loadByUuid(string $entityType, string $uuid): ?EntityInterface {
     $matches = $this->container->get('entity_type.manager')
       ->getStorage($entityType)
       ->loadByProperties(['uuid' => $uuid]);

@@ -9,10 +9,12 @@ use Drupal\content_graph\Import\ContentPreflightInterface;
 use Drupal\content_graph\Package\PackageReaderInterface;
 use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * @covers \Drupal\content_graph\Import\ContentPreflightAggregator
+ * Tests that ContentPreflightAggregator collects every preflight's findings.
  */
+#[CoversClass(ContentPreflightAggregator::class)]
 #[Group('content_graph')]
 final class ContentPreflightAggregatorTest extends UnitTestCase {
 

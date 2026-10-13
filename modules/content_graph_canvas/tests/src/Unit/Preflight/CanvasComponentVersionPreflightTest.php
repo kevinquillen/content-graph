@@ -10,12 +10,12 @@ use Drupal\Core\Entity\EntityStorageInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Covers CanvasComponentVersionPreflight.
- *
- * @covers \Drupal\content_graph_canvas\Preflight\CanvasComponentVersionPreflight
  */
+#[CoversClass(CanvasComponentVersionPreflight::class)]
 #[Group('content_graph_canvas')]
 final class CanvasComponentVersionPreflightTest extends TestCase {
 

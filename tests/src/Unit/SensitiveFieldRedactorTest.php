@@ -9,10 +9,12 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Config\ImmutableConfig;
 use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
- * @covers \Drupal\content_graph\SensitiveFieldRedactor
+ * Tests which fields SensitiveFieldRedactor redacts, and how.
  */
+#[CoversClass(SensitiveFieldRedactor::class)]
 #[Group('content_graph')]
 final class SensitiveFieldRedactorTest extends UnitTestCase {
 

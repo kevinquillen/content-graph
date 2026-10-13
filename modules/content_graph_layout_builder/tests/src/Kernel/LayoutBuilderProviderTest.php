@@ -20,8 +20,6 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the Layout Builder provider against a real layout structure.
- *
- * @group content_graph
  */
 #[Group('content_graph')]
 #[RunTestsInSeparateProcesses]

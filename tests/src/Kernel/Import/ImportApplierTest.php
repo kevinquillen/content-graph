@@ -19,6 +19,7 @@ use Drupal\user\Entity\Role;
 use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Drupal\Core\Entity\EntityInterface;
 
 /**
  * End-to-end tests for ImportApplier: export, wipe, apply, verify.
@@ -564,9 +565,10 @@ final class ImportApplierTest extends KernelTestBase {
   /**
    * Loads an entity of the given type by its UUID.
    */
-  private function loadByUuid(string $entityType, string $uuid) {
+  private function loadByUuid(string $entityType, string $uuid): ?EntityInterface {
     $matches = $this->container->get('entity_type.manager')->getStorage($entityType)->loadByProperties(['uuid' => $uuid]);
-    return reset($matches);
+
+    return reset($matches) ?: NULL;
   }
 
 }
