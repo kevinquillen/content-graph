@@ -248,7 +248,7 @@ All commands are under `content-graph:`.
 | `content-graph:inventory` | `cginv` | Page-builder inventory. `--builder=` skips the prompt. |
 | `content-graph:providers` | `cgp` | List registered providers. |
 | `content-graph:debug` | `cgdbg` | Provider registry, a `supports()` probe per entity type, and row counts. The fastest way to triage a missing dependency. |
-| `content-graph:dispatch` | `cgd` | (`content_graph_staging`) Send entities to a configured destination. Shares its alias with `dependencies`; use the full name. |
+| `content-graph:dispatch` | `cgds` | (`content_graph_staging`) Send entities to a configured destination. |
 | `content-graph:dispatch-log` | `cgdl` | (`content_graph_staging`) Recent dispatches. |
 | `content-graph:neo4j-status`, `-sync`, `-rebuild`, `-query` | `cgn-st`, `cgn-s`, `cgn-r`, `cgn-q` | (`content_graph_neo4j`) Check, reconcile, rebuild and query the Neo4j mirror. |
 | `content-graph:arangodb-status`, `-sync`, `-rebuild`, `-query` | `cga-st`, `cga-s`, `cga-r`, `cga-q` | (`content_graph_arangodb`) The same for ArangoDB. |

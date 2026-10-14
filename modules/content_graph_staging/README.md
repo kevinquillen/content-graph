@@ -165,7 +165,7 @@ drush content-graph:dispatch staging_a <uuid> [<uuid> ...] \
 drush content-graph:dispatch-log [--limit=25]
 ```
 
-Aliases: `cgd`, `cgdl`.
+Aliases: `cgds`, `cgdl`.
 
 ## Dispatches admin page
 

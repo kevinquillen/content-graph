@@ -40,7 +40,7 @@ final class StagingCommands extends DrushCommands {
    * @usage drush content-graph:dispatch acme_staging uuid-1 uuid-2 --entity-type=node --note='RC build'
    *   Send two nodes with a custom note.
    */
-  #[CLI\Command(name: 'content-graph:dispatch', aliases: ['cgd'])]
+  #[CLI\Command(name: 'content-graph:dispatch', aliases: ['cgds'])]
   #[CLI\Argument(name: 'destination_id', description: 'StagingDestination machine name.')]
   #[CLI\Argument(name: 'uuids', description: 'One or more entity UUIDs.')]
   #[CLI\Option(name: 'entity-type', description: 'Entity type ID for all UUIDs (default: node).')]
