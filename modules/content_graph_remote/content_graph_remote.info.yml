@@ -3,6 +3,7 @@ type: module
 description: HTTP receiver endpoint for accepting promotion packages from a remote site.
 package: Content
 core_version_requirement: ^11.2 || ^12
+lifecycle: experimental
 dependencies:
   - content_graph:content_graph
   - drupal:basic_auth

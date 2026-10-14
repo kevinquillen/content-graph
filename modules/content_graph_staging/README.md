@@ -1,5 +1,9 @@
 # Content Graph Remote Dispatch
 
+> **Experimental.** Its routes, configuration, permissions and stored data
+> may change between releases without an upgrade path. See
+> [Experimental parts](../../README.md#experimental-parts).
+
 Source-side affordances for pushing `content_graph` packages to remote
 destinations (staging, QA, peer production — anywhere a content_graph
 receiver lives). Provides remote destination config entities, a

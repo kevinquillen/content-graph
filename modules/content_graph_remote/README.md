@@ -1,5 +1,9 @@
 # Content Graph Remote
 
+> **Experimental.** Its routes, configuration, permissions and stored data
+> may change between releases without an upgrade path. See
+> [Experimental parts](../../README.md#experimental-parts).
+
 HTTP receiver and admin surface for inbound promotion packages.
 Provides both the synchronous endpoint (legacy, fine for small
 payloads) and the async pipeline (recommended for editor-driven
@@ -188,22 +192,28 @@ drush user:role:add staging_receiver staging-bot
 Defaults are in `config/install/content_graph.async.yml`; tune via:
 
 ```bash
-drush config:set content_graph.async max_package_bytes 524288000   # 500 MB
-drush config:set content_graph.async replay_window_seconds 1200    # 20 min
-drush config:set content_graph.async max_attempts 5
+drush config:set content_graph.async job_retention_seconds 0   # keep job rows
 ```
 
-| Key | Default | What it controls |
-|---|---|---|
-| `job_retention_seconds` | 2592000 (30d) | Terminal rows deleted after this age |
-| `processing_stale_seconds` | 3600 (1h) | Stuck-processing → stale_processing flip |
-| `max_package_bytes` | 209715200 (200 MB) | Inbound size cap |
-| `operator_quota_pending` | 10 | Per-operator pending job ceiling |
-| `operator_quota_disk_bytes` | 2147483648 (2 GB) | Per-operator disk ceiling |
-| `replay_window_seconds` | 600 (10 min) | request_timestamp acceptance window |
-| `max_attempts` | 3 | Consumer retry cap before attempts_exhausted |
-| `package_max_file_count` | 50000 | Maximum entries per inbound zip (zip-bomb defense) |
-| `package_max_compression_ratio` | 1000 | Maximum compression ratio per entry (zip-bomb defense) |
+Only the keys marked enforced below are read today. The others are
+installed with the module but not yet wired in: there is no size cap or
+per-operator quota on async uploads beyond PHP's and the web server's own
+upload limits, a job is attempted at most 3 times, and the replay window
+is fixed at 10 minutes. Setting them has no effect.
+
+| Key | Default | Enforced | What it controls |
+|---|---|---|---|
+| `job_retention_seconds` | 2592000 (30d) | yes | Terminal rows deleted after this age; `0` keeps them |
+| `processing_stale_seconds` | 3600 (1h) | yes | Stuck processing flips to stale_processing |
+| `max_package_bytes` | 209715200 (200 MB) | no | Inbound size cap |
+| `operator_quota_pending` | 10 | no | Per-operator pending job ceiling |
+| `operator_quota_disk_bytes` | 2147483648 (2 GB) | no | Per-operator disk ceiling |
+| `replay_window_seconds` | 600 (10 min) | no | request_timestamp acceptance window |
+| `max_attempts` | 3 | no | Consumer retry cap before attempts_exhausted |
+| `package_max_file_count` | 50000 | yes | Maximum entries per zip (zip-bomb defense) |
+| `package_max_compression_ratio` | 1000 | yes | Maximum compression ratio per entry (zip-bomb defense) |
+| `package_max_control_file_bytes` | 134217728 (128 MiB) | yes | Maximum inflated size of manifest, graph, checksums and assets index |
+| `package_max_entity_file_bytes` | 33554432 (32 MiB) | yes | Maximum inflated size of one entity payload |
 
 ### Do I need to raise these caps?
 
