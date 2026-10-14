@@ -3,6 +3,7 @@ type: module
 description: Headless / role-aware HTTP API for navigating the content graph.
 package: Content
 core_version_requirement: ^11.2 || ^12
+lifecycle: experimental
 dependencies:
   - content_graph:content_graph
   - drupal:basic_auth
