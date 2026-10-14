@@ -11,14 +11,33 @@ On top of the projection the module provides:
   references, media, files, rich text embeds, links, Layout Builder,
   Paragraphs, Canvas and Site Studio.
 - **Promotion packages**: a zip of a closure that another site can
-  validate, plan and apply, through Drush, the admin UI, or a push to a
-  remote site.
+  validate, plan and apply, through Drush or the admin UI, or pushed to a
+  remote site (experimental).
 - **Deletion promotion** through the [Trash](https://www.drupal.org/project/trash)
   module, as recoverable state rather than destructive deletes.
 - **A page-builder inventory** of Layout Builder, Paragraphs, Site Studio
   and Canvas usage.
-- **A headless API** over the graph, filtered by the caller's access.
+- **A headless API** over the graph, filtered by the caller's access
+  (experimental).
 - **Mirrors** of the graph to Neo4j or ArangoDB.
+
+## Experimental parts
+
+Remote pushing (`content_graph_remote` and `content_graph_staging`) and the
+headless API (`content_graph_api`) are **experimental**. Their routes,
+configuration, permissions and stored data may change between releases
+without an upgrade path, and some of their documented settings are not yet
+enforced; see [Pushing a package to a remote site](#pushing-a-package-to-a-remote-site).
+Treat them as previews, and do not expose them to untrusted networks or
+accounts.
+
+This covers the async import pipeline they share, and the commands that
+drive it: `content-graph:import-apply --remote`, `import-run`, `jobs`,
+`job-status`, `job-cancel`, `dispatch` and `dispatch-log`.
+
+The rest of the module is the stable core: the projection, dependency
+discovery, packaging, local import, the inventory and the integrations
+for Layout Builder, Paragraphs, Canvas and Site Studio.
 
 ## Requirements
 
@@ -62,10 +81,10 @@ library, and report it on the status page if it is removed later.
 | `content_graph_paragraphs` | Paragraph references, export and rehydration, nested included. | Paragraphs, Entity Reference Revisions |
 | `content_graph_canvas` | Drupal Canvas component trees and their inputs. | [Canvas](https://www.drupal.org/project/canvas) |
 | `content_graph_site_studio` | Acquia Site Studio layout canvases and their parent pointers. | Site Studio (`acquia/cohesion`), Entity Reference Revisions |
-| `content_graph_remote` | Receives packages from another site over HTTP, with an import log. | Basic Auth, Trash `>=3.1` |
-| `content_graph_staging` | Sends packages to configured remote destinations. | Key, Trash `>=3.1`, Views Bulk Operations |
+| `content_graph_remote` | **Experimental.** Receives packages from another site over HTTP, with an import log. | Basic Auth, Trash `>=3.1` |
+| `content_graph_staging` | **Experimental.** Sends packages to configured remote destinations. | Key, Trash `>=3.1`, Views Bulk Operations |
 | `content_graph_bulk` | Builds a package from rows selected in a view. | Views Bulk Operations |
-| `content_graph_api` | Read-only JSON API over the graph. | Basic Auth |
+| `content_graph_api` | **Experimental.** Read-only JSON API over the graph. | Basic Auth |
 | `content_graph_neo4j` | Mirrors the projection to Neo4j. | `laudis/neo4j-php-client` |
 | `content_graph_arangodb` | Mirrors the projection and entity documents to ArangoDB. | `triagens/arangodb` |
 
@@ -240,16 +259,16 @@ All commands are under `content-graph:`.
 | `content-graph:package-preview` | `cgpp` | Dry-run a package build and print its manifest and report. Writes nothing. |
 | `content-graph:export-package` | `cgxp` | Build a package zip. See [Promotion packages](#promotion-packages). |
 | `content-graph:import-plan` | `cgip` | Validate, preflight and plan an import. `--format=json` for machine output. Exits 0 when the plan is apply-safe. Read-only. |
-| `content-graph:import-apply` | `cgia` | Apply a package here, or push it with `--remote`. Refuses unless the plan is apply-safe. |
-| `content-graph:import-run` | `cgir` | Drain the async import queue and print what each job did. Exits non-zero if any failed. |
-| `content-graph:jobs` | `cgj` | List recent async import jobs. `--status=failed` filters, `--limit=N` widens. |
-| `content-graph:job-status` | `cgjs` | Poll one job, locally or on a remote with `--remote=`. |
-| `content-graph:job-cancel` | `cgjc` | Cancel a queued job. |
+| `content-graph:import-apply` | `cgia` | Apply a package here, or push it with `--remote` (experimental). Refuses unless the plan is apply-safe. |
+| `content-graph:import-run` | `cgir` | Experimental. Drain the async import queue and print what each job did. Exits non-zero if any failed. |
+| `content-graph:jobs` | `cgj` | Experimental. List recent async import jobs. `--status=failed` filters, `--limit=N` widens. |
+| `content-graph:job-status` | `cgjs` | Experimental. Poll one job, locally or on a remote with `--remote=`. |
+| `content-graph:job-cancel` | `cgjc` | Experimental. Cancel a queued job. |
 | `content-graph:inventory` | `cginv` | Page-builder inventory. `--builder=` skips the prompt. |
 | `content-graph:providers` | `cgp` | List registered providers. |
 | `content-graph:debug` | `cgdbg` | Provider registry, a `supports()` probe per entity type, and row counts. The fastest way to triage a missing dependency. |
-| `content-graph:dispatch` | `cgds` | (`content_graph_staging`) Send entities to a configured destination. |
-| `content-graph:dispatch-log` | `cgdl` | (`content_graph_staging`) Recent dispatches. |
+| `content-graph:dispatch` | `cgds` | (`content_graph_staging`) Experimental. Send entities to a configured destination. |
+| `content-graph:dispatch-log` | `cgdl` | (`content_graph_staging`) Experimental. Recent dispatches. |
 | `content-graph:neo4j-status`, `-sync`, `-rebuild`, `-query` | `cgn-st`, `cgn-s`, `cgn-r`, `cgn-q` | (`content_graph_neo4j`) Check, reconcile, rebuild and query the Neo4j mirror. |
 | `content-graph:arangodb-status`, `-sync`, `-rebuild`, `-query` | `cga-st`, `cga-s`, `cga-r`, `cga-q` | (`content_graph_arangodb`) The same for ArangoDB. |
 
@@ -343,14 +362,16 @@ so hooks, revisions, caches and path aliases behave as for any save.
 
 ### Package limits
 
-`content_graph.async` bounds what a received package may contain:
-`package_max_file_count`, `package_max_compression_ratio`,
+`content_graph.async` bounds what any imported package may contain,
+whether uploaded, pushed or read from disk: `package_max_file_count`, `package_max_compression_ratio`,
 `package_max_control_file_bytes` (manifest, graph, checksums and assets
 index; 128 MiB) and `package_max_entity_file_bytes` (any one entity
 payload; 32 MiB). Entries are refused on the bytes actually inflated, not
-only the size the archive declares. `max_package_bytes` caps the upload.
+only the size the archive declares.
 
 ### Pushing a package to a remote site
+
+This is experimental; see [Experimental parts](#experimental-parts).
 
 The receiving site enables `content_graph_remote`, which exposes
 `POST /content-graph/import` (synchronous) and
@@ -372,11 +393,18 @@ synchronous endpoint would not; `--wait` polls it to completion;
 `--request-id` makes the push idempotent. Async jobs apply when the
 receiver's `content_graph_import` queue runs. See the
 [remote README](modules/content_graph_remote/README.md) for the worker,
-quotas and replay protection.
+replay protection and setup.
 
-For editors, `content_graph_staging` sends the same packages from the UI
-to configured destinations, with a dispatch log, retries and remote
-cancellation. Destinations can be marked protected, so that only holders
+Not every `content_graph.async` setting the receiver ships with is
+enforced yet. `max_package_bytes`, `operator_quota_pending`,
+`operator_quota_disk_bytes`, `max_attempts` and `replay_window_seconds`
+are installed but not read: there is no size cap or per-operator quota on
+async uploads beyond PHP's and the web server's own upload limits, a job
+is attempted at most 3 times, and the replay window is fixed at 10 minutes.
+
+For editors, `content_graph_staging` (also experimental) sends the same
+packages from the UI to configured destinations, with a dispatch log,
+retries and remote cancellation. Destinations can be marked protected, so that only holders
 of `dispatch to protected destinations` can send to, preview against or
 cancel jobs on them. See the
 [staging README](modules/content_graph_staging/README.md).
@@ -535,6 +563,8 @@ counts come from each entity's most recently indexed revision, which may
 be a draft under content moderation.
 
 ## Headless API
+
+This is experimental; see [Experimental parts](#experimental-parts).
 
 `content_graph_api` exposes the graph to front ends, apps and AI or
 search pipelines:
